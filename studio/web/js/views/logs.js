@@ -125,6 +125,6 @@ export function logsView(ws) {
         h('div.log-toolbar', scopeSeg, levelSeg, srcSeg, h('div.search.log-search', icon('search'), search), h('span.grow'), pauseBtn, recBtn),
         h('div.log-head', h('span', 'Time'), h('span', 'Level'), h('span', 'Source'), h('span', 'Message')),
         h('div.log-wrap', scroller, emptyEl, jump)),
-      h('section.card.rec-card', h('div.card-head', h('h2', 'Recordings'), h('span.sub', 'This robot')), h('div.card-body', recList))));
+      h('section.card.rec-card', h('div.card-head', h('h2', 'Recordings'), h('span.sub', 'This robot')), h('div.card-body.scroll-y', recList))));
   return { el: root, title: 'Logs' };
 }

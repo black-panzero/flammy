@@ -14,7 +14,7 @@
 .id-chev svg { width: 16px; height: 16px; }
 .identity:hover .id-chev, .identity[aria-expanded="true"] .id-chev { color: var(--text); }
 .identity.is-pending .id-meta { color: var(--text-3); }
-.identity.is-pending .id-name::after { content: "Switching…"; font-size: 11.5px; font-weight: 500; color: var(--text-3); margin-left: 2px; }
+.identity.is-pending .id-name::after { content: "Switching…"; font-size: var(--fs-115); font-weight: 500; color: var(--text-3); margin-left: 2px; }
 @media (max-width: 1180px) { .id-chev { display: none; } .identity { padding: 0 16px; } }
 
 .ws-menu { min-width: 300px; }
@@ -111,12 +111,12 @@ a.btn { text-decoration: none; }
 .add-copy h2 { font-size: var(--fs-17); }
 .add-copy p { font-size: var(--fs-13); color: var(--text-2); max-width: 52ch; }
 .add-copy p.faint { color: var(--text-3); font-size: var(--fs-12); }
-.add-copy code { font: 12px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
+.add-copy code { font: var(--fs-12) var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
 .add-tree { padding: 14px 16px; border-radius: 14px; background: var(--surface); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-12); }
 .tree-root { padding-bottom: 6px; font-weight: 500; }
 .tree-root .mono { font-size: var(--fs-12); }
 .tree-row { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 12px; padding: 4px 0 4px 16px; border-top: 1px solid var(--line); }
-.tree-row .mono { font-size: 11.5px; white-space: nowrap; }
+.tree-row .mono { font-size: var(--fs-115); white-space: nowrap; }
 .tree-row .faint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 @media (max-width: 1279px) {
@@ -163,7 +163,7 @@ a.btn { text-decoration: none; }
   box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-12); color: var(--text); white-space: nowrap; }
 .cad-readout[hidden] { display: none; }
 .cad-ro-k { color: var(--text-3); margin-right: 5px; font-family: var(--font); }
-.cad-foot-r { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; font-size: 11.5px; color: var(--text-3); text-align: right; }
+.cad-foot-r { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; font-size: var(--fs-115); color: var(--text-3); text-align: right; }
 .cad-hint { transition: opacity 400ms ease; }
 .cad-hint.is-gone { opacity: 0; }
 .cad-msg { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); max-width: min(92%, 420px); padding: 10px 14px; border-radius: 12px;
@@ -195,8 +195,8 @@ a.btn { text-decoration: none; }
 .ov-list li:first-child { border-top: 0; padding-top: 2px; }
 .ov-li-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ov-li-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ov-li-sub { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ov-li-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11.5px; flex: none; }
+.ov-li-sub { font-size: var(--fs-115); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-li-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: var(--fs-115); flex: none; }
 .ov-fw-row { display: flex; align-items: center; gap: 10px; }
 .ov-fw-row .mono { font-size: var(--fs-12); color: var(--text-2); }
 .ov-fw-note { font-size: var(--fs-12); margin-top: 10px; }
@@ -243,7 +243,7 @@ a.btn { text-decoration: none; }
 .su-check[aria-checked="true"] .c-tick { stroke-dashoffset: 0; }
 .su-check:active svg { transform: scale(0.92); transition: transform 100ms var(--ease-out); }
 .su-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 2px; border: 0; background: none; text-align: left; font-size: var(--fs-13); border-radius: 10px; }
-.su-n { flex: none; width: 16px; font-size: 11px; color: var(--text-3); text-align: right; }
+.su-n { flex: none; width: 16px; font-size: var(--fs-11); color: var(--text-3); text-align: right; }
 .su-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .su-step.is-done .su-title { color: var(--text-2); }
 .su-step.is-selected .su-title { color: var(--text); font-weight: 500; }
@@ -260,7 +260,7 @@ a.btn { text-decoration: none; }
 .su-action-copy p { font-size: var(--fs-12); margin-top: 2px; }
 .su-doc-head { display: flex; align-items: center; gap: 8px; margin: 22px 24px 0; padding-bottom: 10px; border-bottom: 1px solid var(--line); color: var(--text-3); }
 .su-doc-head svg { width: 16px; height: 16px; }
-.su-doc-head .mono { font-size: 11.5px; }
+.su-doc-head .mono { font-size: var(--fs-115); }
 
 /* ---------------------------------------------------------------- markdown */
 .md { padding: 8px 24px 28px; font-size: var(--fs-13); line-height: 1.6; color: var(--text); }
@@ -281,9 +281,9 @@ a.btn { text-decoration: none; }
 .md .task-box.on { background: var(--text); box-shadow: none; }
 .md a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 .md a:hover { text-decoration-color: var(--ember); }
-.md code { font: 12px var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
+.md code { font: var(--fs-12) var(--mono); padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
 .md pre { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line); overflow-x: auto; }
-.md pre code { padding: 0; background: none; font-size: 11.5px; line-height: 1.5; white-space: pre; }
+.md pre code { padding: 0; background: none; font-size: var(--fs-115); line-height: 1.5; white-space: pre; }
 .md blockquote { margin: 0 0 12px; padding: 2px 0 2px 14px; box-shadow: inset 1px 0 0 var(--line-2); color: var(--text-2); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .md-table { overflow-x: auto; margin: 0 0 14px; }
@@ -299,7 +299,7 @@ a.btn { text-decoration: none; }
 .fw-top .card-head { flex-wrap: wrap; }
 .fw-top .seg { flex-wrap: wrap; }
 .fw-status { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.fw-fact { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 11.5px; min-width: 0; }
+.fw-fact { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: var(--fs-115); min-width: 0; }
 .fw-fact-v { display: flex; align-items: center; gap: 6px; font-size: var(--fs-13); font-weight: 500; color: var(--text); min-width: 0; }
 .fw-fact-v .mono { font-size: var(--fs-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fw-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
@@ -318,7 +318,7 @@ a.btn { text-decoration: none; }
 .job .card-head h2 { font-size: var(--fs-15); }
 .job-cfg-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; padding: 12px; border-radius: 12px; background: var(--surface-2); }
 .cfg-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.cfg-label { font-size: 11.5px; color: var(--text-2); }
+.cfg-label { font-size: var(--fs-115); color: var(--text-2); }
 .cfg-ctl { display: flex; align-items: center; gap: 4px; min-height: 30px; }
 .cfg-ctl .field { width: 100%; height: 30px; background-color: var(--surface); }
 .cfg-ctl .field.num { max-width: 96px; }
@@ -358,6 +358,4 @@ a.btn { text-decoration: none; }
   :root:not([data-theme="light"]) .ov-stage:has(.cad:not(.is-ready)) { background: var(--stage); }
 }
 
-/* articulated robots: give the instrument more room next to the camera */
-.live[data-robot] .live-instr { height: clamp(236px, 34vh, 340px); }
 .view-head h1 .tag { margin-left: 10px; vertical-align: 4px; font-size: var(--fs-12); letter-spacing: 0; }

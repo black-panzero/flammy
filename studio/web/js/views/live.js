@@ -20,14 +20,38 @@ export function liveView(ws) {
   const id = ws.id, D = ws.desc();
   const holo = !!D.holonomic || (D.live?.controls || []).includes('strafe');
   const controls = new Set(D.live?.controls || ['drive']);
-  // ---------- camera ----------
+  // ---------- view stage: camera and the live CAD share one slot ----------
+  // Narrow: one is the hero, the other a picture-in-picture you can swap. Wide (or by choice): side by side.
+  // No phone: the CAD takes the whole slot.
   const camCanvas = h('canvas.cam-canvas', { 'aria-label': 'Phone rear camera with detections', role: 'img' });
   const camMeta = h('span.sub.num', '');
   const camEmpty = h('div.cam-wait', h('span', 'Waiting for the first frame…'));
-  const camCard = h('section.card.cam-card',
-    h('div.card-head', h('h2', 'Camera'), camMeta),
-    h('div.card-body.cam-body', h('div.cam-well', camCanvas, camEmpty)));
-  cameraView(camCanvas, { onStats: ({ w, h: hh, fps }) => { camEmpty.hidden = true; setText(camMeta, `Rear camera · ${w}×${hh} · ${fps} fps`); } });
+  const cad = cadView(ws);
+  const swap = (to, label) => h('button.btn.btn-icon.btn-sm.pane-swap', { title: `Show the ${label} large`, 'aria-label': `Show the ${label} large`, onclick: () => setMode(to) }, icon('arrowRight'));
+  const camPane = h('div.stage-pane.pane-cam', h('div.cam-well', camCanvas, camEmpty), h('span.pane-tag', 'Camera'), swap('cam', 'camera'));
+  const cadPane = h('div.stage-pane.pane-cad', h('div.ov-stage.live-cad-stage', cad.el), h('span.pane-tag', 'CAD'), swap('cad', 'CAD'));
+  const stage = h('div.live-stage', camPane, cadPane);
+  const MODES = [['cam', 'Camera'], ['cad', 'CAD'], ['split', 'Side by side']];
+  const modeKey = `live.stage.${id}`;
+  let mode = (() => { try { return localStorage.getItem(modeKey); } catch { return null; } })();
+  if (!MODES.some(([m]) => m === mode)) mode = matchMedia('(min-width: 1800px) and (min-height: 1000px)').matches ? 'split' : 'cam';
+  const stageSeg = h('div.seg.stage-seg', { role: 'group', 'aria-label': 'Camera and CAD layout' },
+    MODES.map(([m, l]) => h('button', { 'data-m': m, 'aria-pressed': 'false', onclick: () => setMode(m) }, l)));
+  const stageTitle = h('h2', 'CAD');
+  function setMode(m) {
+    mode = m; try { localStorage.setItem(modeKey, m); } catch { /* private window */ }
+    renderMode();
+  }
+  function renderMode() {
+    const phone = !root.classList.contains('no-phone');
+    stage.dataset.mode = phone ? mode : 'cad-only';
+    stageSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === mode)));
+  }
+  const camCard = h('section.card.cam-card', { 'aria-label': 'Camera and CAD' },
+    h('div.card-head', stageTitle, stageSeg, camMeta),
+    h('div.card-body.cam-body', stage));
+  let camStats = '';
+  cameraView(camCanvas, { onStats: ({ w, h: hh, fps }) => { camEmpty.hidden = true; camStats = `Rear camera · ${w}×${hh} · ${fps} fps`; if (!root.classList.contains('no-phone')) setText(camMeta, camStats); } });
 
   // ---------- speech line ----------
   const speechUser = h('p.say-user'), speechFlamy = h('p.say-flamy'), emote = h('span.tag', 'calm');
@@ -164,13 +188,7 @@ export function liveView(ws) {
     setText(rxEl, `${Math.round(rxHz())} Hz`);
   });
 
-  // ---------- CAD: the robot's design, posed live from telemetry (same viewer as the Overview) ----------
-  const cad = cadView(ws);
-  const cadCard = h('section.card.live-cad',
-    h('div.card-head', h('h2', 'CAD'), h('span.sub', 'Design, moving with the robot')),
-    h('div.card-body.live-cad-body', h('div.ov-stage.live-cad-stage', cad.el)));
-
-  const left = h('div.live-main', camCard, speech, instruments, cadCard);
+  const left = h('div.live-main', camCard, speech, instruments);
   const right = h('div.live-side', driveCard, teleCard);
   const root = h('div.view-inner.live', left, right);
 
@@ -191,7 +209,9 @@ export function liveView(ws) {
   store.on('phone', (p) => {
     const has = !!p?.connected;
     root.classList.toggle('no-phone', !has);
-    camCard.hidden = !has; speech.hidden = !has;
+    speech.hidden = !has; stageSeg.hidden = !has; stageTitle.hidden = has;
+    setText(camMeta, has ? camStats : 'Design, moving with the robot');
+    renderMode();
   }, { now: true });
 
   return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); } };

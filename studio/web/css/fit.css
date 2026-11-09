@@ -1,0 +1,296 @@
+/* ================================================================ app screens
+   Every page except Setup (a document) is one screen: the page itself never scrolls at 1280x720
+   and up. Pages share the window with CSS grid / flex and min-height: 0; anything genuinely
+   unbounded (logs, history, long lists) scrolls inside its own panel with a quiet fade at the
+   edge. Below --fit-floor of height the main area scrolls as a fallback. */
+
+:root { --fit-floor: 560px; --fit-gap: var(--s-4); }
+
+.view:not([data-view="setup"]) {
+  height: 100%; min-height: var(--fit-floor);
+  display: flex; flex-direction: column;
+  padding: var(--s-4) var(--s-5) var(--s-5);
+}
+.view:not([data-view="setup"]) > .view-inner {
+  flex: 1 1 auto; min-height: 0; width: 100%; max-width: 2400px;
+  display: flex; flex-direction: column; gap: var(--fit-gap);
+}
+.view:not([data-view="setup"]) .view-head { margin-bottom: 0; min-height: 0; flex: none; }
+.view:not([data-view="setup"]) .view-head p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* inner scroll panel: fades its bottom edge only while there is more below */
+@property --fade { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.scroll-y {
+  overflow-y: auto; overflow-x: hidden; min-height: 0; overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--fade)), transparent);
+}
+@supports (animation-timeline: scroll()) {
+  .scroll-y { animation: scroll-fade linear both; animation-timeline: scroll(self); }
+}
+@keyframes scroll-fade { 0%, 94% { --fade: 28px; } 100% { --fade: 0px; } }
+
+/* a card that fills its slot: head stays, body takes the rest */
+.fill-card, .ov-grid > .card, .fw-grid > .card, .hw-lower > .card, .history-card, .places-card, .rec-card, .runs, .job {
+  display: flex; flex-direction: column; min-height: 0;
+}
+.ov-grid > .card > .card-body, .fw-grid > .card > .card-body, .hw-lower > .card > .card-body, .rec-card > .card-body,
+.runs > .card-body, .job > .card-body { flex: 1 1 auto; min-height: 0; }
+
+/* panels that share a slot on smaller screens */
+.tab-panel.is-off { display: none !important; }
+.panel-seg button { height: 28px; }
+
+/* ================================================================ All robots */
+.view[data-view="home"] > .home {
+  display: grid; max-width: 2200px; padding-top: 0;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--s-5);
+}
+.home-head { margin: 0; }
+.home-head p { margin-top: 6px; max-width: 90ch; }
+.ws-grid { min-height: 0; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-content: start; overflow-y: auto; padding: 2px; margin: -2px; }
+/* the render takes what the window leaves after the header, card text and the add-a-robot strip, up to a squarish 4:3.5 */
+.ws-card { min-height: 0; container-type: inline-size; }
+.ws-stage { aspect-ratio: auto; flex: none; height: clamp(150px, calc(100dvh - var(--home-chrome, 632px)), 86cqw); }
+.ws-info { flex: none; }
+.add-robot { margin: 0; padding: var(--s-4) var(--s-6); gap: var(--s-6); grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.25fr); }
+.add-copy { gap: 4px; }
+.add-icon { display: none; }
+.add-tree { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; padding: 10px 14px; }
+.tree-root { grid-column: 1 / -1; }
+.tree-row { grid-template-columns: auto minmax(0, 1fr); padding-left: 0; }
+@media (max-width: 1279px) { .add-robot { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--s-5); } }
+/* ================================================================ Overview */
+.view[data-view="overview"] > .overview {
+  display: grid; gap: var(--s-4) var(--s-6);
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 27%, 480px);
+  grid-template-rows: minmax(0, 1fr) clamp(188px, 24vh, 330px);
+}
+.overview .ov-hero { display: contents; }
+.overview .ov-stage { grid-column: 1; grid-row: 1; aspect-ratio: auto; height: 100%; min-height: 0; max-height: none; }
+.overview .ov-hero-info { grid-column: 2; grid-row: 1; align-self: center; max-height: 100%; overflow-y: auto; }
+.overview .ov-facts { grid-template-columns: repeat(2, minmax(0, max-content)); gap: 10px 32px; margin-top: 16px; }
+.overview .ov-grid { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-3); align-items: stretch; min-height: 0; }
+.ov-grid > .card { container-type: inline-size; }
+.ov-grid .card-head { min-height: 44px; }
+.ov-grid .card-body { padding-top: 8px; padding-bottom: 12px; }
+.ov-grid .ov-next { margin-top: 10px; }
+@container (max-width: 330px) { .ov-grid .card-head .btn { font-size: 0; gap: 0; padding: 0; width: 28px; justify-content: center; } }
+@media (max-height: 760px) { .overview .ov-hero-info h1 { font-size: var(--fs-28); } .overview .ov-facts { margin-top: 10px; padding-top: 10px; } }
+
+/* ================================================================ Live */
+.view[data-view="live"] { height: 100%; }
+.view[data-view="live"] > .live {
+  display: grid; flex: 1; height: auto; min-height: 0; align-items: stretch;
+  grid-template-columns: minmax(0, 1fr) clamp(336px, 22vw, 420px); gap: var(--s-3) var(--s-4);
+}
+.live-main { gap: var(--s-3); }
+.live-side { max-height: none; position: static; }
+.cam-card { flex: 1 1 auto; min-height: 0; height: auto; }
+.cam-card .card-head { min-height: 44px; padding-top: 10px; gap: 10px; }
+.cam-card .card-head h2 { flex: none; }
+.cam-card .card-head .sub { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.stage-seg button { height: 26px; padding: 0 10px; }
+.cam-body { padding: 8px 10px 10px; }
+.live-stage { position: relative; flex: 1; min-height: 0; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.live-stage[data-mode="split"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.stage-pane { position: relative; min-width: 0; min-height: 0; border-radius: 10px; overflow: hidden; }
+.stage-pane > .cam-well, .stage-pane > .live-cad-stage { position: absolute; inset: 0; }
+.live-cad-stage.ov-stage { aspect-ratio: auto; width: auto; height: auto; min-height: 0; max-height: none; border-radius: 10px; box-shadow: none; }
+.live-stage[data-mode="cam"] .pane-cam, .live-stage[data-mode="cad"] .pane-cad, .live-stage[data-mode="cad-only"] .pane-cad { grid-area: 1 / 1; }
+.live-stage[data-mode="cad-only"] .pane-cam { display: none; }
+/* picture in picture: the other view floats in the corner; its corner button swaps them */
+.live-stage[data-mode="cam"] .pane-cad, .live-stage[data-mode="cad"] .pane-cam {
+  position: absolute; right: 12px; bottom: 12px; z-index: 3;
+  width: clamp(180px, 30%, 420px); aspect-ratio: 16 / 10;
+  box-shadow: 0 0 0 1px var(--line-2), 0 8px 24px rgba(0, 0, 0, .22);
+}
+.live-stage[data-mode="cam"] .pane-cad :is(.cad-top, .cad-foot, .cad-msg) { display: none; }
+.pane-tag, .pane-swap { display: none; }
+.live-stage[data-mode="cam"] .pane-cad :is(.pane-tag, .pane-swap), .live-stage[data-mode="cad"] .pane-cam :is(.pane-tag, .pane-swap) { display: inline-flex; }
+.pane-tag {
+  position: absolute; left: 8px; top: 8px; z-index: 2; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px;
+  background: var(--cad-chip); box-shadow: 0 0 0 1px var(--line); color: var(--text); font-size: var(--fs-115); font-weight: 500; pointer-events: none;
+}
+.pane-swap { position: absolute; right: 6px; top: 6px; z-index: 2; --h: 26px; background: var(--cad-chip); box-shadow: 0 0 0 1px var(--line); }
+.pane-swap svg { transform: rotate(-45deg); }
+.live-instr { height: clamp(176px, 27vh, 400px); }
+/* articulated robots: the joint diagram carries two big readouts, so it gets the widest tile */
+.live[data-robot="rover"] .live-instr, .live[data-robot="crab"] .live-instr { grid-template-columns: 1.9fr 1fr 136px; }
+.speech { min-height: 46px; padding: 6px 16px; }
+@media (max-height: 940px) {
+  .drive-card .card-body { gap: 10px; padding-top: 6px; }
+  .drive-card .card-head, .tele-card .card-head { min-height: 40px; padding-top: 10px; }
+  .joy-wrap { padding: 0; }
+  .tele-card .card-body { padding-bottom: 10px; }
+  .tl-row { padding: 4px 0; }
+  .drive-keys { display: none; }
+}
+
+/* ================================================================ Tune */
+.tune-grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr); align-items: stretch; }
+.tune-params-wrap { min-height: 0; padding: 0 2px 0 14px; margin-left: -14px; }
+.tune-params { display: block; column-width: 290px; column-gap: var(--s-3); }
+.tune-params > .card { display: block; width: 100%; break-inside: avoid; margin-bottom: var(--s-3); }
+.pgroup .card-head { min-height: 0; padding-top: 10px; flex-wrap: nowrap; align-items: baseline; gap: 10px; }
+.pgroup .card-head h2 { flex: none; font-size: var(--fs-13); }
+.pgroup .card-head .sub { flex: 1 1 auto; flex-basis: auto; margin-top: 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-115); color: var(--text-3); }
+.pgroup .card-body { padding: 4px 14px 8px; }
+.tune .param {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(56px, 0.85fr) auto; grid-template-areas: "label ctl val" "note note note";
+  align-items: center; column-gap: 10px; padding: 3px 0;
+}
+.tune .param-top { display: contents; }
+.tune .param-label { grid-area: label; font-size: var(--fs-12); }
+.tune .param-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tune .param-id { display: none; }
+.tune .param-val { grid-area: val; gap: 2px; }
+.tune .param-val .field { width: 70px; height: 24px; font-size: var(--fs-12); }
+.tune .param-val .unit { width: 40px; }
+.tune .param > .range, .tune .param > .param-bool { grid-area: ctl; margin: 0; min-width: 0; }
+.tune .param-bool { padding: 0; }
+.tune .param-bool .faint { display: none; }
+.tune .param-note { grid-area: note; margin: 0 0 2px; }
+.tune .chg-dot { top: 50%; margin-top: -3px; left: -10px; }
+.tune-side { display: flex; flex-direction: column; gap: var(--s-3); min-height: 0; }
+.tune-side .chart-card { flex: 1 1 0; min-height: 96px; display: flex; flex-direction: column; }
+.tune-side .chart-head { padding-top: 10px; }
+.tune-side .chart-body { flex: 1; min-height: 0; position: relative; }
+.tune-side .chart { position: absolute; left: 8px; top: 2px; width: calc(100% - 16px); height: calc(100% - 8px); }
+.bench-card { flex: none; }
+.bench-card .card-head { min-height: 44px; padding-top: 10px; }
+.bench-card .card-head .sub { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.bench-card .push-body { padding-top: 8px; }
+.bench-card .guide-steps { padding: 8px 16px 8px; gap: 8px; }
+.bench-card .guide-foot { padding: 0 16px 12px; }
+.bench-pane { min-height: 0; }
+.bench-pane.is-off { display: none; }
+
+/* ================================================================ Simulate & Train */
+.simulate .sim-card { margin: 0; flex: none; }
+.simulate .sim-card .card-head { min-height: 44px; padding-top: 10px; }
+.simulate .sim-body { gap: var(--s-4); padding-top: 8px; padding-bottom: 12px; }
+.simulate .sim-controls { gap: 10px; }
+.simulate .slider-group { gap: 6px; padding: 8px 12px; }
+.simulate .sim-chart .chart { height: clamp(96px, 15vh, 260px); }
+.train-bar { display: flex; align-items: center; gap: 12px; flex: none; }
+.train-bar .section-title { display: none; margin: 0; }
+.train-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--s-3); }
+.train-body > .jobs-grid { margin: 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.job .card-head { min-height: 44px; padding-top: 10px; }
+.job .card-body { gap: 10px; padding-top: 6px; }
+.job-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: none; }
+.job-cfg-form { gap: 8px 12px; padding: 10px 12px; }
+.job-cfg-form .cfg-ctl .field { height: 28px; }
+.job-state { margin-top: 0; }
+@media (min-width: 2200px) and (min-height: 1200px) {
+  .train-bar .panel-seg { display: none; }
+  .train-bar .section-title { display: block; }
+  .train-body { grid-template-columns: minmax(0, 2.2fr) minmax(460px, 1fr); }
+  .train-body > .jobs-grid.is-off { display: grid !important; }
+  .train-body > .runs.is-off { display: flex !important; }
+}
+
+/* ================================================================ Missions */
+.missions .ask { margin: 0; flex: none; }
+.missions .ask-foot { margin-top: 10px; }
+.missions-grid {
+  flex: 1; min-height: 0; display: grid; gap: var(--s-4); align-items: stretch;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 30%, 420px); grid-template-rows: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.active-mission { grid-column: 1; grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; }
+.active-mission .am-body { flex: 1; min-height: 0; overflow-y: auto; }
+.active-mission > .empty { flex: 1; }
+.history-card { grid-column: 2; grid-row: 1; }
+.places-card { grid-column: 2; grid-row: 2; }
+.history { flex: 1; gap: 0; padding: 0 16px 8px; }
+.history-empty { padding: 8px 0; }
+.report.hist-item { grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.report.hist-item:first-child { border-top: 0; padding-top: 4px; }
+.hist-item .report-img { border-radius: 8px; }
+.hist-item .report-img.no-img span { display: none; }
+.hist-item .report-text { gap: 3px; }
+.hist-item h3 { font-size: var(--fs-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hist-item .verdict { gap: 10px; }
+.hist-item .verdict-word { font-size: var(--fs-15); }
+.hist-item .report-text p { font-size: var(--fs-12); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.places-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-bottom: 8px; }
+.places-scroll { flex: 1; }
+.place { padding: 6px 0; }
+@media (min-width: 2200px) {
+  .missions-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) clamp(340px, 20%, 440px); grid-template-rows: minmax(0, 1fr); }
+  .active-mission { grid-row: 1; }
+  .history-card { grid-column: 2; grid-row: 1; }
+  .places-card { grid-column: 3; grid-row: 1; }
+  .report.hist-item { grid-template-columns: 180px minmax(0, 1fr); gap: 16px; }
+  .hist-item .verdict-word { font-size: var(--fs-22); }
+}
+
+/* ================================================================ Firmware */
+.firmware .fw-top { margin: 0; flex: none; }
+.firmware .fw-top .card-head { min-height: 44px; padding-top: 10px; }
+.firmware .fw-top .card-body { padding-top: 8px; padding-bottom: 12px; }
+.firmware .fw-fact { padding: 8px 12px; }
+.fw-grid { flex: 1; min-height: 0; align-items: stretch; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+@media (max-width: 1279px) { .fw-grid { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); } }
+
+/* ================================================================ Hardware */
+.builder .hw-top { flex: 1.3 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: var(--s-4); }
+.builder .hw-gallery { margin: 0; min-height: 0; grid-template-columns: minmax(0, 1fr) clamp(150px, 17%, 260px); gap: var(--s-3); }
+.builder .hw-main { aspect-ratio: auto; height: 100%; min-height: 0; }
+.builder .hw-gallery-side { min-height: 0; overflow-y: auto; padding: 8px 6px 6px 0; }
+.builder .hw-thumbs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hw-specs { display: flex; flex-direction: column; gap: var(--s-3); padding: 2px; margin: -2px; }
+.hw-specs .card-head { min-height: 40px; padding-top: 10px; }
+.hw-specs .card-body { padding-top: 8px; padding-bottom: 12px; }
+.hw-specs .dim { padding: 6px 10px; }
+.hw-specs .dim-grid { gap: 6px; }
+.hw-lower { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: var(--s-4); }
+.hw-lower .card-head { min-height: 40px; padding-top: 10px; }
+.hw-lower .card-body { padding-top: 6px; }
+.hw-lower .joint-list { columns: 2 220px; }
+.hw-lower .joint-list li span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 2200px) { .builder .hw-thumbs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hw-specs .dim-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* ================================================================ Logs */
+.view[data-view="logs"] > .logs { height: auto; min-height: 0; }
+.logs-grid { min-height: 0; }
+.rec-card { align-self: stretch; }
+
+/* ================================================================ minimum size: 1280x720 */
+@media (max-height: 760px) {
+  .view:not([data-view="setup"]) { padding-top: var(--s-3); padding-bottom: var(--s-4); }
+  .view:not([data-view="setup"]) > .view-inner { --fit-gap: var(--s-3); }
+  .view:not([data-view="setup"]) .view-head h1 { font-size: var(--fs-17); }
+  .view:not([data-view="setup"]) .view-head p { font-size: var(--fs-12); }
+  .home-head h1 { font-size: var(--fs-28); }
+}
+
+/* ================================================================ big screens (24" at 2560x1440 and up)
+   Type and chrome step up so nothing reads tiny at arm's length; layouts above use the extra room
+   (Live goes side by side, Overview cards show more, Train shows jobs and history together). */
+@media (min-width: 2200px) and (min-height: 1200px) {
+  :root {
+    --fs-11: 12px; --fs-115: 12.5px; --fs-12: 13.5px; --fs-13: 14.5px; --fs-15: 16.5px; --fs-17: 19px;
+    --fs-22: 25px; --fs-28: 31px; --fs-34: 40px; --fs-48: 54px;
+    --rail-w: 220px; --topbar-h: 66px;
+    --fit-gap: var(--s-5); --home-chrome: 720px;
+  }
+  .view:not([data-view="setup"]) { padding: var(--s-5) var(--s-8) var(--s-6); }
+  .rail a { height: 40px; }
+  .card-head { min-height: 52px; }
+  .field { font-size: var(--fs-13); }
+  .live-instr { grid-template-columns: 1.4fr 1fr 180px; }
+  .live[data-robot="rover"] .live-instr, .live[data-robot="crab"] .live-instr { grid-template-columns: 1.7fr 1fr 180px; }
+  .tune .param { padding: 6px 0; }
+  .tune-grid { grid-template-columns: minmax(0, 2.3fr) minmax(420px, 1fr); }
+  .tune-params { column-width: 380px; }
+  .tune .param-val .field { width: 84px; height: 30px; }
+  .tune .param-val .unit { width: 56px; }
+}
+
+/* instrument headers: the subtitle gives way to the readouts on narrow tiles */
+.inst-head > :first-child { min-width: 0; }
+.inst-head .inst-sub { overflow: hidden; text-overflow: ellipsis; }
+.inst-head > :not(:first-child) { flex: none; }

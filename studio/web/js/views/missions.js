@@ -50,7 +50,8 @@ export function missionsView(ws) {
   // ---------- active mission ----------
   const active = h('section.card.active-mission');
   // ---------- history ----------
-  const history = h('div.history');
+  const history = h('div.history.scroll-y');
+  const histCount = h('span.sub.num');
   ws.on('missions', (all) => render(all.filter(m => (m.robot || id) === id)), { now: true });
 
   function render(list) {
@@ -68,6 +69,7 @@ export function missionsView(ws) {
           cur.report ? reportCard(cur, true) : h('div.report-wait', h('span.faint', isLive ? `The report appears here when ${D.name} is done.` : 'No report.'))));
     }
     const past = list.filter(m => m !== cur);
+    setText(histCount, past.length ? `${past.length} finished` : '');
     if (!past.length) replace(history, h('p.faint.history-empty', 'Finished missions and their photo evidence collect here.'));
     else replace(history, past.map(m => reportCard(m, false)));
   }
@@ -76,7 +78,7 @@ export function missionsView(ws) {
     const r = m.report || {};
     const [label, tone] = STATUS[m.status] || [m.status, ''];
     const conf = r.confidence != null ? Math.round(r.confidence * 100) : null;
-    return h('article' + (inline ? '.report.inline' : '.card.report'),
+    return h('article' + (inline ? '.report.inline' : '.report.hist-item'),
       r.image_b64 ? h('img.report-img', { src: 'data:image/jpeg;base64,' + r.image_b64, alt: `Photo from mission: ${m.title}` }) : inline ? null : h('div.report-img.no-img', icon('camera'), h('span', 'No photo')),
       h('div.report-text',
         inline ? null : h('div.report-meta', h('span.tag' + (tone ? '.' + tone : ''), label), h('span.faint', m.t ? timeAgo(m.t) : '')),
@@ -126,13 +128,13 @@ export function missionsView(ws) {
 
   const placesCard = h('section.card.places-card',
     h('div.card-head', h('h2', 'Places'), h('span.sub', 'Shared by all robots')),
-    h('div.card-body', addForm, placeList));
+    h('div.card-body.places-body', addForm, h('div.places-scroll.scroll-y', placeList)));
 
+  const historyCard = h('section.card.history-card',
+    h('div.card-head', h('h2', 'History'), histCount), history);
   const root = h('div.view-inner.missions',
     h('div.view-head', h('div.titles', h('h1', 'Missions'), h('p.muted', `Tell ${D.name} what to do in plain words. It can use the skills below.`))),
     form,
-    h('div.missions-grid',
-      h('div.missions-main', active, h('h2.section-title', 'History'), history),
-      h('div.missions-side', placesCard)));
+    h('div.missions-grid', active, historyCard, placesCard));
   return { el: root, title: 'Missions', focus: () => input.focus() };
 }

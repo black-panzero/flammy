@@ -117,8 +117,10 @@ export function overviewView(ws) {
     realBtn.hidden = l.connected && l.target === 'real';
   }, { now: true });
 
+  // one screen: the CAD hero and its facts on top, the four status cards in a row underneath
+  [setupBody, trainBody, missionBody, fwBody].forEach(b => b.classList.add('scroll-y'));
   const el = h('div.view-inner.overview',
     hero,
-    h('div.ov-grid', h('div.ov-col', setupCard, missionCard), h('div.ov-col', trainCard, fwCard)));
+    h('div.ov-grid', setupCard, trainCard, missionCard, fwCard));
   return { el, destroy: () => cad.destroy() };
 }

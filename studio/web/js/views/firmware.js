@@ -39,8 +39,8 @@ export function firmwareView(ws) {
   head.el.querySelector('h1').append(statusTag);
   const envSeg = h('div.seg', { role: 'radiogroup', 'aria-label': 'Board env' });
   const statusGrid = h('div.fw-status');
-  const pinsBody = h('div.card-body');
-  const cmdsBody = h('div.card-body');
+  const pinsBody = h('div.card-body.scroll-y');
+  const cmdsBody = h('div.card-body.scroll-y');
   const pinsTitle = h('span.sub');
   let env = null;
 

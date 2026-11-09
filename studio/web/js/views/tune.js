@@ -6,6 +6,7 @@ import { onFrame } from '../frame.js';
 import { send } from '../ws.js';
 import { StripChart } from '../charts.js';
 import { paramsFor } from '../robots.js';
+import { panelSwitch } from './common.js';
 
 function decimals(step) { const s = String(step); return s.includes('.') ? s.split('.')[1].length : 0; }
 const eq = (a, b, p) => Math.abs(a - b) <= p.step / 2;
@@ -104,8 +105,8 @@ export function tuneView(ws) {
     }
     const el = h('div.param', { 'data-name': p.name },
       h('div.param-top',
-        h('label.param-label', dot, h('span', p.label), h('span.param-id.mono', p.name)),
-        h('div.param-val', resetBtn, num, h('span.unit', p.unit || ''))),
+        h('label.param-label', { title: p.note ? `${p.name}: ${p.note}` : p.name }, dot, h('span.param-name', p.label), h('span.param-id.mono', p.name)),
+        h('div.param-val', resetBtn, num, h('span.unit', { title: p.unit || '' }, p.unit || ''))),
       isBool ? h('div.param-bool', control, h('span.faint', 'Reverse motor direction')) : control,
     p.note && !isBool ? h('p.param-note.faint', p.note) : null);
     rows.set(p.name, { sync, mark, el });
@@ -237,7 +238,7 @@ export function tuneView(ws) {
     const r = ws.desc();
     setText(subtitle, balances ? 'Changes apply to the robot as you move them. Save writes them to flash.'
       : `${r?.name || 'Robot'} parameters from robots/${ws.id}/robot.yaml. Changes apply live; Save writes them to flash.`);
-    guide.hidden = !balances;
+    bench.el.hidden = !balances; benchTitle.hidden = balances; if (!balances) bench.set('push');
     pitchChart.querySelector('.legend span:nth-child(2)').hidden = !balances;
     setText(pitchChart.querySelector('h3'), balances ? 'Pitch' : 'Body pitch');
     setText(speedChart.querySelector('h3'), r?.holonomic ? 'Body speed' : 'Wheel speed');
@@ -250,10 +251,18 @@ export function tuneView(ws) {
     if (k !== schemaKey) { schemaKey = k; applyRobot(); }
   });
 
+  // Push test and the tuning procedure share one card; the procedure only exists for balancing robots.
+  const pushPane = h('div.bench-pane', pushResult.parentElement);
+  const guidePane = h('div.bench-pane', guide.querySelector('.guide-steps'), guide.querySelector('.guide-foot'));
+  const bench = panelSwitch([['push', 'Push test', pushPane], ['guide', 'Procedure', guidePane]], 'Bench');
+  const benchTitle = h('h2', 'Push test');
+  const benchCard = h('section.card.bench-card',
+    h('div.card-head', benchTitle, bench.el, pushNote),
+    pushPane, guidePane);
   const root = h('div.view-inner.tune', head,
     h('div.tune-grid',
-      paramsCol,
-      h('div.tune-side', h('div.tune-sticky', pitchChart, speedChart, loopChart, pushCard, guide))));
+      h('div.tune-params-wrap.scroll-y', paramsCol),
+      h('div.tune-side', pitchChart, speedChart, loopChart, benchCard)));
   schemaKey = JSON.stringify([ws.desc()?.tune_groups, (ws.desc()?.params_schema || []).map(p => [p.name, p.min, p.max])]);
   applyRobot();
   return { el: root, title: 'Tune' };

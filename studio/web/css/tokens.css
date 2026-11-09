@@ -32,7 +32,7 @@
   --font: -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", monospace;
 
-  --fs-12: 12px; --fs-13: 13px; --fs-15: 15px; --fs-17: 17px;
+  --fs-11: 11px; --fs-115: 11.5px; --fs-12: 12px; --fs-13: 13px; --fs-15: 15px; --fs-17: 17px;
   --fs-22: 22px; --fs-28: 28px; --fs-34: 34px; --fs-48: 48px;
 
   --r-control: 10px;

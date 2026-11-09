@@ -8,7 +8,7 @@ import { send } from '../ws.js';
 import { StripChart } from '../charts.js';
 import { paramsFor } from '../robots.js';
 import { isEnum } from '../data/workspaces.js';
-import { human, pageHead, statusTag, jobSummary, metricLabel, metricText, stat } from './common.js';
+import { human, pageHead, statusTag, jobSummary, metricLabel, metricText, stat, panelSwitch } from './common.js';
 
 function slider(label, { min, max, step, value, unit, digits = 1 }) {
   const r = h('input.range', { type: 'range', min, max, step, value, 'aria-label': label });
@@ -126,17 +126,24 @@ export function trainView(ws) {
       jobCards[j.kind] = { body, run, title: j.title };
       return h('section.card.job',
         h('div.card-head', h('h2', j.title), run),
-        h('div.card-body', h('p.faint.job-desc', j.description || ''), form.el, body));
+        h('div.card-body.scroll-y', h('p.faint.job-desc', { title: j.description || '' }, j.description || ''), form.el, body));
     }) : h('section.card.empty-card', h('div.empty', icon('simulate'), h('strong', 'No training jobs'), h('p', `Add robots/${id}/training/jobs.py with a JOBS registry to train ${D0.name} here.`))));
     jobsGrid.style.setProperty('--n', Math.min(3, Math.max(1, jobs.length)));
     renderJobs(store.get('train') || {});
   }
 
+  // Jobs and run history share the lower half; on a big screen they sit side by side.
   const runsBody = h('tbody');
+  const runsCard = h('section.card.runs',
+    h('div.card-head', h('h2', 'History'), h('span.sub.mono', `studio/data/workspaces/${id}/train`)),
+    h('div.card-body.scroll-y', h('table.table', h('thead', h('tr', h('th', 'Run'), h('th', 'Job'), h('th', 'Status'), h('th', 'Started'), h('th', 'Summary'), h('th.r', ''))), runsBody)));
+  const sw = panelSwitch([['jobs', 'Training jobs', jobsGrid], ['history', 'History', runsCard]], 'Training');
+  const histBtn = () => sw.el.querySelector('[data-k="history"]');
   function renderJobs(all) {
     const list = Object.values(all).filter(j => j.robot === id).sort((a, b) => (b.t || 0) - (a.t || 0));
     for (const [kind, c] of Object.entries(jobCards)) renderJob(c, list.find(j => j.kind === kind));
     const titles = Object.fromEntries(Object.entries(jobCards).map(([k, c]) => [k, c.title]));
+    setText(histBtn(), list.length ? `History · ${list.length}` : 'History');
     if (!list.length) replace(runsBody, h('tr', h('td', { colspan: 6 }, h('span.faint', 'No runs yet.'))));
     else replace(runsBody, list.map(j => h('tr',
       h('td.mono', j.job_id), h('td', titles[j.kind] || human(j.kind)),
@@ -186,10 +193,7 @@ export function trainView(ws) {
   const root = h('div.view-inner.simulate',
     head.el,
     simCard,
-    h('h2.section-title', 'Training jobs'),
-    jobsGrid,
-    h('section.card.runs',
-      h('div.card-head', h('h2', 'History'), h('span.sub.mono', `studio/data/workspaces/${id}/train`)),
-      h('div.card-body', h('table.table', h('thead', h('tr', h('th', 'Run'), h('th', 'Job'), h('th', 'Status'), h('th', 'Started'), h('th', 'Summary'), h('th.r', ''))), runsBody))));
+    h('div.train-bar', h('h2.section-title', 'Training jobs'), sw.el),
+    h('div.train-body', jobsGrid, runsCard));
   return { el: root, title: 'Simulate & Train' };
 }

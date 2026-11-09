@@ -28,7 +28,7 @@ export function hardwareView(ws) {
   const id = ws.id;
   const head = pageHead('Hardware', '');
   const gallery = h('section.hw-gallery');
-  const left = h('div.builder-col'), right = h('div.builder-col');
+  const specs = h('div.hw-specs.scroll-y'), lower = h('div.hw-lower');
   let shown = 0;
   const renderName = (u) => human(decodeURIComponent(u.split('/').pop()).replace(/\.\w+$/, '').replace(new RegExp('^' + id + '_'), '').replace('front34', 'front three-quarter').replace('rear34', 'rear three-quarter'));
 
@@ -91,11 +91,14 @@ export function hardwareView(ws) {
       h('div.card-body', docs.length ? h('ul.doc-list', docs.map(d => h('li', icon('doc'),
         h('a.doc-title', { href: `#/${id}/setup` }, d.title), h('span.mono.faint.doc-path', d.url.replace(/^\//, ''))))) : h('p.faint', 'No docs listed.')));
 
-    replace(left, bom, mass);
-    replace(right, dims, jointsCard, docsCard);
+    // every lower card scrolls inside itself, so the page never does
+    // a robot without articulated joints gives that slot to the docs
+    for (const c of [bom, jointsCard, docsCard]) c.querySelector('.card-body')?.classList.add('scroll-y');
+    replace(specs, dims, mass, joints.length ? docsCard : null);
+    replace(lower, bom, joints.length ? jointsCard : docsCard);
   }
 
   ws.on('descRev', render, { now: true });
-  const el = h('div.view-inner.builder', head.el, gallery, h('div.builder-grid', left, right));
+  const el = h('div.view-inner.builder', head.el, h('div.hw-top', gallery, specs), lower);
   return { el };
 }

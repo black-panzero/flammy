@@ -40,3 +40,17 @@ export function jobSummary(j) {
 }
 
 export function stat(k, v) { return h('div.stat', h('span.faint', k), h('span.num.stat-v', v)); }
+
+/** Segmented switch for panels that share one slot (narrow screens). `panels` is [[key, label, el], ...].
+ *  Inactive panels get .is-off; a page's CSS may show them all again when there is room. */
+export function panelSwitch(panels, label) {
+  const seg = h('div.seg.panel-seg', { role: 'tablist', 'aria-label': label },
+    panels.map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => set(k) }, l)));
+  function set(k) {
+    for (const [pk, , el] of panels) el.classList.toggle('is-off', pk !== k);
+    seg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
+  }
+  panels.forEach(([, , el]) => el.classList.add('tab-panel'));
+  set(panels[0][0]);
+  return { el: seg, set };
+}
