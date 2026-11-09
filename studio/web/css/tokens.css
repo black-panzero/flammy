@@ -1,0 +1,108 @@
+/* Perceptx Studio design tokens. Names follow docs/DESIGN.md (shared with the iPhone app). */
+:root {
+  color-scheme: light;
+  --bg: #F4F2EE;            /* warm paper */
+  --surface: #FFFFFF;
+  --surface-2: #ECE9E3;     /* inset wells, segmented controls */
+  --surface-3: #E3DFD8;     /* pressed / track fill */
+  --line: rgba(20, 18, 15, .08);
+  --line-2: rgba(20, 18, 15, .14);   /* emphasis hairline, control outlines */
+  --text: #16140F;
+  --text-2: #6B665C;
+  --text-3: #9A958B;        /* metadata, axis labels */
+  --ember: #FF5B1F;
+  --ember-ink: #D9440C;     /* ember as text on paper (contrast) */
+  --ember-soft: #FFE6DA;
+  --ok: #2F9E6B;
+  --warn: #D9930D;
+  --danger: #D93A2B;
+  --danger-soft: #F9E0DC;
+  --eye: #FFF4E8;
+  --field: #F1EEE9;         /* inputs: slightly darker than surface */
+  --scope: #1A1916;         /* camera / instrument well */
+  --elev: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
+  --elev-pop: 0 0 0 1px rgba(20,18,15,.08), 0 1px 2px rgba(0,0,0,.04), 0 12px 32px rgba(0,0,0,.10);
+
+  /* chart series: ink for measured, ember for command/target, text-3 for reference */
+  --plot-1: #16140F;
+  --plot-2: #FF5B1F;
+  --plot-3: #2F9E6B;
+  --plot-grid: rgba(20, 18, 15, .06);
+
+  --font: -apple-system, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Menlo", monospace;
+
+  --fs-12: 12px; --fs-13: 13px; --fs-15: 15px; --fs-17: 17px;
+  --fs-22: 22px; --fs-28: 28px; --fs-34: 34px; --fs-48: 48px;
+
+  --r-control: 10px;
+  --r-card: 16px;
+  --r-tile: 24px;
+
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --rail-w: 196px;
+  --topbar-h: 60px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0C0C0D;
+    --surface: #161618;
+    --surface-2: #1F1F22;
+    --surface-3: #2A2A2E;
+    --line: rgba(255, 255, 255, .08);
+    --line-2: rgba(255, 255, 255, .14);
+    --text: #F3F1EC;
+    --text-2: #9A968D;
+    --text-3: #6E6A63;
+    --ember: #FF6A2B;
+    --ember-ink: #FF7A40;
+    --ember-soft: #3A1E12;
+    --ok: #3DBE83;
+    --warn: #F2B23A;
+    --danger: #FF5547;
+    --danger-soft: #3B1714;
+    --field: #111113;
+    --scope: #08080A;
+    --elev: none;
+    --elev-pop: 0 0 0 1px rgba(255,255,255,.10), 0 16px 40px rgba(0,0,0,.5);
+    --plot-1: #F3F1EC;
+    --plot-2: #FF6A2B;
+    --plot-3: #3DBE83;
+    --plot-grid: rgba(255, 255, 255, .06);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0C0C0D;
+  --surface: #161618;
+  --surface-2: #1F1F22;
+  --surface-3: #2A2A2E;
+  --line: rgba(255, 255, 255, .08);
+  --line-2: rgba(255, 255, 255, .14);
+  --text: #F3F1EC;
+  --text-2: #9A968D;
+  --text-3: #6E6A63;
+  --ember: #FF6A2B;
+  --ember-ink: #FF7A40;
+  --ember-soft: #3A1E12;
+  --ok: #3DBE83;
+  --warn: #F2B23A;
+  --danger: #FF5547;
+  --danger-soft: #3B1714;
+  --field: #111113;
+  --scope: #08080A;
+  --elev: none;
+  --elev-pop: 0 0 0 1px rgba(255,255,255,.10), 0 16px 40px rgba(0,0,0,.5);
+  --plot-1: #F3F1EC;
+  --plot-2: #FF6A2B;
+  --plot-3: #3DBE83;
+  --plot-grid: rgba(255, 255, 255, .06);
+}

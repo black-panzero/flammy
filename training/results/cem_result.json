@@ -1,0 +1,107 @@
+{
+  "params": {
+    "kp_pitch": 1.40657,
+    "kd_pitch": 0.05578,
+    "kp_speed": 0.01834,
+    "ki_speed": 0.00139,
+    "comp_alpha": 0.99382,
+    "kp_yaw": 0.18911
+  },
+  "cost": 10.447365708286474,
+  "falls": 0.0,
+  "init": {
+    "kp_pitch": 1.46691,
+    "kd_pitch": 0.09838,
+    "kp_speed": 0.0079,
+    "ki_speed": 0.00142,
+    "comp_alpha": 0.98,
+    "kp_yaw": 0.4
+  },
+  "history": [
+    {
+      "iter": 0,
+      "best": 14.596875164722077,
+      "median": 19.28450565178462,
+      "mean_params": {
+        "kp_pitch": 1.5859,
+        "kd_pitch": 0.07927,
+        "kp_speed": 0.01267,
+        "ki_speed": 0.00117,
+        "comp_alpha": 0.98186,
+        "kp_yaw": 0.44955
+      }
+    },
+    {
+      "iter": 1,
+      "best": 10.358133804656351,
+      "median": 13.574937280369337,
+      "mean_params": {
+        "kp_pitch": 1.49208,
+        "kd_pitch": 0.04736,
+        "kp_speed": 0.01256,
+        "ki_speed": 0.00124,
+        "comp_alpha": 0.98716,
+        "kp_yaw": 0.44263
+      }
+    },
+    {
+      "iter": 2,
+      "best": 8.103925303352186,
+      "median": 10.642517784700926,
+      "mean_params": {
+        "kp_pitch": 1.47436,
+        "kd_pitch": 0.0488,
+        "kp_speed": 0.01563,
+        "ki_speed": 0.00115,
+        "comp_alpha": 0.99016,
+        "kp_yaw": 0.35872
+      }
+    },
+    {
+      "iter": 3,
+      "best": 9.096976847140864,
+      "median": 10.378466557679864,
+      "mean_params": {
+        "kp_pitch": 1.58054,
+        "kd_pitch": 0.05302,
+        "kp_speed": 0.01816,
+        "ki_speed": 0.00105,
+        "comp_alpha": 0.99324,
+        "kp_yaw": 0.34744
+      }
+    },
+    {
+      "iter": 4,
+      "best": 7.960717070891053,
+      "median": 9.59683252051892,
+      "mean_params": {
+        "kp_pitch": 1.65773,
+        "kd_pitch": 0.05099,
+        "kp_speed": 0.01807,
+        "ki_speed": 0.00136,
+        "comp_alpha": 0.99355,
+        "kp_yaw": 0.34736
+      }
+    },
+    {
+      "iter": 5,
+      "best": 10.432089905582899,
+      "median": 10.77665115198663,
+      "mean_params": {
+        "kp_pitch": 1.86056,
+        "kd_pitch": 0.05528,
+        "kp_speed": 0.01722,
+        "ki_speed": 0.00138,
+        "comp_alpha": 0.99276,
+        "kp_yaw": 0.3532
+      }
+    }
+  ],
+  "seconds": 175.2,
+  "config": {
+    "iters": 6,
+    "pop": 16,
+    "episodes": 3,
+    "workers": 4
+  }
+}

@@ -1,0 +1,348 @@
+#include "safety.h"
+
+#include <math.h>
+
+#include "fwp1.h"
+
+namespace safety {
+
+using namespace fwp1;
+
+static inline int32_t since(uint32_t now, uint32_t then) { return (int32_t)(now - then); }
+
+static float approach(float x, float target, float max_step) {
+  if (x < target) return (target - x > max_step) ? x + max_step : target;
+  if (x > target) return (x - target > max_step) ? x - max_step : target;
+  return x;
+}
+
+void Supervisor::begin(uint32_t now_ms, uint8_t boot_faults) {
+  now_ = now_ms;
+  faults_ = boot_faults;
+  owner_ = 0;
+  mode_ = MODE_BALANCE;
+  armed_ = false;
+  target_v_ = target_w_ = cmd_v_ = cmd_w_ = 0;
+  drive_active_ = false;
+  imu_ok_since_ = now_ms;
+  enter(ST_IDLE);
+  event("boot complete");
+}
+
+void Supervisor::event(const char* e) {
+  event_ = e;
+  ++event_n_;
+}
+
+void Supervisor::enter(uint8_t st) {
+  if (st == state_) return;
+  state_ = st;
+  upright_timing_ = false;
+  if (st == ST_BALANCING) reset_req_ = true;
+  if (st != ST_BALANCING && st != ST_WHEELS_TEST) {
+    cmd_v_ = cmd_w_ = 0;
+    target_v_ = target_w_ = 0;
+    drive_active_ = false;
+  }
+}
+
+void Supervisor::disarm_to(uint8_t st) {
+  armed_ = false;
+  enter(st);
+}
+
+bool Supervisor::motors_enabled() const {
+  return state_ == ST_BALANCING || state_ == ST_WHEELS_TEST;
+}
+bool Supervisor::balancing() const { return state_ == ST_BALANCING; }
+bool Supervisor::wheels_test() const { return state_ == ST_WHEELS_TEST; }
+
+bool Supervisor::seen_recently(uint32_t now, uint8_t src, uint32_t window_ms) const {
+  if (src > 5 || !seen_[src]) return false;
+  return since(now, last_rx_[src]) < (int32_t)window_ms;
+}
+
+bool Supervisor::claim_allowed(uint32_t now, uint8_t src, bool force) const {
+  if (force) return true;
+  if (src == SRC_PHONE) return true;
+  // Phone priority: a non-phone claim is refused while the phone is active.
+  return !seen_recently(now, SRC_PHONE, PHONE_PRIORITY_MS);
+}
+
+// Put the robot in the state that matches (mode, armed). Never leaves ESTOP.
+void Supervisor::apply_mode_state() {
+  if (state_ == ST_ESTOP || state_ == ST_CALIBRATING) return;
+  if (!armed_) {
+    enter(ST_IDLE);
+    return;
+  }
+  switch (mode_) {
+    case MODE_BALANCE:
+      if (state_ != ST_BALANCING && state_ != ST_FALLEN) enter(ST_ARMED_WAIT);
+      break;
+    case MODE_WHEELS_TEST:
+      enter(ST_WHEELS_TEST);
+      break;
+    default:
+      disarm_to(ST_IDLE);
+      break;
+  }
+}
+
+RxResult Supervisor::do_arm(uint32_t now, uint8_t src, uint8_t on) {
+  if (!on) {
+    if (owner_ != 0 && owner_ != src) return {true, ACK_NOT_OWNER};
+    if (state_ == ST_ESTOP) {
+      armed_ = false;  // stays latched in ESTOP until ARM(1)
+      return {true, ACK_OK};
+    }
+    if (state_ == ST_CALIBRATING) return {true, ACK_OK};
+    disarm_to(ST_IDLE);
+    event("disarmed");
+    return {true, ACK_OK};
+  }
+  // ARM(1)
+  if (owner_ != src) {
+    if (owner_ != 0 && !claim_allowed(now, src, false)) {
+      event("arm refused: phone has priority");
+      return {true, ACK_NOT_OWNER};
+    }
+    owner_ = src;
+  }
+  if (faults_ & (F_IMU | F_MOTOR)) {
+    event("arm refused: IMU/motor fault");
+    return {true, ACK_REFUSED};
+  }
+  if (faults_ & F_LOW_BATT) {
+    event("arm refused: low battery");
+    return {true, ACK_REFUSED};
+  }
+  if (state_ == ST_CALIBRATING) {
+    event("arm refused: calibrating");
+    return {true, ACK_REFUSED};
+  }
+  faults_ &= (uint8_t) ~(F_TILT | F_CMD_TIMEOUT | F_BROWNOUT);
+  if (mode_ != MODE_BALANCE && mode_ != MODE_WHEELS_TEST) mode_ = MODE_BALANCE;
+  armed_ = true;
+  if (state_ == ST_ESTOP) state_ = ST_IDLE;  // ARM is the only way out of ESTOP
+  apply_mode_state();
+  event("armed");
+  return {true, ACK_OK};
+}
+
+RxResult Supervisor::do_mode(uint32_t now, uint8_t src, uint8_t m) {
+  (void)now;
+  if (m > MODE_CALIBRATE_IMU) return {true, ACK_BAD_PAYLOAD};
+  if (owner_ != 0 && owner_ != src) return {true, ACK_NOT_OWNER};
+  if (m == MODE_CALIBRATE_IMU) {
+    if (state_ == ST_BALANCING || state_ == ST_ESTOP) {
+      event("calibrate refused: disarm first");
+      return {true, ACK_REFUSED};
+    }
+    mode_ = m;
+    armed_ = false;
+    enter(ST_CALIBRATING);
+    event("calibrating IMU: keep the robot still");
+    return {true, ACK_OK};
+  }
+  if (state_ == ST_CALIBRATING) return {true, ACK_REFUSED};
+  if (m == MODE_WHEELS_TEST && (state_ == ST_BALANCING || state_ == ST_FALLEN)) {
+    event("wheels test refused while balancing: disarm first");
+    return {true, ACK_REFUSED};
+  }
+  mode_ = m;
+  if (m == MODE_IDLE) armed_ = false;
+  apply_mode_state();
+  return {true, ACK_OK};
+}
+
+RxResult Supervisor::on_frame(uint32_t now, uint8_t src, uint8_t type, const uint8_t* p,
+                              size_t len) {
+  now_ = now;
+  // ESTOP from ANY source always wins, even unknown/robot src ids.
+  if (type == T_ESTOP) {
+    armed_ = false;
+    enter(ST_ESTOP);
+    event("ESTOP");
+    if (src <= 5) {
+      last_rx_[src] = now;
+      seen_[src] = true;
+    }
+    return {true, ACK_OK};
+  }
+  if (!src_is_client(src)) return {false, ACK_REFUSED};
+  last_rx_[src] = now;
+  seen_[src] = true;
+  if (src == owner_) faults_ &= (uint8_t)~F_CMD_TIMEOUT;
+
+  switch (type) {
+    case T_DRIVE: {
+      Drive d;
+      if (!parse_drive(p, len, &d)) return {true, ACK_BAD_PAYLOAD};
+      if (owner_ == 0 || src != owner_) return {true, ACK_NOT_OWNER};
+      if (state_ == ST_ESTOP) return {false, ACK_REFUSED};
+      const float vmax = cfg_.max_speed_mm_s, wmax = cfg_.max_turn_mrad_s;
+      float v = d.v_mm_s, w = d.w_mrad_s;
+      target_v_ = v > vmax ? vmax : (v < -vmax ? -vmax : v);
+      target_w_ = w > wmax ? wmax : (w < -wmax ? -wmax : w);
+      uint32_t ttl = d.ttl_ms > MAX_TTL_MS ? MAX_TTL_MS : d.ttl_ms;
+      drive_expiry_ms_ = now + ttl;
+      drive_active_ = ttl > 0;
+      return {false, ACK_OK};  // DRIVE is not ACKed on success (rate)
+    }
+    case T_ARM: {
+      uint8_t on;
+      if (!parse_u8(p, len, &on)) return {true, ACK_BAD_PAYLOAD};
+      return do_arm(now, src, on);
+    }
+    case T_MODE: {
+      uint8_t m;
+      if (!parse_u8(p, len, &m)) return {true, ACK_BAD_PAYLOAD};
+      return do_mode(now, src, m);
+    }
+    case T_CLAIM: {
+      uint8_t force;
+      if (!parse_u8(p, len, &force)) return {true, ACK_BAD_PAYLOAD};
+      if (owner_ == src) return {true, ACK_OK};
+      if (!claim_allowed(now, src, force != 0)) {
+        event("claim refused: phone has priority (use force)");
+        return {true, ACK_REFUSED};
+      }
+      owner_ = src;
+      target_v_ = target_w_ = 0;  // new owner starts from a standstill command
+      drive_active_ = false;
+      event("ownership transferred");
+      return {true, ACK_OK};
+    }
+    default:
+      return {false, ACK_OK};  // HEARTBEAT, HELLO, PARAM_*, ...: activity only
+  }
+}
+
+void Supervisor::calibration_done(bool ok) {
+  if (state_ != ST_CALIBRATING) return;
+  mode_ = MODE_BALANCE;
+  state_ = ST_IDLE;  // direct: enter() would be a no-op guard otherwise fine
+  armed_ = false;
+  if (ok) {
+    faults_ &= (uint8_t)~F_IMU;
+    event("IMU calibration done");
+  } else {
+    event("IMU calibration failed: robot moved");
+  }
+}
+
+void Supervisor::tick(const TickIn& in) {
+  const uint32_t now = in.now_ms;
+  now_ = now;
+  if (state_ == ST_BOOT) return;
+  const float dt = (in.dt > 0 && in.dt < 0.1f) ? in.dt : 0.005f;
+
+  // --- motor fault (init failure) is permanent
+  if (!in.motor_ok) {
+    if (!(faults_ & F_MOTOR)) event("motor driver fault");
+    faults_ |= F_MOTOR;
+    if (motors_enabled() || state_ == ST_ARMED_WAIT || state_ == ST_FALLEN) disarm_to(ST_IDLE);
+  }
+
+  // --- IMU health
+  if (!in.imu_ok) {
+    imu_ok_since_ = now;
+    if (++imu_fail_ >= IMU_FAIL_TICKS) {
+      if (!(faults_ & F_IMU)) event("IMU fault: motors off");
+      faults_ |= F_IMU;
+      if (state_ == ST_BALANCING || state_ == ST_WHEELS_TEST || state_ == ST_ARMED_WAIT ||
+          state_ == ST_FALLEN)
+        disarm_to(ST_IDLE);
+    }
+  } else {
+    imu_fail_ = 0;
+    if ((faults_ & F_IMU) && since(now, imu_ok_since_) >= (int32_t)IMU_RECOVER_MS)
+      faults_ &= (uint8_t)~F_IMU;
+  }
+  const bool imu_valid = imu_fail_ == 0;
+
+  // --- battery (ignored when no battery is sensed, e.g. USB bench power)
+  if (in.vbat_mv >= VBAT_PRESENT_MV) {
+    if (in.vbat_mv < cfg_.vbat_low_mv) {
+      high_timing_ = false;
+      if (!low_timing_) { low_timing_ = true; low_since_ = now; }
+      if (!(faults_ & F_LOW_BATT) && since(now, low_since_) >= (int32_t)LOW_BATT_HOLD_MS) {
+        faults_ |= F_LOW_BATT;
+        event("low battery");
+      }
+    } else if (in.vbat_mv > cfg_.vbat_low_mv + LOW_BATT_HYST_MV) {
+      low_timing_ = false;
+      if (!high_timing_) { high_timing_ = true; high_since_ = now; }
+      if ((faults_ & F_LOW_BATT) && since(now, high_since_) >= (int32_t)LOW_BATT_HOLD_MS)
+        faults_ &= (uint8_t)~F_LOW_BATT;
+    }
+  } else {
+    low_timing_ = high_timing_ = false;
+  }
+
+  // --- command timeout (owner silent)
+  if (owner_ != 0 && seen_[owner_] &&
+      since(now, last_rx_[owner_]) > (int32_t)cfg_.cmd_timeout_ms) {
+    if (!(faults_ & F_CMD_TIMEOUT)) event("command timeout: setpoint 0");
+    faults_ |= F_CMD_TIMEOUT;
+  }
+
+  // --- state transitions driven by pitch
+  const float tilt_from_trim = fabsf(in.pitch_deg - cfg_.pitch_trim_deg);
+  const bool upright = imu_valid && tilt_from_trim < UPRIGHT_DEG;
+  switch (state_) {
+    case ST_ARMED_WAIT:
+      if (upright) {
+        if (!upright_timing_) { upright_timing_ = true; upright_since_ = now; }
+        if (since(now, upright_since_) >= (int32_t)ARM_UPRIGHT_MS) {
+          enter(ST_BALANCING);
+          event("balancing");
+        }
+      } else {
+        upright_timing_ = false;
+      }
+      break;
+    case ST_BALANCING:
+      if (fabsf(in.pitch_deg) > cfg_.fall_angle_deg) {
+        faults_ |= F_TILT;
+        enter(ST_FALLEN);
+        event("fallen: motors off");
+      }
+      break;
+    case ST_FALLEN:
+      if (armed_ && upright) {
+        if (!upright_timing_) { upright_timing_ = true; upright_since_ = now; }
+        if (since(now, upright_since_) >= (int32_t)REARM_UPRIGHT_MS) {
+          faults_ &= (uint8_t)~F_TILT;
+          enter(ST_BALANCING);
+          event("recovered: balancing");
+        }
+      } else {
+        upright_timing_ = false;
+      }
+      break;
+    default:
+      break;
+  }
+
+  // --- setpoint: TTL / timeout -> 0, then ramp
+  float tv = 0, tw = 0;
+  const bool active = motors_enabled();
+  if (active && drive_active_ && since(now, drive_expiry_ms_) < 0 &&
+      !(faults_ & F_CMD_TIMEOUT)) {
+    tv = target_v_;
+    tw = target_w_;
+  } else {
+    drive_active_ = false;
+  }
+  if (faults_ & F_LOW_BATT) tv *= LOW_BATT_SPEED_SCALE;
+  if (active) {
+    cmd_v_ = approach(cmd_v_, tv, cfg_.max_accel_mm_s2 * dt);
+    cmd_w_ = approach(cmd_w_, tw, cfg_.max_turn_mrad_s * TURN_RAMP_PER_S * dt);
+  } else {
+    cmd_v_ = cmd_w_ = 0;
+  }
+}
+
+}  // namespace safety

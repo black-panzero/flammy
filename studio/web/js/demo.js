@@ -1,0 +1,552 @@
+// Built-in simulator for demo mode. Speaks the same messages as the Studio server
+// (protocol/STUDIO_API.md) so every screen works without hardware or backend.
+// Physics: planar inverted pendulum on wheels, driven by the exact firmware control law.
+import { PARAMS, FLAMY } from './data/flamy.js';
+
+const G = 9.81, DT = 0.005, D2R = Math.PI / 180, R2D = 180 / Math.PI;
+// The toy plant is stiffer than the real robot, so the speed-loop gains are scaled to keep
+// firmware defaults stable here; raising kp_speed ~4x still produces the classic wobble.
+const SPEED_MODEL = 1.0; // tuned defaults are stable; kept as a knob for experiments
+
+const PLACES0 = [
+  { id: 'p1', name: 'Front door', x: 2.6, y: 0.4, yaw: 0 },
+  { id: 'p2', name: 'Kitchen', x: -1.3, y: 1.9, yaw: 2.2 },
+  { id: 'p3', name: 'Charging dock', x: 0, y: 0, yaw: 0 },
+  { id: 'p4', name: 'Living room window', x: 1.1, y: -1.7, yaw: -1.4 },
+];
+
+const LOG_LINES = {
+  robot: [
+    [1, 'IMU ok · MPU-6050 @0x68 · gyro bias calibrated'], [1, 'telemetry subscriber added 192.168.1.20:52114'],
+    [0, 'loop jitter p99 61 µs'], [0, 'speed loop integrator 3.2'], [1, 'owner → studio (src 2)'],
+    [2, 'drive ttl expired, ramping setpoint to 0'], [0, 'heartbeat rx from studio'], [1, 'state balancing'],
+    [2, 'vbat 11.42 V under load'], [0, 'param kp_pitch = 0.320'], [3, 'tilt fault: |pitch| 41.2° > fall_angle 40.0°'],
+  ],
+  studio: [
+    [1, 'ui client connected'], [0, 'udp tx DRIVE v=0.18 w=0.00 ttl=300'], [1, 'recorder flushed 4,812 frames'],
+    [0, 'rtt sample 0.8 ms'], [1, 'sim realtime factor 1.00'], [2, 'ui drive stream gap 340 ms'],
+    [1, 'trainer worker idle'], [0, 'state relay 30 Hz (robot 50 Hz)'],
+  ],
+  phone: [
+    [1, 'ARKit tracking normal'], [1, 'speech recognizer ready (on-device)'], [0, 'vision: person 0.84'],
+    [2, 'ARKit tracking limited: insufficient features'], [1, 'brain → thinking'], [1, 'Claude plan: 4 steps'],
+    [0, 'frame 640×360 q0.6 22 KB'], [1, 'face emote: curious'],
+  ],
+};
+
+export function createDemo(emit, { phone: withPhone = true } = {}) {
+  const P = Object.fromEntries(PARAMS.map(p => [p.name, p.default]));
+  const saved = { ...P };
+  const s = {
+    th: 1.5 * D2R, thd: 0, v: 0, x: 0, y: 0, psi: 0.15, yr: 0,
+    cmdV: 0, cmdW: 0, tgtV: 0, tgtW: 0, ttl: 0, integ: 0, integP: 0, target: 0, aCmd: 0,
+    armed: true, state: 'balancing', mode: 'balance', faults: 0, owner: 2,
+    vbat: 11840, tick: 0, tms: 0, fallenAt: 0, waitAt: 0, calibAt: 0, lastLoop: 5000,
+    simRunning: true, phoneMass: 174, scenario: 'flat_floor',
+  };
+  let timers = [], places = PLACES0.map(p => ({ ...p })), recording = null, jobSeq = 3;
+  let mission = null, missionSeq = 3, person = { x: 2.0, y: -0.6, vis: true }, userDriveT = 0;
+  const cam = document.createElement('canvas'); cam.width = 640; cam.height = 360;
+  const cx = cam.getContext('2d');
+  let lastFrame = null;
+
+  const nowS = () => Date.now() / 1000;
+  const log = (level, source, text, t = nowS()) => emit({ type: 'log', level, source, text, t });
+
+  // ---------- physics ----------
+  function L() { return 0.25 + (s.phoneMass - 174) * 0.0006; }
+
+  function step() {
+    s.tick++; s.tms += 5;
+    // DRIVE ttl
+    if (s.ttl > 0) s.ttl -= DT * 1000; else { s.tgtV = 0; s.tgtW = 0; }
+    // setpoint ramp
+    const maxV = P.max_speed_mm_s, acc = P.max_accel_mm_s2 * DT;
+    const tv = Math.max(-maxV, Math.min(maxV, s.tgtV));
+    s.cmdV += Math.max(-acc, Math.min(acc, tv - s.cmdV));
+    s.cmdW += Math.max(-0.05, Math.min(0.05, s.tgtW - s.cmdW));
+    const vmm = s.v * 1000;
+    const motorsOn = s.state === 'balancing';
+
+    if (s.state === 'wheels_test') {
+      s.th += (0 - s.th) * 0.05; s.thd = 0;
+      s.v = s.cmdV / 1000;
+    } else if (motorsOn) {
+      if (s.tick % 4 === 0) { // 50 Hz speed loop
+        const err = s.cmdV - vmm;
+        s.integ = Math.max(-2000, Math.min(2000, s.integ + err * 0.02));
+        const tilt = P.max_tilt_deg;
+        s.target = Math.max(-tilt, Math.min(tilt, SPEED_MODEL * (P.kp_speed * err + P.ki_speed * s.integ))) + P.pitch_trim_deg;
+      }
+      const pitch = s.th * R2D + noise(0.02), prate = s.thd * R2D + noise(0.4);
+      const e = pitch - s.target;
+      s.integP = Math.max(-50, Math.min(50, s.integP + e * DT));
+      s.aCmd = P.kp_pitch * e + P.kd_pitch * prate + P.ki_pitch * s.integP;
+      s.v += s.aCmd * DT;
+      s.v = Math.max(-maxV / 1000, Math.min(maxV / 1000, s.v));
+    } else {
+      s.aCmd = 0; s.v *= 0.96; // coasting / braked
+    }
+    if (s.state !== 'wheels_test') {
+      const a = motorsOn ? s.aCmd : 0;
+      let thdd = (G * Math.sin(s.th) - a * Math.cos(s.th)) / L() - 0.08 * s.thd;
+      if (s.state === 'idle' || s.state === 'estop' || s.state === 'armed_wait' || s.state === 'calibrating') {
+        // resting on the kickstand (or being held upright for armed_wait)
+        const rest = s.state === 'armed_wait' ? 0 : -11 * D2R;
+        thdd = (rest - s.th) * 60 - 12 * s.thd;
+      }
+      s.thd += thdd * DT; s.th += s.thd * DT;
+      if (Math.abs(s.th) > 82 * D2R) { s.th = Math.sign(s.th) * 82 * D2R; s.thd = 0; }
+    }
+    // yaw
+    const track = P.track_mm / 1000;
+    let dv = 0;
+    if (motorsOn || s.state === 'wheels_test') dv = (P.k_yaw * s.cmdW + P.kp_yaw * (s.cmdW - s.yr)) * track / 2;
+    s.yr = (2 * dv) / track;
+    s.psi += s.yr * DT;
+    s.x += s.v * Math.cos(s.psi) * DT; s.y += s.v * Math.sin(s.psi) * DT;
+    s.vl = (s.v - dv) * 1000; s.vr = (s.v + dv) * 1000;
+
+    // safety
+    const pd = s.th * R2D;
+    if (motorsOn && Math.abs(pd) > P.fall_angle_deg) {
+      s.state = 'fallen'; s.faults |= 0x08; s.fallenAt = s.tms; s.integ = 0; s.integP = 0;
+      log(3, 'robot', `tilt fault: |pitch| ${Math.abs(pd).toFixed(1)}° > fall_angle ${P.fall_angle_deg.toFixed(1)}°`);
+    }
+    if (s.state === 'fallen' && s.tms - s.fallenAt > 2600) {
+      // someone picks Flamy up
+      s.th = 2 * D2R; s.thd = 0; s.v = 0; s.faults &= ~0x08;
+      if (s.armed) { s.state = 'armed_wait'; s.waitAt = s.tms; log(1, 'robot', 'held upright, re-arming'); }
+      else s.state = 'idle';
+    }
+    if (s.state === 'armed_wait' && s.tms - s.waitAt > 1000) { s.state = 'balancing'; s.th = 0.5 * D2R; s.thd = 0; log(1, 'robot', 'state balancing'); }
+    if (s.state === 'calibrating' && s.tms - s.calibAt > 3000) { s.state = 'idle'; log(1, 'robot', 'IMU calibration done · bias gx -0.42 gy 0.11 gz 0.07 °/s'); }
+
+    // battery: slow drain + sag under accel
+    s.vbat -= 0.0009 + Math.abs(s.aCmd) * 0.0004;
+    if (s.vbat < 10200) s.vbat = 12550; // demo: swap the pack
+    s.lastLoop = 5000 + Math.round(noise(14)) + (Math.random() < 0.004 ? 180 : 0);
+  }
+
+  function noise(a) { return (Math.random() + Math.random() + Math.random() - 1.5) * a; }
+
+  // ---------- autopilot (missions) ----------
+  function autopilot() {
+    if (!mission || mission.phase !== 'go' || s.state !== 'balancing') return;
+    if (Date.now() - userDriveT < 1500) return; // operator override
+    const goal = mission.goal;
+    const dx = goal.x - s.x, dy = goal.y - s.y, d = Math.hypot(dx, dy);
+    if (d < 0.15) { advanceMission(); s.tgtV = 0; s.tgtW = 0; return; }
+    let he = Math.atan2(dy, dx) - s.psi; he = Math.atan2(Math.sin(he), Math.cos(he));
+    s.tgtW = Math.max(-1.6, Math.min(1.6, 2.2 * he));
+    s.tgtV = Math.max(0, Math.min(320, 420 * d)) * Math.max(0, Math.cos(he)) ** 2;
+    s.ttl = 300;
+  }
+
+  // ---------- emit state ----------
+  function stateMsg() {
+    return {
+      type: 'state', t_ms: s.tms, pitch_deg: +(s.th * R2D + noise(0.03)).toFixed(2), pitch_rate_dps: +(s.thd * R2D).toFixed(1),
+      yaw_rate_dps: +(s.yr * R2D).toFixed(1), v_left: Math.round(s.vl || 0), v_right: Math.round(s.vr || 0),
+      x_mm: Math.round(s.x * 1000), y_mm: Math.round(s.y * 1000), heading_deg: +(((s.psi * R2D + 180) % 360 + 360) % 360 - 180).toFixed(2),
+      vbat_mv: Math.round(s.vbat), state: ['boot', 'idle', 'armed_wait', 'balancing', 'fallen', 'estop', 'wheels_test', 'calibrating'].indexOf(s.state),
+      state_name: s.state, faults: s.faults, fault_names: s.faults & 0x08 ? ['tilt'] : [], owner: s.owner,
+      cmd_v: Math.round(s.cmdV), cmd_w: Math.round(s.cmdW * 1000), loop_us: s.lastLoop, rx_hz: 50,
+      target_pitch_deg: +s.target.toFixed(2), // extra field: the sim knows its true speed-loop output
+    };
+  }
+
+  // ---------- fake phone camera ----------
+  function project(wx, wy) {
+    const dx = wx - s.x, dy = wy - s.y;
+    const fwd = dx * Math.cos(s.psi) + dy * Math.sin(s.psi);
+    const left = -dx * Math.sin(s.psi) + dy * Math.cos(s.psi);
+    if (fwd < 0.25) return null;
+    return { sx: 320 - (left / fwd) * 420, dist: fwd };
+  }
+
+  function drawCamera() {
+    const W = 640, H = 360;
+    const horizon = H * 0.5 + s.th * R2D * 7; // the phone tilts with the body
+    const g = cx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#3a332c'); g.addColorStop(Math.max(0.01, Math.min(0.99, horizon / H)), '#6b5f52');
+    g.addColorStop(Math.max(0.02, Math.min(1, horizon / H + 0.01)), '#5a4634'); g.addColorStop(1, '#2b2119');
+    cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+    // floor boards
+    cx.strokeStyle = 'rgba(0,0,0,.18)'; cx.lineWidth = 1;
+    for (let i = -8; i <= 8; i++) {
+      const off = ((i * 0.5 - (s.psi * 2) % 0.5) * 380);
+      cx.beginPath(); cx.moveTo(320 + off * 0.08, horizon); cx.lineTo(320 + off * 2.2, H); cx.stroke();
+    }
+    // baseboard
+    cx.fillStyle = 'rgba(255,240,220,.08)'; cx.fillRect(0, horizon - 6, W, 6);
+    const dets = [];
+    // objects in world
+    const objs = [
+      { kind: 'door', x: 3.4, y: 0.4, w: 0.9, hgt: 2.0 },
+      { kind: 'window', x: 1.1, y: -2.6, w: 1.4, hgt: 1.0, z: 0.9 },
+      { kind: 'plant', x: -0.4, y: 2.6, w: 0.4, hgt: 0.8 },
+      { kind: 'person', x: person.x, y: person.y, w: 0.45, hgt: 1.7 },
+    ];
+    const projected = objs.map(o => ({ o, p: project(o.x, o.y) })).filter(e => e.p).sort((a, b) => b.p.dist - a.p.dist);
+    for (const { o, p } of projected) {
+      const sc = 300 / p.dist;
+      const w = o.w * sc, hh = o.hgt * sc, base = horizon + 0.35 * sc - (o.z || 0) * sc;
+      const x0 = p.sx - w / 2, y0 = base - hh;
+      if (x0 > W || x0 + w < 0) continue;
+      if (o.kind === 'door') {
+        cx.fillStyle = '#d9cbb6'; cx.fillRect(x0 - w * 0.08, y0 - hh * 0.04, w * 1.16, hh * 1.04);
+        cx.fillStyle = '#1b1612'; cx.fillRect(x0, y0, w, hh); // open gap
+        cx.fillStyle = '#8a6a4b'; cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x0 + w * 0.42, y0 + hh * 0.05); cx.lineTo(x0 + w * 0.42, y0 + hh * 0.97); cx.lineTo(x0, y0 + hh); cx.fill();
+        cx.fillStyle = 'rgba(255,220,170,.25)'; cx.fillRect(x0 + w * 0.45, y0 + hh * 0.1, w * 0.5, hh * 0.85);
+        dets.push({ label: 'door · open', conf: 0.92, box: [x0 / W, y0 / H, w / W, hh / H] });
+      } else if (o.kind === 'window') {
+        cx.fillStyle = '#c9d2cf'; cx.fillRect(x0, y0, w, hh);
+        cx.fillStyle = '#a9b6b3'; cx.fillRect(x0 + w / 2 - 1, y0, 2, hh); cx.fillRect(x0, y0 + hh / 2 - 1, w, 2);
+        dets.push({ label: 'window', conf: 0.77, box: [x0 / W, y0 / H, w / W, hh / H] });
+      } else if (o.kind === 'plant') {
+        cx.fillStyle = '#3f4f36'; cx.beginPath(); cx.ellipse(p.sx, y0 + hh * 0.35, w * 0.6, hh * 0.4, 0, 0, 7); cx.fill();
+        cx.fillStyle = '#7a5a3f'; cx.fillRect(p.sx - w * 0.3, y0 + hh * 0.65, w * 0.6, hh * 0.35);
+        dets.push({ label: 'potted plant', conf: 0.68, box: [(p.sx - w * 0.6) / W, y0 / H, (w * 1.2) / W, hh / H] });
+      } else if (o.kind === 'person' && person.vis) {
+        cx.fillStyle = '#26303a'; cx.beginPath(); cx.roundRect(x0 + w * 0.1, y0 + hh * 0.18, w * 0.8, hh * 0.45, w * 0.2); cx.fill();
+        cx.fillStyle = '#1d232b'; cx.fillRect(x0 + w * 0.2, y0 + hh * 0.6, w * 0.25, hh * 0.4); cx.fillRect(x0 + w * 0.55, y0 + hh * 0.6, w * 0.25, hh * 0.4);
+        cx.fillStyle = '#c69c7c'; cx.beginPath(); cx.arc(p.sx, y0 + hh * 0.09, w * 0.22, 0, 7); cx.fill();
+        dets.push({ label: 'person', conf: 0.86, box: [x0 / W, y0 / H, w / W, hh / H] });
+      }
+    }
+    // vignette + sensor noise
+    const v = cx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.7);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.45)');
+    cx.fillStyle = v; cx.fillRect(0, 0, W, H);
+    return dets.filter(d => d.box[0] + d.box[2] > 0 && d.box[0] < 1)
+      .map(d => ({ ...d, box: d.box.map(n => +n.toFixed(4)) }));
+  }
+
+  function sendFrame() {
+    if (!withPhone) return;
+    const detections = drawCamera();
+    const url = cam.toDataURL('image/jpeg', 0.62);
+    lastFrame = url.slice(url.indexOf(',') + 1);
+    emit({ type: 'phone_frame', jpeg_b64: lastFrame, w: 640, h: 360, t: nowS(), detections });
+    emit({ type: 'phone_pose', x: +s.x.toFixed(3), y: 0.26, z: +(-s.y).toFixed(3), yaw: +s.psi.toFixed(3), tracking: 'normal' });
+  }
+
+  // ---------- missions ----------
+  function planFor(text) {
+    const t = text.toLowerCase();
+    const place = places.find(p => t.includes(p.name.toLowerCase())) ||
+      (t.includes('door') ? places.find(p => /door/i.test(p.name)) : null) ||
+      (t.includes('kitchen') ? places.find(p => /kitchen/i.test(p.name)) : null) ||
+      (t.includes('window') ? places.find(p => /window/i.test(p.name)) : null) ||
+      (/(dock|charge|home)/.test(t) ? places.find(p => /dock/i.test(p.name)) : null);
+    const isCheck = /(check|is |are |look|see|open|closed)/.test(t);
+    return { place, isCheck };
+  }
+
+  function startMission(text) {
+    if (mission && mission.status === 'running') abortMission('replaced');
+    const { place, isCheck } = planFor(text);
+    const goal = place || places[0];
+    const steps = [
+      { label: 'Understand request', status: 'done' },
+      { label: `Go to ${goal.name}`, status: 'running' },
+      ...(isCheck ? [{ label: 'Look and take a photo', status: 'queued' }, { label: 'Analyze photo', status: 'queued' }] : [{ label: 'Arrive and settle', status: 'queued' }]),
+      { label: 'Report', status: 'queued' },
+    ];
+    mission = { id: 'm' + (++missionSeq), title: text, status: 'running', steps, report: null, goal, phase: 'go', isCheck, idx: 1 };
+    emitMission();
+    emit({ type: 'phone', ...phoneStatus('acting') });
+    emit({ type: 'speech', role: 'user', text, final: true });
+    later(600, () => emit({ type: 'speech', role: 'flamy', text: `On it. Heading to the ${goal.name.toLowerCase()}.`, final: true }));
+    later(500, () => emit({ type: 'emote', name: 'focused' }));
+    log(1, 'phone', `mission ${mission.id}: "${text}" → ${steps.length} steps`);
+  }
+
+  function advanceMission() {
+    if (!mission || mission.status !== 'running') return;
+    mission.steps[mission.idx].status = 'done';
+    mission.idx++;
+    if (mission.idx >= mission.steps.length) return;
+    mission.steps[mission.idx].status = 'running';
+    mission.phase = 'step';
+    emitMission();
+    const label = mission.steps[mission.idx].label;
+    const dur = label === 'Report' ? 900 : label.startsWith('Analyze') ? 2200 : 1600;
+    if (label.startsWith('Analyze')) emit({ type: 'phone', ...phoneStatus('thinking') });
+    later(dur, () => {
+      if (!mission || mission.status !== 'running') return;
+      if (label === 'Report') finishMission();
+      else advanceMission();
+    });
+  }
+
+  function finishMission() {
+    const m = mission;
+    m.steps.forEach(st => { st.status = 'done'; });
+    m.status = 'done'; m.phase = 'done';
+    const door = /door/i.test(m.goal.name);
+    m.report = m.isCheck
+      ? { text: door ? 'The front door is open about 40 cm. Nobody is in the doorway.' : `${m.goal.name} looks clear. Nothing unusual in view.`, verdict: door ? 'Open' : 'Clear', confidence: door ? 0.92 : 0.81, image_b64: lastFrame || undefined }
+      : { text: `Arrived at ${m.goal.name}.`, verdict: 'Arrived', confidence: 0.97 };
+    emitMission();
+    emit({ type: 'phone', ...phoneStatus('idle') });
+    emit({ type: 'speech', role: 'flamy', text: m.report.text, final: true });
+    emit({ type: 'emote', name: 'happy' });
+    log(1, 'phone', `mission ${m.id} done · ${m.report.verdict} ${(m.report.confidence * 100).toFixed(0)}%`);
+  }
+
+  function abortMission(why = 'aborted') {
+    if (!mission || mission.status !== 'running') return;
+    mission.status = 'aborted';
+    mission.steps.forEach(st => { if (st.status !== 'done') st.status = st.status === 'running' ? 'failed' : 'queued'; });
+    mission.phase = 'done'; s.tgtV = 0; s.tgtW = 0;
+    emitMission();
+    emit({ type: 'phone', ...phoneStatus('idle') });
+    log(2, 'studio', `mission ${mission.id} ${why}`);
+  }
+
+  function emitMission() {
+    const m = mission;
+    emit({ type: 'mission', id: m.id, title: m.title, status: m.status, steps: m.steps.map(x => ({ ...x })), report: m.report });
+  }
+
+  function phoneStatus(brain) {
+    return { connected: withPhone, name: 'iPhone 13 · Flamy', battery: 0.78, thermal: 'nominal', brain_state: brain };
+  }
+
+  // historical missions with photos
+  function seedMissions() {
+    drawCamera();
+    const img = cam.toDataURL('image/jpeg', 0.6).split(',')[1];
+    const t = nowS();
+    emit({ type: 'mission', id: 'm1', t: t - 5400, title: 'Is the kitchen light on?', status: 'done',
+      steps: [{ label: 'Understand request', status: 'done' }, { label: 'Go to Kitchen', status: 'done' }, { label: 'Look and take a photo', status: 'done' }, { label: 'Analyze photo', status: 'done' }, { label: 'Report', status: 'done' }],
+      report: { text: 'The kitchen light is off. The room is dim and empty.', verdict: 'Off', confidence: 0.88, image_b64: img } });
+    emit({ type: 'mission', id: 'm2', t: t - 1900, title: 'Go to the charging dock', status: 'failed',
+      steps: [{ label: 'Understand request', status: 'done' }, { label: 'Go to Charging dock', status: 'failed' }, { label: 'Report', status: 'queued' }],
+      report: { text: 'Lost ARKit tracking near the hallway rug. Stopped and waited for help.', verdict: 'Stopped', confidence: 0.64 } });
+    emit({ type: 'mission', id: 'm3', t: t - 600, title: 'Check the living room window', status: 'done',
+      steps: [{ label: 'Understand request', status: 'done' }, { label: 'Go to Living room window', status: 'done' }, { label: 'Look and take a photo', status: 'done' }, { label: 'Analyze photo', status: 'done' }, { label: 'Report', status: 'done' }],
+      report: { text: 'The window is closed and latched.', verdict: 'Closed', confidence: 0.94, image_b64: img } });
+  }
+
+  // ---------- training jobs ----------
+  function runJob(kind, config = {}) {
+    const id = 'j' + (++jobSeq);
+    const total = kind === 'cem_gains' ? 40 : kind === 'eval' ? 20 : 12;
+    let i = 0;
+    const base = { type: 'train', job_id: id, kind, config, t: nowS() };
+    emit({ ...base, status: 'running', progress: 0, metrics: {} });
+    log(1, 'studio', `train ${kind} started (${id})`);
+    const iv = setInterval(() => {
+      i++;
+      const p = i / total;
+      const metrics = kind === 'cem_gains'
+        ? { generation: Math.ceil(i / 4), best_cost: +(3.2 * Math.exp(-p * 2.4) + 0.41 + Math.random() * 0.03).toFixed(3), population: 32 }
+        : kind === 'eval' ? { episodes: i, falls: i > 14 ? 1 : 0 } : { iteration: i, riccati_residual: +(Math.exp(-i) * 10).toExponential(2) };
+      if (i < total) { emit({ ...base, status: 'running', progress: +p.toFixed(3), metrics }); return; }
+      clearInterval(iv);
+      emit({ ...base, status: 'done', progress: 1, metrics, result: jobResult(kind) });
+      log(1, 'studio', `train ${kind} done (${id})`);
+    }, kind === 'lqr' ? 220 : 250);
+    timers.push(iv);
+  }
+
+  function jobResult(kind) {
+    const m = s.phoneMass;
+    if (kind === 'lqr') return {
+      K: [-41.8, -6.12, -1.94, -3.37].map(k => +(k * (1 + (m - 174) * 0.001)).toFixed(3)),
+      gains: { kp_pitch: +(0.341 + (m - 174) * 0.0004).toFixed(4), kd_pitch: 0.0302, kp_speed: 0.0381, ki_speed: 0.0041 },
+      poles: ['−7.9 ± 3.1i', '−2.4', '−0.86'], Q: 'diag(80, 1, 4, 2)', R: '1',
+    };
+    if (kind === 'cem_gains') return {
+      gains: { kp_pitch: 0.352, kd_pitch: 0.0316, kp_speed: 0.0412, ki_speed: 0.0052 },
+      score: 0.412, push_recovery_n: 3.4, settle_s: 0.62,
+    };
+    return { settle_s: +(0.7 + Math.random() * 0.1).toFixed(2), max_tilt_deg: +(9 + Math.random()).toFixed(1), push_recovery_n: 2.8, track_rmse_mm_s: 21.4, falls: 1, episodes: 20 };
+  }
+
+  function seedJobs() {
+    const t = nowS();
+    emit({ type: 'train', job_id: 'j1', kind: 'lqr', status: 'done', progress: 1, t: t - 7200, config: { phone_mass_g: 174 }, metrics: { iteration: 12 }, result: jobResult('lqr') });
+    emit({ type: 'train', job_id: 'j2', kind: 'eval', status: 'done', progress: 1, t: t - 6900, config: { episodes: 20, gains: 'defaults' }, metrics: { episodes: 20, falls: 2 },
+      result: { settle_s: 0.81, max_tilt_deg: 11.2, push_recovery_n: 2.2, track_rmse_mm_s: 27.9, falls: 2, episodes: 20 } });
+    emit({ type: 'train', job_id: 'j3', kind: 'cem_gains', status: 'done', progress: 1, t: t - 3600, config: { generations: 10, population: 32 }, metrics: { generation: 10, best_cost: 0.412 }, result: jobResult('cem_gains') });
+  }
+
+  // ---------- conversation loop ----------
+  const chatter = [
+    ['user', 'Flamy, what can you see?'], ['flamy', 'A door, a window and a plant. And you.'],
+    ['user', 'Stay here for a moment.'], ['flamy', 'Okay, holding still.'],
+  ];
+  let chatI = 0;
+
+  // ---------- message handling ----------
+  function handle(m) {
+    switch (m.type) {
+      case 'drive':
+        if (s.state !== 'balancing' && s.state !== 'wheels_test') return;
+        s.tgtV = (m.v || 0) * 1000; s.tgtW = m.w || 0; s.ttl = 300; s.owner = 2;
+        if (m.v || m.w) userDriveT = Date.now();
+        break;
+      case 'estop':
+        if (s.state !== 'estop') log(2, 'robot', 'ESTOP from studio · motors disabled');
+        s.state = 'estop'; s.armed = false; s.tgtV = s.tgtW = s.cmdV = s.cmdW = 0; s.integ = 0;
+        if (mission?.status === 'running') abortMission('aborted by e-stop');
+        break;
+      case 'arm':
+        if (m.on) {
+          s.armed = true; s.faults = 0; s.owner = 2;
+          if (s.state !== 'balancing') { s.state = 'armed_wait'; s.waitAt = s.tms; }
+          log(1, 'robot', 'armed by studio');
+        } else {
+          s.armed = false; if (s.state !== 'estop') s.state = 'idle'; log(1, 'robot', 'disarmed');
+        }
+        break;
+      case 'mode':
+        if (m.mode === 'wheels_test') { s.state = 'wheels_test'; log(1, 'robot', 'mode WHEELS_TEST (robot on stand)'); }
+        else if (m.mode === 'calibrate_imu') { s.state = 'calibrating'; s.calibAt = s.tms; log(1, 'robot', 'calibrating IMU, keep still'); }
+        else if (m.mode === 'idle') { s.state = 'idle'; s.armed = false; }
+        else if (m.mode === 'balance') { if (s.armed) { s.state = 'armed_wait'; s.waitAt = s.tms; } else s.state = 'idle'; }
+        break;
+      case 'claim': s.owner = 2; log(1, 'robot', `owner → studio${m.force ? ' (forced)' : ''}`); break;
+      case 'param_set': {
+        const p = PARAMS.find(x => x.id === m.id || x.name === m.name);
+        if (!p) return;
+        const v = Math.max(p.min, Math.min(p.max, Number(m.value)));
+        P[p.name] = v;
+        emit({ type: 'param', id: p.id, name: p.name, value: +v.toFixed(6) });
+        break;
+      }
+      case 'param_save':
+        Object.assign(saved, P);
+        emit({ type: 'param_saved' });
+        log(1, 'robot', 'params saved to NVS (25)');
+        break;
+      case 'record':
+        if (m.on && !recording) {
+          const d = new Date();
+          recording = { file: `flamy_${d.toISOString().slice(0, 10)}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.jsonl`, start: Date.now() };
+          emit({ type: 'recording', active: true, file: recording.file, duration_s: 0 });
+          log(1, 'studio', `recording → recordings/${recording.file}`);
+        } else if (!m.on && recording) {
+          const dur = (Date.now() - recording.start) / 1000;
+          emit({ type: 'recording', active: false, file: recording.file, duration_s: dur });
+          log(1, 'studio', `recording stopped (${dur.toFixed(0)} s)`);
+          recording = null;
+        }
+        break;
+      case 'sim':
+        if (m.action === 'start') { s.simRunning = true; emitLink(); log(1, 'studio', `sim started · ${m.scenario || s.scenario}`); }
+        if (m.action === 'stop') { s.simRunning = false; emitLink(); log(1, 'studio', 'sim stopped'); }
+        if (m.action === 'reset') {
+          Object.assign(s, { th: 0.5 * D2R, thd: 0, v: 0, x: 0, y: 0, psi: 0, integ: 0, integP: 0, faults: 0, state: s.armed ? 'balancing' : 'idle' });
+          log(1, 'studio', 'sim reset');
+        }
+        if (m.action === 'push') {
+          const f = Number(m.force_n ?? 2);
+          s.thd += (f * 0.2) / (1.25 * L());
+          log(1, 'studio', `push ${f.toFixed(1)} N · 0.2 s`);
+        }
+        if (m.scenario) s.scenario = m.scenario;
+        if (m.phone_mass_g) s.phoneMass = Number(m.phone_mass_g);
+        emitSim();
+        break;
+      case 'train': runJob(m.kind, m.config); break;
+      case 'mission':
+        if (m.action === 'start' && m.text) startMission(m.text);
+        if (m.action === 'abort') abortMission();
+        break;
+      case 'place':
+        if (m.action === 'add') places.push({ id: 'p' + Date.now(), name: m.name || 'New place', x: +(m.x ?? s.x).toFixed(2), y: +(m.y ?? s.y).toFixed(2), yaw: +s.psi.toFixed(2) });
+        if (m.action === 'rename') { const p = places.find(p => p.id === m.id); if (p) p.name = m.name; }
+        if (m.action === 'delete') places = places.filter(p => p.id !== m.id);
+        emit({ type: 'places', places: places.map(p => ({ ...p })) });
+        break;
+      case 'say':
+        emit({ type: 'speech', role: 'flamy', text: m.text, final: true });
+        break;
+      case 'connect':
+        if (m.target === 'real') {
+          log(1, 'studio', `HELLO broadcast to ${m.addr || '255.255.255.255'}:4210`);
+          later(1200, () => { log(2, 'studio', 'no robot answered discovery (demo mode has no hardware)'); emitLink(); });
+        } else { s.simRunning = true; emitLink(); }
+        break;
+    }
+  }
+
+  function emitLink() {
+    emit({ type: 'link', target: s.simRunning ? 'sim' : 'none', transport: s.simRunning ? 'udp' : 'none', addr: '127.0.0.1:4211', rtt_ms: +(0.5 + Math.random() * 0.6).toFixed(2), connected: s.simRunning });
+  }
+  function emitSim() { emit({ type: 'sim', running: s.simRunning, realtime_factor: s.simRunning ? +(0.98 + Math.random() * 0.03).toFixed(2) : 0, scenario: s.scenario, phone_mass_g: s.phoneMass }); }
+
+  function later(ms, fn) { const t = setTimeout(fn, ms); timers.push(t); return t; }
+  function every(ms, fn) { const t = setInterval(fn, ms); timers.push(t); return t; }
+
+  function seedLogs() {
+    const t0 = nowS() - 2400;
+    const srcs = withPhone ? ['robot', 'robot', 'studio', 'phone'] : ['robot', 'robot', 'studio'];
+    for (let i = 0; i < 2600; i++) {
+      const src = srcs[i % srcs.length === 0 ? 0 : Math.floor(Math.random() * srcs.length)];
+      const [lv, text] = LOG_LINES[src][Math.floor(Math.random() * LOG_LINES[src].length)];
+      const level = lv === 3 && Math.random() < 0.7 ? 2 : lv;
+      log(level, src, text, t0 + i * 0.92);
+    }
+  }
+
+  function start() {
+    emit({ type: 'hello', studio_version: '0.1.0-demo', robots: [FLAMY], params_schema: PARAMS.map(p => ({ id: p.id, name: p.name, default: p.default, min: p.min, max: p.max })) });
+    emit({ type: 'info', proto: 1, board: 'sim', motor: 'stepper', caps: 0x1F, fw: 'sim-0.1.0', name: 'Flamy' });
+    for (const p of PARAMS) emit({ type: 'param', id: p.id, name: p.name, value: P[p.name] });
+    emit({ type: 'param_saved' });
+    emitLink(); emitSim();
+    emit({ type: 'phone', ...phoneStatus('idle'), connected: withPhone });
+    emit({ type: 'places', places: places.map(p => ({ ...p })) });
+    emit({ type: 'recordings', recordings: [
+      { file: 'flamy_2026-11-08_1912.jsonl', duration_s: 184, t: nowS() - 9800, size_kb: 2210 },
+      { file: 'flamy_2026-11-08_1847.jsonl', duration_s: 62, t: nowS() - 11200, size_kb: 760 },
+      { file: 'flamy_2026-11-07_2230.jsonl', duration_s: 421, t: nowS() - 86400, size_kb: 5034 },
+    ] });
+    emit({ type: 'recording', active: false, file: null, duration_s: 0 });
+    seedLogs(); seedMissions(); seedJobs();
+
+    // physics: integrate in real time, 200 Hz
+    let last = performance.now(), acc = 0;
+    every(1000 / 60, () => {
+      const t = performance.now(); acc += Math.min(0.1, (t - last) / 1000); last = t;
+      if (!s.simRunning) { acc = 0; return; }
+      while (acc >= DT) { step(); acc -= DT; }
+      autopilot();
+    });
+    every(1000 / 30, () => { if (s.simRunning) emit(stateMsg()); });
+    every(125, () => { if (s.simRunning) sendFrame(); });
+    every(1000, () => {
+      emitLink();
+      if (recording) emit({ type: 'recording', active: true, file: recording.file, duration_s: (Date.now() - recording.start) / 1000 });
+      // the person wanders
+      person.x = 2.0 + Math.sin(Date.now() / 7000) * 0.6; person.y = -0.6 + Math.cos(Date.now() / 9000) * 0.5;
+    });
+    every(5000, emitSim);
+    every(700, () => {
+      const srcs = withPhone ? ['robot', 'studio', 'phone'] : ['robot', 'studio'];
+      const src = srcs[Math.floor(Math.random() * srcs.length)];
+      const [lv, text] = LOG_LINES[src][Math.floor(Math.random() * LOG_LINES[src].length)];
+      if (lv < 3) log(lv, src, text);
+    });
+    if (withPhone) {
+      every(11000, () => {
+        if (mission?.status === 'running') return;
+        const [role, text] = chatter[chatI++ % chatter.length];
+        emit({ type: 'phone', ...phoneStatus(role === 'user' ? 'listening' : 'idle') });
+        emit({ type: 'speech', role, text, final: true });
+        if (role === 'flamy') emit({ type: 'emote', name: ['curious', 'happy', 'calm'][chatI % 3] });
+      });
+      later(900, () => startMission('Check if the front door is open'));
+    }
+  }
+
+  function stop() { timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers = []; }
+
+  return { start, stop, handle };
+}

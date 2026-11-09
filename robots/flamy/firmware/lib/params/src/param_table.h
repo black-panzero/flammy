@@ -1,0 +1,75 @@
+// Parameter table. ids / names / defaults / min / max MUST be identical to
+// PARAMS in studio/perceptx_studio/protocol.py (checked by test/test_controller).
+// Pure C++; NVS persistence lives in src/params_nvs.cpp.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+namespace params {
+
+enum Id : uint8_t {
+  KP_PITCH = 1,
+  KI_PITCH = 2,
+  KD_PITCH = 3,
+  KP_SPEED = 4,
+  KI_SPEED = 5,
+  K_YAW = 6,
+  KP_YAW = 7,
+  PITCH_TRIM_DEG = 8,
+  MAX_TILT_DEG = 9,
+  FALL_ANGLE_DEG = 10,
+  MAX_SPEED_MM_S = 11,
+  MAX_ACCEL_MM_S2 = 12,
+  CMD_TIMEOUT_MS = 13,
+  COMP_ALPHA = 14,
+  WHEEL_DIAMETER_MM = 15,
+  TRACK_MM = 16,
+  STEPS_PER_REV = 17,
+  VBAT_SCALE = 18,
+  VBAT_LOW_MV = 19,
+  TELEM_HZ = 20,
+  INVERT_LEFT = 21,
+  INVERT_RIGHT = 22,
+  MAX_TURN_MRAD_S = 23,
+  KP_MOTOR_DC = 24,
+  DEADBAND_DC = 25,
+};
+
+constexpr uint8_t COUNT = 25;
+constexpr uint8_t ALL = 0xFF;
+
+struct Def {
+  uint8_t id;
+  const char* name;
+  float def;
+  float min;
+  float max;
+};
+
+extern const Def TABLE[COUNT];
+
+// Definition for id, or nullptr if unknown.
+const Def* find(uint8_t id);
+
+// Live parameter values. Reads of individual 32-bit floats are atomic on
+// ESP32 (Xtensa / RISC-V), so the control task may read while the comms task
+// writes; a parameter set is applied whole on the next control tick.
+class Store {
+ public:
+  Store() { reset_defaults(); }
+  void reset_defaults();
+  // Clamp to [min,max] and apply. NaN/inf are rejected (value unchanged).
+  // Returns false for unknown ids. *applied receives the stored value.
+  bool set(uint8_t id, float v, float* applied = nullptr);
+  float get(uint8_t id) const;
+  // Convenience for 0/1 flags.
+  bool flag(uint8_t id) const { return get(id) >= 0.5f; }
+
+ private:
+  volatile float v_[COUNT + 1];
+};
+
+float clamp(const Def& d, float v);
+
+}  // namespace params

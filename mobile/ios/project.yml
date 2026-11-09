@@ -1,0 +1,92 @@
+# XcodeGen spec — run `xcodegen` in mobile/ios, then `open Flamy.xcodeproj`.
+name: Flamy
+options:
+  bundleIdPrefix: ai.perceptx
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"            # Swift 6 language mode = complete strict concurrency checking
+    SWIFT_STRICT_CONCURRENCY: complete
+    # Explicit @MainActor annotations are used throughout, so the code builds the same on Xcode 16
+    # (Swift 6.0) and Xcode 26 (Swift 6.2). Keep the default isolation nonisolated.
+    SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""            # set your Team ID here, or pick a team in Signing & Capabilities
+
+targets:
+  Flamy:
+    type: application
+    platform: iOS
+    sources:
+      - path: Flamy
+    info:
+      path: Config/Flamy-Info.plist
+      properties:
+        CFBundleDisplayName: Flamy
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UIRequiresFullScreen: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: launchBlack
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIBackgroundModes:
+          - bluetooth-central
+        NSBluetoothAlwaysUsageDescription: "Flamy uses Bluetooth to talk to its wheels: driving, balance and battery."
+        NSCameraUsageDescription: "Flamy sees through the camera to find you, follow you, map the room and check on places you ask about."
+        NSMicrophoneUsageDescription: "Flamy listens when you hold the mic or say \"Hey Flamy\"."
+        NSSpeechRecognitionUsageDescription: "Flamy turns what you say into commands, on this iPhone when possible."
+        NSLocalNetworkUsageDescription: "Flamy connects to Perceptx Studio and the Studio sim robot on your laptop."
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true   # ws:// to Studio on the LAN
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.perceptx.flamy
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Theme.swift names the colours itself; generated `Color.bg` symbols would collide.
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: NO
+        ENABLE_PREVIEWS: YES
+
+  FlamyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: FlamyTests
+      # Bundled straight from the protocol folder so the vectors can never drift.
+      - path: ../../protocol/test_vectors.json
+        buildPhase: resources
+    dependencies:
+      - target: Flamy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.perceptx.flamy.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+
+schemes:
+  Flamy:
+    build:
+      targets:
+        Flamy: all
+        FlamyTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - FlamyTests
+    archive:
+      config: Release

@@ -1,0 +1,547 @@
+// Controller, safety supervisor, filter and parameter-table tests.
+#include <unity.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "comp_filter.h"
+#include "controller.h"
+#include "fwp1.h"
+#include "mini_json.h"
+#include "motor_math.h"
+#include "param_table.h"
+#include "repo_path.h"
+#include "safety.h"
+
+using namespace fwp1;
+
+void setUp(void) {}
+void tearDown(void) {}
+
+static const float DT = 0.005f;
+
+// ------------------------------------------------------------ controller
+static void test_positive_pitch_gives_positive_wheel_accel(void) {
+  control::BalanceController c;
+  control::Gains g;
+  control::Input in;
+  in.pitch_deg = 5.0f;
+  c.reset();
+  control::Output o = c.step(g, in, DT);
+  TEST_ASSERT_TRUE(o.a_cmd > 0.0f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, g.kp_pitch * 5.0f, o.a_cmd);
+  TEST_ASSERT_TRUE(o.v_wheel_mm_s > 0.0f);
+  TEST_ASSERT_TRUE(o.v_left_mm_s > 0.0f && o.v_right_mm_s > 0.0f);
+  // integrate: v = a*1000*dt
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, o.a_cmd * 1000.0f * DT, o.v_wheel_mm_s);
+
+  // negative pitch -> backwards; positive pitch rate adds forward accel
+  c.reset();
+  in.pitch_deg = -5.0f;
+  TEST_ASSERT_TRUE(c.step(g, in, DT).a_cmd < 0.0f);
+  c.reset();
+  in.pitch_deg = 0.0f;
+  in.pitch_rate_dps = 20.0f;
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, g.kd_pitch * 20.0f, c.step(g, in, DT).a_cmd);
+}
+
+static void test_speed_loop_sign_and_tilt_clamp(void) {
+  control::BalanceController c;
+  control::Gains g;
+  control::Input in;
+  in.cmd_v_mm_s = 200.0f;  // want to go forward -> lean forward
+  c.reset();
+  control::Output o = c.step(g, in, DT);
+  TEST_ASSERT_TRUE(o.target_pitch_deg > 0.0f);
+  // first speed-loop tick also integrates one dt of error
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, g.kp_speed * 200.0f + g.ki_speed * 200.0f * DT, o.target_pitch_deg);
+  // Robot upright with forward lean target -> wheels first go BACKWARD
+  // (non-minimum phase: that is how the body is tipped forward).
+  TEST_ASSERT_TRUE(o.a_cmd < 0.0f);
+
+  // Large error: clamp to ±max_tilt, then trim added on top.
+  g.pitch_trim_deg = 1.5f;
+  c.reset();
+  in.cmd_v_mm_s = 2000.0f;
+  o = c.step(g, in, DT);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, g.max_tilt_deg + 1.5f, o.target_pitch_deg);
+  c.reset();
+  in.cmd_v_mm_s = -2000.0f;
+  o = c.step(g, in, DT);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, -g.max_tilt_deg + 1.5f, o.target_pitch_deg);
+}
+
+static void test_speed_loop_runs_at_50hz(void) {
+  control::BalanceController c;
+  control::Gains g;
+  g.ki_speed = 0.0f;
+  control::Input in;
+  c.reset();
+  in.cmd_v_mm_s = 100.0f;
+  float t0 = c.step(g, in, DT).target_pitch_deg;  // tick 0: speed loop runs
+  in.cmd_v_mm_s = 0.0f;
+  // ticks 1..3 hold the target
+  for (int i = 0; i < 3; ++i) TEST_ASSERT_FLOAT_WITHIN(1e-6, t0, c.step(g, in, DT).target_pitch_deg);
+  // tick 4: updated
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, c.step(g, in, DT).target_pitch_deg);
+}
+
+static void test_speed_integral_anti_windup(void) {
+  control::BalanceController c;
+  control::Gains g;
+  control::Input in;
+  in.cmd_v_mm_s = 600.0f;
+  c.reset();
+  for (int i = 0; i < 20000; ++i) c.step(g, in, DT);
+  TEST_ASSERT_TRUE(g.ki_speed * c.speed_integral() <= g.max_tilt_deg + 1e-3f);
+}
+
+static void test_wheel_speed_clamps(void) {
+  control::BalanceController c;
+  control::Gains g;
+  control::Input in;
+  in.pitch_deg = 30.0f;  // huge accel request
+  c.reset();
+  control::Output o;
+  for (int i = 0; i < 2000; ++i) o = c.step(g, in, DT);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, g.max_speed_mm_s, o.v_wheel_mm_s);
+  TEST_ASSERT_TRUE(o.v_left_mm_s <= g.max_speed_mm_s && o.v_right_mm_s <= g.max_speed_mm_s);
+  in.cmd_w_mrad_s = 3000.0f;  // with yaw on top, each wheel still clamped
+  o = c.step(g, in, DT);
+  TEST_ASSERT_TRUE(o.v_right_mm_s <= g.max_speed_mm_s + 1e-3f);
+  TEST_ASSERT_TRUE(o.v_left_mm_s >= -g.max_speed_mm_s - 1e-3f);
+}
+
+static void test_yaw_ccw_makes_right_wheel_faster(void) {
+  control::Gains g;
+  control::BalanceController c;
+  control::Input in;
+  in.cmd_w_mrad_s = 1000.0f;  // 1 rad/s CCW
+  c.reset();
+  control::Output o = c.step(g, in, DT);
+  TEST_ASSERT_TRUE(o.v_right_mm_s > o.v_left_mm_s);
+  // dv = (k_yaw*1 + kp_yaw*(1-0)) * track/2 = (1 + 0.19) * 88 = 104.72 mm/s
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, (g.k_yaw + g.kp_yaw) * 88.0f, o.dv_mm_s);
+  // yaw-rate feedback: already turning at the commanded rate -> only feedforward
+  float dv = control::yaw_differential(g, 1000.0f, 57.29578f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-2, 1.0f * 88.0f, dv);
+}
+
+static void test_controller_is_deterministic(void) {
+  control::Gains g;
+  control::BalanceController a, b;
+  a.reset();
+  b.reset();
+  control::Input in;
+  for (int i = 0; i < 500; ++i) {
+    in.pitch_deg = 3.0f * sinf(i * 0.05f);
+    in.pitch_rate_dps = 10.0f * cosf(i * 0.05f);
+    in.v_meas_mm_s = a.v_wheel();
+    control::Output oa = a.step(g, in, DT), ob = b.step(g, in, DT);
+    TEST_ASSERT_TRUE(memcmp(&oa, &ob, sizeof oa) == 0);
+  }
+}
+
+// ------------------------------------------------------------ supervisor helpers
+struct Rig {
+  safety::Supervisor s;
+  uint32_t now = 1000;
+  float pitch = 0.0f;
+  float vbat = 12000.0f;
+  bool imu_ok = true;
+  uint8_t seq = 0;
+  Rig() {
+    s.begin(now);
+    safety::Config c;
+    s.set_config(c);
+  }
+  safety::RxResult send(uint8_t src, uint8_t type, const uint8_t* p = nullptr, size_t n = 0) {
+    return s.on_frame(now, src, type, p, n);
+  }
+  safety::RxResult u8(uint8_t src, uint8_t type, uint8_t v) { return send(src, type, &v, 1); }
+  safety::RxResult drive(uint8_t src, int v, int w, int ttl) {
+    uint8_t p[DRIVE_LEN];
+    build_drive(p, v, w, ttl);
+    return send(src, T_DRIVE, p, DRIVE_LEN);
+  }
+  void tick(int n = 1) {
+    for (int i = 0; i < n; ++i) {
+      now += 5;
+      safety::TickIn in;
+      in.now_ms = now;
+      in.dt = DT;
+      in.pitch_deg = pitch;
+      in.imu_ok = imu_ok;
+      in.vbat_mv = vbat;
+      s.tick(in);
+    }
+  }
+  // tick while the owner keeps sending heartbeats every 100 ms
+  void tick_alive(uint8_t src, int n) {
+    for (int i = 0; i < n; ++i) {
+      if (i % 20 == 0) {
+        uint8_t hb[4];
+        build_heartbeat(hb, now);
+        send(src, T_HEARTBEAT, hb, 4);
+      }
+      tick();
+    }
+  }
+  void arm_and_balance(uint8_t src = SRC_PHONE) {
+    pitch = 0.0f;
+    u8(src, T_ARM, 1);
+    tick_alive(src, 110);  // > 0.5 s upright
+  }
+};
+
+static void test_boot_to_idle_and_arm_wait(void) {
+  Rig r;
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  r.pitch = 20.0f;  // lying on its back
+  auto res = r.u8(SRC_PHONE, T_ARM, 1);
+  TEST_ASSERT_TRUE(res.ack);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, res.status);
+  TEST_ASSERT_EQUAL_INT(SRC_PHONE, r.s.owner());
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
+  r.tick_alive(SRC_PHONE, 400);
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());  // not upright: keep waiting
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  r.pitch = 2.0f;
+  r.tick_alive(SRC_PHONE, 90);  // 450 ms
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
+  r.tick_alive(SRC_PHONE, 12);  // > 500 ms
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  TEST_ASSERT_TRUE(r.s.motors_enabled());
+  TEST_ASSERT_TRUE(r.s.take_reset_request());
+  TEST_ASSERT_FALSE(r.s.take_reset_request());
+}
+
+static void test_drive_ttl_expiry_ramps_to_zero(void) {
+  Rig r;
+  r.arm_and_balance();
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  // ramp up at max_accel (1500 mm/s²): 300 mm/s in 0.2 s
+  for (int i = 0; i < 60; ++i) {  // 300 ms of 20 Hz-ish drives
+    if (i % 10 == 0) r.drive(SRC_PHONE, 300, 0, 300);
+    r.tick();
+  }
+  TEST_ASSERT_FLOAT_WITHIN(1.0, 300.0, r.s.cmd_v());
+  // first ramp step is bounded by max_accel*dt
+  // stop sending DRIVE: after ttl, the setpoint must ramp (not jump) to 0
+  r.tick_alive(SRC_PHONE, 50);  // 250 ms, still inside last ttl (sent 250 ms ago... 300 ms ttl)
+  float before = r.s.cmd_v();
+  TEST_ASSERT_TRUE(before > 0.0f);
+  r.tick_alive(SRC_PHONE, 12);  // ttl expires
+  float v1 = r.s.cmd_v();
+  TEST_ASSERT_TRUE(v1 < before);
+  TEST_ASSERT_TRUE(v1 > 0.0f);  // ramping, not snapped
+  float prev = v1;
+  for (int i = 0; i < 40; ++i) {
+    r.tick_alive(SRC_PHONE, 1);
+    float v = r.s.cmd_v();
+    TEST_ASSERT_TRUE(prev - v <= 1500.0f * DT + 1e-3f);  // ramp rate limit
+    prev = v;
+  }
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, r.s.cmd_v());
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());  // keeps balancing
+}
+
+static void test_drive_clamps_and_ttl_cap(void) {
+  Rig r;
+  r.arm_and_balance();
+  r.drive(SRC_PHONE, 5000, -20000, 60000);
+  r.tick_alive(SRC_PHONE, 300);  // 1.5 s: ttl capped at 1000 ms -> back to 0
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, r.s.cmd_v());
+  r.drive(SRC_PHONE, 5000, -20000, 1000);
+  for (int i = 0; i < 150; ++i) {
+    if (i % 20 == 0) r.drive(SRC_PHONE, 5000, -20000, 1000);
+    r.tick();
+  }
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 600.0, r.s.cmd_v());     // max_speed_mm_s
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, -3000.0, r.s.cmd_w());   // max_turn_mrad_s
+}
+
+static void test_estop_latches_until_arm(void) {
+  Rig r;
+  r.arm_and_balance();
+  r.drive(SRC_PHONE, 300, 0, 1000);
+  auto res = r.send(SRC_GAMEPAD, T_ESTOP);  // from a non-owner: still wins
+  TEST_ASSERT_TRUE(res.ack);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, res.status);
+  TEST_ASSERT_EQUAL_INT(ST_ESTOP, r.s.state());
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, r.s.cmd_v());
+  // nothing but ARM(1) leaves ESTOP
+  r.u8(SRC_PHONE, T_MODE, MODE_BALANCE);
+  r.drive(SRC_PHONE, 300, 0, 1000);
+  r.u8(SRC_PHONE, T_ARM, 0);
+  r.tick_alive(SRC_PHONE, 400);
+  TEST_ASSERT_EQUAL_INT(ST_ESTOP, r.s.state());
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  // ESTOP from an unknown src id also accepted
+  r.send(9, T_ESTOP);
+  TEST_ASSERT_EQUAL_INT(ST_ESTOP, r.s.state());
+  r.u8(SRC_PHONE, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
+  r.tick_alive(SRC_PHONE, 110);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+}
+
+static void test_fall_cutoff_and_auto_recover(void) {
+  Rig r;
+  r.arm_and_balance();
+  r.pitch = 39.0f;
+  r.tick_alive(SRC_PHONE, 1);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  r.pitch = 41.0f;  // > fall_angle_deg (40)
+  r.tick_alive(SRC_PHONE, 1);
+  TEST_ASSERT_EQUAL_INT(ST_FALLEN, r.s.state());
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  TEST_ASSERT_TRUE(r.s.faults() & F_TILT);
+  r.pitch = -80.0f;
+  r.tick_alive(SRC_PHONE, 400);
+  TEST_ASSERT_EQUAL_INT(ST_FALLEN, r.s.state());
+  r.pitch = 3.0f;  // held upright: needs 1 s
+  r.tick_alive(SRC_PHONE, 190);
+  TEST_ASSERT_EQUAL_INT(ST_FALLEN, r.s.state());
+  r.tick_alive(SRC_PHONE, 12);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  TEST_ASSERT_FALSE(r.s.faults() & F_TILT);
+
+  // disarmed robots do not re-arm themselves
+  r.pitch = 60.0f;
+  r.tick_alive(SRC_PHONE, 1);
+  TEST_ASSERT_EQUAL_INT(ST_FALLEN, r.s.state());
+  r.u8(SRC_PHONE, T_ARM, 0);
+  r.pitch = 0.0f;
+  r.tick_alive(SRC_PHONE, 400);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+}
+
+static void test_owner_refusal_and_phone_priority(void) {
+  Rig r;
+  r.arm_and_balance(SRC_PHONE);
+  // studio may not drive
+  auto res = r.drive(SRC_STUDIO, 300, 0, 300);
+  TEST_ASSERT_TRUE(res.ack);
+  TEST_ASSERT_EQUAL_INT(ACK_NOT_OWNER, res.status);
+  r.tick_alive(SRC_PHONE, 40);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, r.s.cmd_v());
+  // studio CLAIM refused while phone active
+  res = r.u8(SRC_STUDIO, T_CLAIM, 0);
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, res.status);
+  TEST_ASSERT_EQUAL_INT(SRC_PHONE, r.s.owner());
+  // studio ARM is an implicit claim -> also refused
+  res = r.u8(SRC_STUDIO, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ACK_NOT_OWNER, res.status);
+  // studio MODE refused (not owner)
+  res = r.u8(SRC_STUDIO, T_MODE, MODE_IDLE);
+  TEST_ASSERT_EQUAL_INT(ACK_NOT_OWNER, res.status);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  // force=1 wins
+  res = r.u8(SRC_STUDIO, T_CLAIM, 1);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, res.status);
+  TEST_ASSERT_EQUAL_INT(SRC_STUDIO, r.s.owner());
+  // now the phone is the one refused for DRIVE...
+  TEST_ASSERT_EQUAL_INT(ACK_NOT_OWNER, r.drive(SRC_PHONE, 100, 0, 300).status);
+  // ...but a phone CLAIM always succeeds
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.u8(SRC_PHONE, T_CLAIM, 0).status);
+  TEST_ASSERT_EQUAL_INT(SRC_PHONE, r.s.owner());
+  // once the phone is silent > 1 s, a plain studio CLAIM succeeds
+  r.tick_alive(SRC_STUDIO, 210);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.u8(SRC_STUDIO, T_CLAIM, 0).status);
+  TEST_ASSERT_EQUAL_INT(SRC_STUDIO, r.s.owner());
+  // no owner -> nobody drives
+  Rig q;
+  TEST_ASSERT_EQUAL_INT(ACK_NOT_OWNER, q.drive(SRC_PHONE, 100, 0, 300).status);
+  // robot/sim src ids are ignored for control frames
+  TEST_ASSERT_FALSE(q.u8(SRC_ROBOT, T_ARM, 1).ack);
+  TEST_ASSERT_EQUAL_INT(0, q.s.owner());
+}
+
+static void test_cmd_timeout_fault(void) {
+  Rig r;
+  r.arm_and_balance();
+  r.drive(SRC_PHONE, 300, 0, 1000);
+  r.tick(100);  // owner silent 500 ms (cmd_timeout_ms default 500)
+  r.tick(2);
+  TEST_ASSERT_TRUE(r.s.faults() & F_CMD_TIMEOUT);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());  // keeps balancing
+  r.tick(100);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, r.s.cmd_v());  // setpoint -> 0
+  // any owner frame clears it
+  r.tick_alive(SRC_PHONE, 1);
+  TEST_ASSERT_FALSE(r.s.faults() & F_CMD_TIMEOUT);
+}
+
+static void test_low_battery_and_imu_fault(void) {
+  Rig r;
+  r.vbat = 10000.0f;  // < 10500
+  r.tick_alive(SRC_PHONE, 380);  // 1.9 s: not yet (2 s hold)
+  TEST_ASSERT_FALSE(r.s.faults() & F_LOW_BATT);
+  r.tick_alive(SRC_PHONE, 30);
+  TEST_ASSERT_TRUE(r.s.faults() & F_LOW_BATT);
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.u8(SRC_PHONE, T_ARM, 1).status);
+  // USB bench power (no battery) never raises LOW_BATT
+  Rig b;
+  b.vbat = 0.0f;
+  b.tick(1000);
+  TEST_ASSERT_FALSE(b.s.faults() & F_LOW_BATT);
+
+  Rig i;
+  i.arm_and_balance();
+  i.imu_ok = false;
+  i.tick_alive(SRC_PHONE, safety::IMU_FAIL_TICKS);
+  TEST_ASSERT_TRUE(i.s.faults() & F_IMU);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, i.s.state());
+  TEST_ASSERT_FALSE(i.s.motors_enabled());
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, i.u8(SRC_PHONE, T_ARM, 1).status);
+}
+
+static void test_wheels_test_and_calibration_modes(void) {
+  Rig r;
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.u8(SRC_STUDIO, T_CLAIM, 0).status);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.u8(SRC_STUDIO, T_MODE, MODE_WHEELS_TEST).status);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());  // not armed yet
+  r.u8(SRC_STUDIO, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ST_WHEELS_TEST, r.s.state());
+  r.pitch = 90.0f;  // on a stand / lying down: no tilt cutoff in wheels test
+  for (int i = 0; i < 100; ++i) {
+    if (i % 10 == 0) r.drive(SRC_STUDIO, 200, 0, 300);
+    r.tick();
+  }
+  TEST_ASSERT_EQUAL_INT(ST_WHEELS_TEST, r.s.state());
+  TEST_ASSERT_TRUE(r.s.motors_enabled());
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 200.0, r.s.cmd_v());
+  // calibration
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.u8(SRC_STUDIO, T_MODE, MODE_CALIBRATE_IMU).status);
+  TEST_ASSERT_EQUAL_INT(ST_CALIBRATING, r.s.state());
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  TEST_ASSERT_TRUE(r.s.calibration_requested());
+  r.s.calibration_done(true);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+  TEST_ASSERT_EQUAL_INT(MODE_BALANCE, r.s.mode());
+  // bad mode
+  TEST_ASSERT_EQUAL_INT(ACK_BAD_PAYLOAD, r.u8(SRC_STUDIO, T_MODE, 9).status);
+  // calibration refused while balancing
+  r.arm_and_balance(SRC_STUDIO);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.u8(SRC_STUDIO, T_MODE, MODE_CALIBRATE_IMU).status);
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.u8(SRC_STUDIO, T_MODE, MODE_WHEELS_TEST).status);
+}
+
+// ------------------------------------------------------------ filter / motors
+static void test_complementary_filter(void) {
+  imu_math::ComplementaryFilter f;
+  // Static lean forward 10 deg: ax = -sin, az = cos.
+  const float th = 10.0f / imu_math::RAD2DEG;
+  imu_math::Body b{-sinf(th), 0.0f, cosf(th), 0.0f, 0.0f, 0.0f};
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 10.0, imu_math::accel_pitch_deg(b.ax, b.az));
+  f.reset(imu_math::Body{0, 0, 1, 0, 0, 0});
+  for (int i = 0; i < 2000; ++i) f.update(b, 0.98f, DT);
+  TEST_ASSERT_FLOAT_WITHIN(0.05, 10.0, f.pitch_deg());
+  // gyro integration dominates short term
+  f.reset(imu_math::Body{0, 0, 1, 0, 0, 0});
+  imu_math::Body g{0, 0, 1, 0, 100.0f, 0};  // +100 deg/s about +y (lean forward)
+  f.update(g, 0.98f, DT);
+  TEST_ASSERT_TRUE(f.pitch_deg() > 0.45f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 100.0, f.pitch_rate_dps());
+  // modified filter: |a| = 2 g -> accelerometer ignored
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, imu_math::accel_trust(0, 0, 2.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0, imu_math::accel_trust(0, 0, 1.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.5, imu_math::accel_trust(0, 0, 1.25f));
+  f.reset(imu_math::Body{0, 0, 1, 0, 0, 0});
+  imu_math::Body kick{-1.5f, 0, 1.0f, 0, 0, 0};  // big forward-axis kick, |a|=1.8 g
+  for (int i = 0; i < 100; ++i) f.update(kick, 0.98f, DT);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, f.pitch_deg());
+  // axis remap
+  float s[3] = {1, 2, 3}, o[3];
+  imu_math::remap(2, s, o);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 2, o[0]);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, -1, o[1]);
+}
+
+static void test_motor_math(void) {
+  // 90 mm wheel, 3200 steps/rev: 282.74 mm per rev
+  TEST_ASSERT_FLOAT_WITHIN(0.01, 3200.0, motor_math::mm_s_to_steps_s(282.743f, 90.0f, 3200.0f));
+  TEST_ASSERT_FLOAT_WITHIN(0.01, 282.743, motor_math::steps_to_mm(3200.0f, 90.0f, 3200.0f));
+  // DC duty: zero is zero (no deadband kick), deadband added with sign
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, motor_math::dc_duty(0, 0, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.8f * 0.5f + 0.06f, motor_math::dc_duty(0.5f, 0, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, -(0.8f * 0.5f + 0.06f), motor_math::dc_duty(-0.5f, 0, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 750.0f / 1500.0f + 0.06f, motor_math::dc_duty(0, 750, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0, motor_math::dc_duty(10, 0, 0.8f, 0.06f, 1500));
+}
+
+// ------------------------------------------------------------ params
+static void test_param_table_matches_protocol_py(void) {
+  std::string path = repo::find("studio/perceptx_studio/protocol.py");
+  std::string text;
+  TEST_ASSERT_TRUE_MESSAGE(!path.empty() && mj::read_file(path.c_str(), text), "protocol.py not found");
+  size_t start = text.find("PARAMS: Dict");
+  TEST_ASSERT_TRUE(start != std::string::npos);
+  size_t end = text.find("\n}", start);
+  int found = 0;
+  size_t pos = text.find('\n', start);
+  while (pos != std::string::npos && pos < end) {
+    size_t eol = text.find('\n', pos + 1);
+    std::string line = text.substr(pos + 1, eol - pos - 1);
+    pos = eol;
+    int id;
+    char name[40];
+    double def, mn, mx;
+    if (sscanf(line.c_str(), " %d: (\"%39[^\"]\", %lf, %lf, %lf)", &id, name, &def, &mn, &mx) == 5) {
+      const params::Def* d = params::find((uint8_t)id);
+      TEST_ASSERT_TRUE_MESSAGE(d != nullptr, line.c_str());
+      TEST_ASSERT_EQUAL_STRING_MESSAGE(name, d->name, line.c_str());
+      TEST_ASSERT_FLOAT_WITHIN_MESSAGE(1e-6, (float)def, d->def, line.c_str());
+      TEST_ASSERT_FLOAT_WITHIN_MESSAGE(1e-6, (float)mn, d->min, line.c_str());
+      TEST_ASSERT_FLOAT_WITHIN_MESSAGE(1e-6, (float)mx, d->max, line.c_str());
+      ++found;
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(params::COUNT, found);
+}
+
+static void test_param_store_clamps(void) {
+  params::Store s;
+  float applied = 0;
+  TEST_ASSERT_TRUE(s.set(params::KP_PITCH, 99.0f, &applied));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 5.0, applied);
+  TEST_ASSERT_TRUE(s.set(params::PITCH_TRIM_DEG, -50.0f, &applied));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, -10.0, applied);
+  TEST_ASSERT_TRUE(s.set(params::COMP_ALPHA, NAN, &applied));  // rejected, unchanged
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.9938, applied);
+  TEST_ASSERT_FALSE(s.set(0, 1.0f));
+  TEST_ASSERT_FALSE(s.set(26, 1.0f));
+  TEST_ASSERT_TRUE(s.flag(params::INVERT_RIGHT));
+  TEST_ASSERT_FALSE(s.flag(params::INVERT_LEFT));
+}
+
+int main(int, char**) {
+  UNITY_BEGIN();
+  RUN_TEST(test_positive_pitch_gives_positive_wheel_accel);
+  RUN_TEST(test_speed_loop_sign_and_tilt_clamp);
+  RUN_TEST(test_speed_loop_runs_at_50hz);
+  RUN_TEST(test_speed_integral_anti_windup);
+  RUN_TEST(test_wheel_speed_clamps);
+  RUN_TEST(test_yaw_ccw_makes_right_wheel_faster);
+  RUN_TEST(test_controller_is_deterministic);
+  RUN_TEST(test_boot_to_idle_and_arm_wait);
+  RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
+  RUN_TEST(test_drive_clamps_and_ttl_cap);
+  RUN_TEST(test_estop_latches_until_arm);
+  RUN_TEST(test_fall_cutoff_and_auto_recover);
+  RUN_TEST(test_owner_refusal_and_phone_priority);
+  RUN_TEST(test_cmd_timeout_fault);
+  RUN_TEST(test_low_battery_and_imu_fault);
+  RUN_TEST(test_wheels_test_and_calibration_modes);
+  RUN_TEST(test_complementary_filter);
+  RUN_TEST(test_motor_math);
+  RUN_TEST(test_param_table_matches_protocol_py);
+  RUN_TEST(test_param_store_clamps);
+  return UNITY_END();
+}

@@ -1,0 +1,203 @@
+{
+  "units": "SI (kg, m, kg m^2); inertia about each link's CoM, axes = link axes",
+  "frame": "base_link origin at the axle centre, x forward (screen), y left, z up; wheel links at (0, +-track/2, 0)",
+  "params": {
+    "wheel_d": 90.0,
+    "wheel_w": 22.0,
+    "track": 176.0,
+    "tire_t": 7.0,
+    "plate_y": 63.0,
+    "plate_t": 4.0,
+    "body_x": 38.0,
+    "deck_t": 3.0,
+    "deck1_z": -24.0,
+    "deck2_z": 44.0,
+    "deck3_z": 104.0,
+    "deck4_z": 165.0,
+    "standoff_x": 30.0,
+    "standoff_y": 47.0,
+    "motor": 42.3,
+    "motor_len": 40.0,
+    "motor_mass": 280.0,
+    "phone_h": 146.7,
+    "phone_w": 71.5,
+    "phone_t": 7.65,
+    "phone_mass": 174.0,
+    "phone_z": 260.0,
+    "phone_x": 4.0,
+    "rail_travel": 12.0,
+    "pla_density": 0.00124,
+    "tpu_density": 0.00121,
+    "infill": 0.2,
+    "shell": 0.8,
+    "rotor_inertia": 6.8e-06
+  },
+  "links": {
+    "base_link": {
+      "mass_kg": 1.1637151828417,
+      "com_m": [
+        7.352895572830421e-05,
+        -0.00036589423733353755,
+        0.07305696984400134
+      ],
+      "inertia_kg_m2": {
+        "ixx": 0.012637573146668609,
+        "iyy": 0.01148579207769721,
+        "izz": 0.001651891129685572,
+        "ixy": 1.0260615144724653e-05,
+        "ixz": -0.0001575443824164454,
+        "iyz": 1.6471220318369997e-06
+      }
+    },
+    "left_wheel": {
+      "mass_kg": 0.054136288877789575,
+      "com_m": [
+        2.3042785092393674e-11,
+        -0.001366920443458028,
+        -6.651561314439026e-11
+      ],
+      "inertia_kg_m2": {
+        "ixx": 3.0826046754427796e-05,
+        "iyy": 6.248771556607117e-05,
+        "izz": 3.082604687100162e-05,
+        "ixy": -1.7051680403388422e-15,
+        "ixz": -2.269551137341384e-14,
+        "iyz": 4.922153572783291e-15
+      },
+      "rotor_inertia_included_kg_m2": 6.8e-06
+    },
+    "right_wheel": {
+      "mass_kg": 0.054136288877789575,
+      "com_m": [
+        2.3042785339025703e-11,
+        0.001366920443458028,
+        -6.651561344034871e-11
+      ],
+      "inertia_kg_m2": {
+        "ixx": 3.0826046754427796e-05,
+        "iyy": 6.248771556607119e-05,
+        "izz": 3.082604687100162e-05,
+        "ixy": 1.7051680541584927e-15,
+        "ixz": -2.2695511888998155e-14,
+        "iyz": -4.922153597213871e-15
+      },
+      "rotor_inertia_included_kg_m2": 6.8e-06
+    }
+  },
+  "total": {
+    "mass_kg": 1.2719877605972794,
+    "com_m_from_axle": [
+      6.72701163525705e-05,
+      -0.0003347490380720196,
+      0.06683830430314017
+    ],
+    "base_com_height_m": 0.07305696984400134,
+    "base_pitch_inertia_about_axle_kg_m2": 0.01769691966978094,
+    "pendulum_length_m": 0.20815618695990126
+  },
+  "joints": {
+    "left_wheel": {
+      "xyz_m": [
+        0,
+        0.088,
+        0
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ]
+    },
+    "right_wheel": {
+      "xyz_m": [
+        0,
+        -0.088,
+        0
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ]
+    }
+  },
+  "frames": {
+    "imu_link": {
+      "xyz_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "note": "MPU-6050 die on the axle plane, x fwd z up"
+    },
+    "phone_link": {
+      "xyz_m": [
+        0.004,
+        0.0,
+        0.26
+      ],
+      "note": "phone geometric centre, screen faces +x"
+    },
+    "phone_rear_camera": {
+      "xyz_m": [
+        -0.0014250000000000003,
+        0.02655,
+        0.32415000000000005
+      ],
+      "note": "iPhone 13 rear wide camera (approx +-3 mm); looks along -x when screen faces +x"
+    },
+    "phone_front_camera": {
+      "xyz_m": [
+        0.007825,
+        -0.008,
+        0.32785000000000003
+      ],
+      "note": "TrueDepth front camera, looks along +x"
+    }
+  },
+  "parts_g": {
+    "chassis": 46.14,
+    "motor_L": 224.0,
+    "motor_L_cap": 56.0,
+    "motor_R": 224.0,
+    "motor_R_cap": 56.0,
+    "imu_pedestal": 3.25,
+    "imu_gy521": 2.5,
+    "imu_chip": 0.1,
+    "standoff": 37.44,
+    "deck_electronics": 20.28,
+    "esp32_sockets": 4.0,
+    "esp32_devkit": 7.0,
+    "esp32_module": 3.0,
+    "esp32_usb": 0.3,
+    "a4988_L_sock": 1.5,
+    "a4988_L": 1.5,
+    "a4988_L_heatsink": 1.5,
+    "a4988_R_sock": 1.5,
+    "a4988_R": 1.5,
+    "a4988_R_heatsink": 1.5,
+    "bulk_cap_100uF": 1.5,
+    "deck_battery": 20.67,
+    "battery_3s": 150.0,
+    "battery_strap": 3.0,
+    "buck_pcb": 6.0,
+    "buck_inductor": 4.0,
+    "buck_caps": 2.0,
+    "buck_spacers": 0.5,
+    "switch_housing": 3.08,
+    "power_switch": 4.0,
+    "deck_top": 21.09,
+    "cradle_rail": 5.98,
+    "rail_endstop_-1": 0.8,
+    "rail_endstop_+1": 0.8,
+    "phone_cradle": 27.27,
+    "thumbscrew": 3.0,
+    "iphone13": 168.0,
+    "iphone13_screen": 4.0,
+    "iphone13_cam_bump": 2.0,
+    "wiring_harness": 25.0,
+    "fasteners_misc": 18.0,
+    "left_wheel": 54.14,
+    "right_wheel": 54.14
+  }
+}

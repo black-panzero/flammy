@@ -1,0 +1,2 @@
+randomised 20 eps (stand + 3 N push + 0.3 m/s; phone +-40 g, CoM +-15 mm, rotor lag 1-6 ms, latency 0-6 ms, friction 0.5-1.2, IMU noise x0.5-2): falls 0/20, mean push dev 7.9 deg, v rms err 0.024 m/s
+standing pitch std (deg) vs extra latency on top of the 5 ms loop: 0ms:0.01 2ms:0.01 4ms:0.01 6ms:0.01 8ms:0.01 10ms:0.02

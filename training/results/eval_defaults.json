@@ -1,0 +1,97 @@
+{
+  "params": {
+    "_protocol_defaults": true
+  },
+  "source": "protocol defaults",
+  "rows": [
+    {
+      "scenario": "stand 30 s",
+      "ok": true,
+      "survived_s": 30.510000000014305,
+      "pitch_std_deg": 0.016134458775355656,
+      "pitch_mean_deg": -0.0590438974091654,
+      "drift_m": 0.03883513548307202,
+      "est_err_deg": 0.0193400183562598
+    },
+    {
+      "scenario": "push 2 N 0.2 s",
+      "ok": true,
+      "max_pitch_dev_deg": 7.364553867221351,
+      "settle_s": 1.409999999999977,
+      "displacement_m": 0.12951847847947878
+    },
+    {
+      "scenario": "track 0.3 m/s",
+      "ok": true,
+      "v_mean": 0.30574457368284685,
+      "v_err": 0.005744573682846865,
+      "v_ripple": 0.001181425676093838,
+      "rise_s": 0.4599999999997837,
+      "stop_settle_s": 1.189999999998955
+    },
+    {
+      "scenario": "turn 1 rad/s",
+      "ok": true,
+      "yaw_rate_mean": 0.9218359853678142,
+      "yaw_err": 0.07816401463218581,
+      "pitch_std_deg": 0.033696835113736
+    },
+    {
+      "scenario": "phone 134 g stand 30 s",
+      "ok": true,
+      "survived_s": 30.510000000014305,
+      "pitch_std_deg": 0.015620227890350122,
+      "pitch_mean_deg": 0.05767564018786853,
+      "drift_m": 0.03473952424958762,
+      "est_err_deg": 0.019659108276147353
+    },
+    {
+      "scenario": "phone 134 g push 2 N",
+      "ok": true,
+      "max_pitch_dev_deg": 7.4077278274193,
+      "settle_s": 1.409999999999977,
+      "displacement_m": 0.10979215034189628
+    },
+    {
+      "scenario": "phone 134 g track 0.3",
+      "ok": true,
+      "v_mean": 0.3027484002790549,
+      "v_err": 0.00274840027905493,
+      "v_ripple": 0.0009621343020569221,
+      "rise_s": 0.5199999999997771,
+      "stop_settle_s": 1.189999999998955
+    },
+    {
+      "scenario": "phone 214 g stand 30 s",
+      "ok": true,
+      "survived_s": 30.510000000014305,
+      "pitch_std_deg": 0.016818067253383213,
+      "pitch_mean_deg": -0.1501940790101032,
+      "drift_m": 0.09633828690927587,
+      "est_err_deg": 0.019138082471789483
+    },
+    {
+      "scenario": "phone 214 g push 2 N",
+      "ok": true,
+      "max_pitch_dev_deg": 7.332468250128659,
+      "settle_s": 1.4199999999999804,
+      "displacement_m": 0.14429335599105034
+    },
+    {
+      "scenario": "phone 214 g track 0.3",
+      "ok": true,
+      "v_mean": 0.3080634000107221,
+      "v_err": 0.008063400010722088,
+      "v_ripple": 0.0013588052296677991,
+      "rise_s": 0.4499999999997848,
+      "stop_settle_s": 1.189999999998955
+    },
+    {
+      "scenario": "push 4 N 0.2 s (margin)",
+      "ok": true,
+      "max_pitch_dev_deg": 8.245245978153603,
+      "settle_s": 2.440000000000321,
+      "displacement_m": 0.2886770206409557
+    }
+  ]
+}

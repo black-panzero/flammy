@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Studio runtime data (recordings, train jobs, places)
+studio/data/
+
+# PlatformIO
+.pio/
+.vscode/
+
+# Xcode / XcodeGen output
+mobile/ios/*.xcodeproj/
+mobile/ios/build/
+DerivedData/
+xcuserdata/
+
+# CAD scratch
+robots/flamy/cad/build/
+
+# OS
+.DS_Store

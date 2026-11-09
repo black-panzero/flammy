@@ -1,0 +1,295 @@
+{
+  "protocol": "FWP1",
+  "crc": "CRC-16/CCITT-FALSE",
+  "crc_check_123456789": "0x29B1",
+  "cobs_example": {
+    "in_hex": "11220033",
+    "out_hex": "031122023300"
+  },
+  "vectors": [
+    {
+      "name": "heartbeat",
+      "type": 1,
+      "seq": 7,
+      "src": 1,
+      "payload_hex": "06120f00",
+      "frame_hex": "f1010107010406120f007fd6",
+      "decoded": {
+        "type": "heartbeat",
+        "seq": 7,
+        "src": 1,
+        "t_ms": 987654
+      }
+    },
+    {
+      "name": "hello_phone",
+      "type": 2,
+      "seq": 0,
+      "src": 1,
+      "payload_hex": "01446172656c6c206950686f6e65000000",
+      "frame_hex": "f1010200011101446172656c6c206950686f6e65000000a5e6",
+      "decoded": {
+        "type": "hello",
+        "seq": 0,
+        "src": 1,
+        "role": 1,
+        "name": "Darell iPhone"
+      }
+    },
+    {
+      "name": "drive",
+      "type": 16,
+      "seq": 42,
+      "src": 1,
+      "payload_hex": "9600e0fc2c01",
+      "frame_hex": "f101102a01069600e0fc2c01e649",
+      "decoded": {
+        "type": "drive",
+        "seq": 42,
+        "src": 1,
+        "v_mm_s": 150,
+        "w_mrad_s": -800,
+        "ttl_ms": 300
+      }
+    },
+    {
+      "name": "drive_neg",
+      "type": 16,
+      "seq": 255,
+      "src": 2,
+      "payload_hex": "a8fdb80be803",
+      "frame_hex": "f10110ff0206a8fdb80be8032198",
+      "decoded": {
+        "type": "drive",
+        "seq": 255,
+        "src": 2,
+        "v_mm_s": -600,
+        "w_mrad_s": 3000,
+        "ttl_ms": 1000
+      }
+    },
+    {
+      "name": "estop",
+      "type": 17,
+      "seq": 3,
+      "src": 2,
+      "payload_hex": "",
+      "frame_hex": "f101110302007c22",
+      "decoded": {
+        "type": "estop",
+        "seq": 3,
+        "src": 2
+      }
+    },
+    {
+      "name": "arm",
+      "type": 18,
+      "seq": 4,
+      "src": 1,
+      "payload_hex": "01",
+      "frame_hex": "f10112040101019fbd",
+      "decoded": {
+        "type": "arm",
+        "seq": 4,
+        "src": 1,
+        "value": 1
+      }
+    },
+    {
+      "name": "mode_balance",
+      "type": 19,
+      "seq": 5,
+      "src": 1,
+      "payload_hex": "01",
+      "frame_hex": "f10113050101017a61",
+      "decoded": {
+        "type": "mode",
+        "seq": 5,
+        "src": 1,
+        "value": 1
+      }
+    },
+    {
+      "name": "claim_force",
+      "type": 20,
+      "seq": 6,
+      "src": 2,
+      "payload_hex": "01",
+      "frame_hex": "f101140602010122c4",
+      "decoded": {
+        "type": "claim",
+        "seq": 6,
+        "src": 2,
+        "value": 1
+      }
+    },
+    {
+      "name": "param_set_kp",
+      "type": 32,
+      "seq": 9,
+      "src": 2,
+      "payload_hex": "010ad7a33e",
+      "frame_hex": "f10120090205010ad7a33e6231",
+      "decoded": {
+        "type": "param_set",
+        "seq": 9,
+        "src": 2,
+        "id": 1,
+        "name": "kp_pitch",
+        "value": 0.32
+      }
+    },
+    {
+      "name": "param_get_all",
+      "type": 33,
+      "seq": 10,
+      "src": 2,
+      "payload_hex": "ff",
+      "frame_hex": "f101210a0201ff78aa",
+      "decoded": {
+        "type": "param_get",
+        "seq": 10,
+        "src": 2,
+        "value": 255
+      }
+    },
+    {
+      "name": "param_save",
+      "type": 34,
+      "seq": 11,
+      "src": 2,
+      "payload_hex": "",
+      "frame_hex": "f101220b0200e83c",
+      "decoded": {
+        "type": "param_save",
+        "seq": 11,
+        "src": 2
+      }
+    },
+    {
+      "name": "wifi_set",
+      "type": 35,
+      "seq": 12,
+      "src": 1,
+      "payload_hex": "07486f6d654e65740773336372657421",
+      "frame_hex": "f101230c011007486f6d654e6574077333637265742142e3",
+      "decoded": {
+        "type": "wifi_set",
+        "seq": 12,
+        "src": 1
+      }
+    },
+    {
+      "name": "emote_led",
+      "type": 36,
+      "seq": 13,
+      "src": 1,
+      "payload_hex": "ff602001",
+      "frame_hex": "f101240d0104ff6020014cca",
+      "decoded": {
+        "type": "emote_led",
+        "seq": 13,
+        "src": 1
+      }
+    },
+    {
+      "name": "state",
+      "type": 128,
+      "seq": 200,
+      "src": 3,
+      "payload_hex": "40e20100bffec80185fffa0088ffdc050000d6ffffffe2b95e2e030401c8000cfe8b13",
+      "frame_hex": "f10180c8032340e20100bffec80185fffa0088ffdc050000d6ffffffe2b95e2e030401c8000cfe8b134dc7",
+      "decoded": {
+        "type": "state",
+        "seq": 200,
+        "src": 3,
+        "t_ms": 123456,
+        "pitch_deg": -3.21,
+        "pitch_rate_dps": 45.6,
+        "yaw_rate_dps": -12.3,
+        "v_left": 250,
+        "v_right": -120,
+        "x_mm": 1500,
+        "y_mm": -42,
+        "heading_deg": -179.5,
+        "vbat_mv": 11870,
+        "state": 3,
+        "faults": 4,
+        "owner": 1,
+        "cmd_v": 200,
+        "cmd_w": -500,
+        "loop_us": 5003,
+        "state_name": "balancing",
+        "fault_names": [
+          "cmd_timeout"
+        ]
+      }
+    },
+    {
+      "name": "param",
+      "type": 129,
+      "seq": 201,
+      "src": 3,
+      "payload_hex": "0e48e17a3f",
+      "frame_hex": "f10181c903050e48e17a3fa95f",
+      "decoded": {
+        "type": "param",
+        "seq": 201,
+        "src": 3,
+        "id": 14,
+        "name": "comp_alpha",
+        "value": 0.98
+      }
+    },
+    {
+      "name": "info",
+      "type": 130,
+      "seq": 202,
+      "src": 3,
+      "payload_hex": "0102001b302e312e300000000000000000000000466c616d792d41314232000000000000",
+      "frame_hex": "f10182ca03240102001b302e312e300000000000000000000000466c616d792d4131423200000000000025de",
+      "decoded": {
+        "type": "info",
+        "seq": 202,
+        "src": 3,
+        "proto": 1,
+        "board": "ESP32-S3",
+        "motor": "stepper",
+        "caps": 27,
+        "fw": "0.1.0",
+        "name": "Flamy-A1B2"
+      }
+    },
+    {
+      "name": "log",
+      "type": 131,
+      "seq": 203,
+      "src": 3,
+      "payload_hex": "026c6f772062617474657279",
+      "frame_hex": "f10183cb030c026c6f772062617474657279a224",
+      "decoded": {
+        "type": "log",
+        "seq": 203,
+        "src": 3,
+        "level": 2,
+        "text": "low battery"
+      }
+    },
+    {
+      "name": "ack",
+      "type": 132,
+      "seq": 204,
+      "src": 3,
+      "payload_hex": "220b00",
+      "frame_hex": "f10184cc0303220b00553e",
+      "decoded": {
+        "type": "ack",
+        "seq": 204,
+        "src": 3,
+        "acked_type": 34,
+        "acked_seq": 11,
+        "status": 0
+      }
+    }
+  ]
+}

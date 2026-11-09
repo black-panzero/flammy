@@ -1,0 +1,8 @@
+iter 1/6  best 14.60  median 19.28  {'kp_pitch': 1.5523, 'kd_pitch': 0.0927, 'kp_speed': 0.01054, 'ki_speed': 0.00149, 'comp_alpha': 0.98428, 'kp_yaw': 0.47068}  (27s)
+iter 2/6  best 10.36  median 13.57  {'kp_pitch': 1.63016, 'kd_pitch': 0.04792, 'kp_speed': 0.012, 'ki_speed': 0.00088, 'comp_alpha': 0.98885, 'kp_yaw': 0.49219}  (54s)
+iter 3/6  best 8.10  median 10.64  {'kp_pitch': 0.92074, 'kd_pitch': 0.06767, 'kp_speed': 0.0209, 'ki_speed': 0.00082, 'comp_alpha': 0.99131, 'kp_yaw': 0.27702}  (81s)
+iter 4/6  best 9.10  median 10.38  {'kp_pitch': 1.95558, 'kd_pitch': 0.07092, 'kp_speed': 0.01858, 'ki_speed': 0.00135, 'comp_alpha': 0.99597, 'kp_yaw': 0.38105}  (108s)
+iter 5/6  best 7.96  median 9.60  {'kp_pitch': 1.40657, 'kd_pitch': 0.05578, 'kp_speed': 0.01834, 'ki_speed': 0.00139, 'comp_alpha': 0.99382, 'kp_yaw': 0.18911}  (136s)
+iter 6/6  best 10.43  median 10.78  {'kp_pitch': 1.9288, 'kd_pitch': 0.05603, 'kp_speed': 0.0172, 'ki_speed': 0.00182, 'comp_alpha': 0.99201, 'kp_yaw': 0.32808}  (166s)
+tuned: {'kp_pitch': 1.40657, 'kd_pitch': 0.05578, 'kp_speed': 0.01834, 'ki_speed': 0.00139, 'comp_alpha': 0.99382, 'kp_yaw': 0.18911}  cost 10.45 falls 0.00 in 175s
+done

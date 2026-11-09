@@ -1,0 +1,5 @@
+open-loop unstable pole: 0.88 Hz (time constant 181 ms)
+full LQR K [th, thd, vx, wl, wr, v_w, z] = [-120.0006   -9.4212  -38.7912   -1.4195   -1.4435   83.3526   -3.1639]
+structured K [th, thd, v_w, z] = [-84.0477  -5.6369 -11.595   -2.0793]  max|eig| = 0.9987
+closed-loop poles (1/s): -27.2+125.9j, -27.2-125.9j, -118.5+0.0j, -8.5+11.0j, -8.5-11.0j, -0.3+0.0j, -0.7+0.0j
+mapped params: {'kp_pitch': 1.46691, 'kd_pitch': 0.09838, 'kp_speed': 0.0079, 'ki_speed': 0.00142}

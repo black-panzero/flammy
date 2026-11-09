@@ -1,0 +1,9 @@
+{
+  "kp_pitch": 1.40657,
+  "kd_pitch": 0.05578,
+  "kp_speed": 0.01834,
+  "ki_speed": 0.00139,
+  "comp_alpha": 0.99382,
+  "kp_yaw": 0.18911,
+  "max_speed_mm_s": 900
+}

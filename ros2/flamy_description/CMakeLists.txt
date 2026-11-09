@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.8)
+project(flamy_description)
+find_package(ament_cmake REQUIRED)
+# urdf/ and meshes/ are symlinks to robots/flamy/{urdf,meshes} (single source of truth)
+install(DIRECTORY urdf/ DESTINATION share/${PROJECT_NAME}/urdf)
+install(DIRECTORY meshes/ DESTINATION share/${PROJECT_NAME}/meshes)
+install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
+ament_package()

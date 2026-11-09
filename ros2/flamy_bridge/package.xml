@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>flamy_bridge</name>
+  <version>0.1.0</version>
+  <description>Minimal ROS 2 bridge: /cmd_vel -> FWP1 DRIVE over UDP (real robot :4210 or Studio sim :4211); STATE -> /odom + /flamy/state.</description>
+  <maintainer email="darelladero@gmail.com">blackpanzero</maintainer>
+  <license>MIT</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
