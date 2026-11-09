@@ -3,7 +3,8 @@
 import { store } from './store.js';
 
 const qs = new URLSearchParams(location.search);
-export const WS_URL = qs.get('ws') || `ws://${location.hostname || 'localhost'}:8765/ui`;
+// ?ws= wins; otherwise the serving Studio tells us its WebSocket port (/api/config), else 8765.
+export let WS_URL = qs.get('ws') || `ws://${location.hostname || 'localhost'}:8765/ui`;
 const FORCE_DEMO = qs.get('demo') === '1';
 const FALLBACK_MS = 3000;
 
@@ -18,10 +19,21 @@ let sentCount = 0;
 
 function setConn(patch) { store.patch('conn', patch); }
 
-export function start(handler) {
+async function resolveUrl() {
+  if (qs.get('ws') || FORCE_DEMO || !/^https?:$/.test(location.protocol)) return;
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 800);
+    const cfg = await (await fetch('/api/config', { signal: ctl.signal, cache: 'no-store' })).json();
+    if (cfg?.ws_port) WS_URL = `ws://${location.hostname || 'localhost'}:${cfg.ws_port}${cfg.ws_ui || '/ui'}`;
+  } catch { /* plain static server (no Studio): keep the default */ }
+}
+
+export async function start(handler) {
   onMessage = handler;
   setConn({ mode: 'connecting', url: WS_URL, demoReason: null });
   if (FORCE_DEMO) { startDemo('forced'); return; }
+  await resolveUrl();
+  setConn({ url: WS_URL });
   open();
   fallbackTimer = setTimeout(() => { if (!everOpen) startDemo('no-server'); }, FALLBACK_MS);
 }
@@ -61,7 +73,8 @@ async function startDemo(reason) {
   clearTimeout(reconnectTimer);
   if (sock) { try { sock.onclose = null; sock.close(); } catch {} sock = null; }
   const mod = await import('./demo.js');
-  demo = mod.createDemo((msg) => onMessage(msg), { phone: qs.get('phone') !== '0' });
+  const { preferredRobot } = await import('./robots.js');
+  demo = mod.createDemo((msg) => onMessage(msg), { phone: qs.get('phone') !== '0', robot: qs.get('robot') || preferredRobot(), terrain: qs.get('terrain') });
   setConn({ mode: 'demo', demoReason: reason });
   demo.start();
 }

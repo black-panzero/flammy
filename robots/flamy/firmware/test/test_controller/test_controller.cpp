@@ -166,6 +166,11 @@ struct Rig {
     build_drive(p, v, w, ttl);
     return send(src, T_DRIVE, p, DRIVE_LEN);
   }
+  safety::RxResult drive3(uint8_t src, int vx, int vy, int w, int ttl) {
+    uint8_t p[DRIVE3_LEN];
+    build_drive3(p, vx, vy, w, ttl);
+    return send(src, T_DRIVE3, p, DRIVE3_LEN);
+  }
   void tick(int n = 1) {
     for (int i = 0; i < n; ++i) {
       now += 5;
@@ -262,6 +267,28 @@ static void test_drive_clamps_and_ttl_cap(void) {
   }
   TEST_ASSERT_FLOAT_WITHIN(1e-3, 600.0, r.s.cmd_v());     // max_speed_mm_s
   TEST_ASSERT_FLOAT_WITHIN(1e-3, -3000.0, r.s.cmd_w());   // max_turn_mrad_s
+}
+
+static void test_drive3_maps_vx_and_w_ignores_vy(void) {
+  Rig r;
+  r.arm_and_balance();
+  // not ACKed on success, exactly like DRIVE
+  safety::RxResult res = r.drive3(SRC_PHONE, 200, 500, -400, 1000);
+  TEST_ASSERT_FALSE(res.ack);
+  for (int i = 0; i < 150; ++i) {
+    if (i % 20 == 0) r.drive3(SRC_PHONE, 200, 500, -400, 1000);
+    r.tick();
+  }
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 200.0, r.s.cmd_v());
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, -400.0, r.s.cmd_w());
+  // same ownership and payload rules
+  res = r.drive3(SRC_STUDIO, 100, 0, 0, 300);
+  TEST_ASSERT_TRUE(res.ack);
+  TEST_ASSERT_EQUAL_INT(ACK_NOT_OWNER, res.status);
+  uint8_t shortp[DRIVE_LEN] = {0};
+  res = r.send(SRC_PHONE, T_DRIVE3, shortp, DRIVE_LEN);
+  TEST_ASSERT_TRUE(res.ack);
+  TEST_ASSERT_EQUAL_INT(ACK_BAD_PAYLOAD, res.status);
 }
 
 static void test_estop_latches_until_arm(void) {
@@ -533,6 +560,7 @@ int main(int, char**) {
   RUN_TEST(test_boot_to_idle_and_arm_wait);
   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
   RUN_TEST(test_drive_clamps_and_ttl_cap);
+  RUN_TEST(test_drive3_maps_vx_and_w_ignores_vy);
   RUN_TEST(test_estop_latches_until_arm);
   RUN_TEST(test_fall_cutoff_and_auto_recover);
   RUN_TEST(test_owner_refusal_and_phone_priority);

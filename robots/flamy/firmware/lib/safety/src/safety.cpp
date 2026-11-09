@@ -176,9 +176,19 @@ RxResult Supervisor::on_frame(uint32_t now, uint8_t src, uint8_t type, const uin
   if (src == owner_) faults_ &= (uint8_t)~F_CMD_TIMEOUT;
 
   switch (type) {
-    case T_DRIVE: {
+    case T_DRIVE:
+    case T_DRIVE3: {
+      // DRIVE3 (holonomic) is accepted as DRIVE: vx -> v, w -> w; Flamy cannot strafe, so vy is ignored.
       Drive d;
-      if (!parse_drive(p, len, &d)) return {true, ACK_BAD_PAYLOAD};
+      if (type == T_DRIVE3) {
+        Drive3 d3;
+        if (!parse_drive3(p, len, &d3)) return {true, ACK_BAD_PAYLOAD};
+        d.v_mm_s = d3.vx_mm_s;
+        d.w_mrad_s = d3.w_mrad_s;
+        d.ttl_ms = d3.ttl_ms;
+      } else if (!parse_drive(p, len, &d)) {
+        return {true, ACK_BAD_PAYLOAD};
+      }
       if (owner_ == 0 || src != owner_) return {true, ACK_NOT_OWNER};
       if (state_ == ST_ESTOP) return {false, ACK_REFUSED};
       const float vmax = cfg_.max_speed_mm_s, wmax = cfg_.max_turn_mrad_s;

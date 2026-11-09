@@ -17,7 +17,8 @@ DerivedData/
 xcuserdata/
 
 # CAD scratch
-robots/flamy/cad/build/
+robots/*/cad/build/
+*.FCBak
 
 # OS
 .DS_Store

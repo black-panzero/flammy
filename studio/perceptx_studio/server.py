@@ -8,7 +8,7 @@ import logging
 import math
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, Optional, Set
 
@@ -21,7 +21,8 @@ from .logs import LogBuffer
 from .missions import MissionRunner, Places
 from .phone import PhoneLink
 from .recorder import Recorder
-from .sim_robot import SimRobot, default_factory
+from .sim_robot import TERRAINS, SimRobot
+from .sims import load_sim, sim_status
 from .trainer import Trainer
 
 log = logging.getLogger("studio.server")
@@ -29,6 +30,7 @@ log = logging.getLogger("studio.server")
 STUDIO_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = STUDIO_DIR.parent
 UI_STATE_HZ = 30.0
+UI_JOINTS_HZ = 20.0
 
 
 @dataclass
@@ -45,7 +47,9 @@ class Config:
     sim_port: int = 4211
     sim_host: str = "127.0.0.1"
     http: bool = True
-    sim_factory: Callable[[], Any] = default_factory
+    robot: str = "flamy"                                  # active robot at startup (--robot)
+    sim_factory: Optional[Callable[[], Any]] = None       # override for the startup robot's sim
+    sim_factories: Dict[str, Callable[[], Any]] = field(default_factory=dict)  # per-robot overrides
 
 
 class Studio:
@@ -56,9 +60,20 @@ class Studio:
         self._loop_thread = 0
         self.ui: Set[ServerConnection] = set()
         self.robots = registry.load_robots(cfg.repo_root / "robots")
+        ids = [r["id"] for r in self.robots]
+        if ids and cfg.robot not in ids:
+            log.warning("unknown robot %r (have %s); using %s", cfg.robot, ", ".join(ids), ids[0])
+        self.robot_id = cfg.robot if cfg.robot in ids or not ids else ids[0]
+        self.schema = registry.params_schema(self.manifest())
         self.link = RobotLink(self._on_link_frame, self._send_link, robot_port=cfg.robot_port,
                               sim_addr=("127.0.0.1", cfg.sim_port))
-        self.sim = SimRobot(host=cfg.sim_host, port=cfg.sim_port, factory=cfg.sim_factory, on_change=self._send_sim)
+        self.link.rtt_param_id = self._rtt_param_id()
+        f = self.sim_factory(self.robot_id)
+        self.sim = SimRobot(host=cfg.sim_host, port=cfg.sim_port, factory=f, on_change=self._send_sim)
+        self.sim.robot_id = self.robot_id
+        self.last_joints: Optional[Dict[str, Any]] = None
+        self._last_ui_joints = 0.0
+        self._sim_wanted = cfg.sim  # the operator is working against the sim (kept across robot switches)
         self.phone = PhoneLink()
         self.recorder = Recorder(cfg.data_dir)
         self.trainer = Trainer(cfg.repo_root, cfg.data_dir, self.broadcast)
@@ -85,7 +100,8 @@ class Studio:
                                       ping_interval=5, ping_timeout=20, max_size=8 << 20)
         self.ws_port = self._ws_server.sockets[0].getsockname()[1]
         if self.cfg.http:
-            self._http = StaticServer(self.cfg.web_dir, self.cfg.host, self.cfg.http_port, self.ws_port)
+            self._http = StaticServer(self.cfg.web_dir, self.cfg.host, self.cfg.http_port, self.ws_port,
+                                      robots_dir=self.cfg.repo_root / "robots")
             self._http.start()
         log.info("websocket API on ws://localhost:%d/ui and /phone", self.ws_port)
         self._tasks.append(asyncio.create_task(self._status_loop()))
@@ -115,8 +131,86 @@ class Studio:
     async def start_sim(self, scenario: Optional[str] = None) -> bool:
         ok = await asyncio.to_thread(self.sim.start, scenario)
         if not ok:
-            self.logbuf.add("error", f"simulation unavailable: {self.sim.error}", "studio")
+            self.logbuf.add("error", f"{self.manifest().get('name', self.robot_id)} sim unavailable: {self.sim.error}",
+                            "studio")
         return ok
+
+    # ================================================================ robots
+    def manifest(self, robot_id: Optional[str] = None) -> Dict[str, Any]:
+        rid = robot_id or self.robot_id
+        return next((r for r in self.robots if r["id"] == rid), {"id": rid, "name": rid})
+
+    def holonomic(self) -> bool:
+        return (self.manifest().get("drive") or {}).get("interface") == "holonomic"
+
+    def joint_names(self) -> list:
+        return [str(j) for j in self.manifest().get("joints") or []]
+
+    def sim_factory(self, robot_id: str) -> Callable[[], Any]:
+        if robot_id in self.cfg.sim_factories:
+            f = self.cfg.sim_factories[robot_id]
+        elif robot_id == self.cfg.robot and self.cfg.sim_factory is not None:
+            f = self.cfg.sim_factory
+        else:
+            return load_sim(robot_id, self.cfg.repo_root)
+
+        def factory() -> Any:  # tag test/override factories with the robot they build
+            return f()
+        factory.robot_id = robot_id  # type: ignore[attr-defined]
+        return factory
+
+    def _rtt_param_id(self) -> int:
+        ids = [p["id"] for p in self.schema]
+        return 20 if 20 in ids or not ids else ids[0]
+
+    def _sim_available(self, robot_id: str) -> tuple:
+        if robot_id in self.cfg.sim_factories or (robot_id == self.cfg.robot and self.cfg.sim_factory):
+            return True, None
+        return sim_status(robot_id, self.cfg.repo_root)
+
+    def robots_summary(self) -> list:
+        out = []
+        for r in self.robots:
+            ok, why = self._sim_available(r["id"])
+            out.append({**r, "sim_available": ok, "sim_error": why})
+        return out
+
+    def robot_message(self) -> Dict[str, Any]:
+        ok, why = self._sim_available(self.robot_id)
+        m = self.manifest()
+        return {"type": "robot", "active": self.robot_id, "name": m.get("name", self.robot_id),
+                "drive": m.get("drive") or {}, "holonomic": self.holonomic(), "joints": self.joint_names(),
+                "params_schema": self.schema, "sim_available": ok, "sim_error": why}
+
+    async def select_robot(self, robot_id: str) -> None:
+        """Make another robot active: stop the sim → new factory → start (if the sim was in use)."""
+        if robot_id not in {r["id"] for r in self.robots}:
+            raise ValueError(f"unknown robot {robot_id!r}")
+        if robot_id == self.robot_id:
+            self.broadcast(self.robot_message())
+            self._send_link()
+            self._send_sim()
+            return
+        on_sim = self.sim.running or self.link.target == "sim" or self._sim_wanted
+        self.missions.abort()
+        await asyncio.to_thread(self.sim.stop)
+        if self.link.target == "sim":
+            await self.link.close()
+        self.robot_id = robot_id
+        self.schema = registry.params_schema(self.manifest())
+        self.link.rtt_param_id = self._rtt_param_id()
+        self.sim.set_factory(self.sim_factory(robot_id), robot_id)
+        self.last_state = self.last_info = self.last_joints = None
+        name = self.manifest().get("name", robot_id)
+        self.logbuf.add("info", f"active robot: {name}", "studio")
+        self.broadcast(self.robot_message())
+        if on_sim:
+            self._sim_wanted = True
+            if await self.start_sim():
+                await self.link.connect("sim")
+            else:
+                self._send_sim()
+        self._send_link()
 
     # ================================================================ broadcast helpers
     def broadcast(self, msg: Dict[str, Any]) -> None:
@@ -142,10 +236,10 @@ class Studio:
             src = (self.phone.last_state or {}).get("src")
             return {"type": "link", "target": "sim" if src == P.SRC_SIM else "real", "transport": tr,
                     "addr": f"phone {self.phone.name}" + (f" ({self.phone.addr})" if self.phone.addr else ""),
-                    "rtt_ms": self.phone.rtt_ms, "connected": True}
+                    "rtt_ms": self.phone.rtt_ms, "connected": True, "robot": self.robot_id}
         st = self.link.status()
         return {"type": "link", "target": st["target"], "transport": tr, "addr": st["addr"],
-                "rtt_ms": st["rtt_ms"], "connected": st["connected"]}
+                "rtt_ms": st["rtt_ms"], "connected": st["connected"], "robot": self.robot_id}
 
     def _send_link(self) -> None:
         msg = self.link_status()
@@ -180,7 +274,10 @@ class Studio:
         if t == P.STATE:
             self._on_state(d, "link")
         elif t == P.PARAM:
-            self.broadcast({"type": "param", "id": d["id"], "name": d["name"], "value": d["value"]})
+            self.broadcast({"type": "param", "id": d["id"], "name": registry.param_name(d["id"], self.schema),
+                            "value": d["value"]})
+        elif t == P.JOINTS:
+            self._on_joints(d)
         elif t == P.INFO:
             self.last_info = d
             self.broadcast(d)
@@ -191,6 +288,18 @@ class Studio:
                 why = {1: "refused", 2: "bad payload", 3: "not owner"}.get(d["status"], str(d["status"]))
                 tn = P.TYPE_NAMES.get(d["acked_type"], hex(d["acked_type"]))
                 self.logbuf.add("warn", f"robot {why}: {tn}", "robot")
+
+    def _on_joints(self, d: Dict[str, Any]) -> None:
+        angles = d.get("angles_rad") or []
+        names = self.joint_names()
+        if len(names) != len(angles):
+            names = (names + [f"j{i}" for i in range(len(names), len(angles))])[:len(angles)]
+        msg = {"type": "joints", "robot": self.robot_id, "names": names, "angles_rad": angles}
+        self.last_joints = msg
+        now = time.monotonic()
+        if now - self._last_ui_joints >= 1.0 / UI_JOINTS_HZ - 0.002:
+            self._last_ui_joints = now
+            self.broadcast(msg)
 
     def _on_state(self, d: Dict[str, Any], source: str) -> None:
         now = time.monotonic()
@@ -213,11 +322,13 @@ class Studio:
     def _phone_cmd(self, msg: Dict[str, Any]) -> None:
         asyncio.ensure_future(self.phone.send(msg))
 
-    def robot_drive(self, v: float, w: float) -> None:
+    def robot_drive(self, v: float, w: float, vy: float = 0.0) -> None:
+        """v, vy in m/s, w in rad/s. DRIVE3 when strafing (vy != 0) or the robot is holonomic."""
+        three = vy != 0.0 or self.holonomic()
         if self.transport() == "via_phone":
-            self._phone_cmd({"type": "drive", "v": v, "w": w})
+            self._phone_cmd({"type": "drive", "v": v, "w": w, **({"vy": vy} if three else {})})
         else:
-            self.link.drive(v * 1000.0, w * 1000.0)
+            self.link.drive(v * 1000.0, w * 1000.0, vy * 1000.0 if three else None)
 
     def robot_estop(self) -> None:
         """ESTOP on every path we have."""
@@ -245,7 +356,8 @@ class Studio:
 
     def robot_param_set(self, pid: int, value: float) -> None:
         if self.transport() == "via_phone":
-            self._phone_cmd({"type": "param_set", "id": pid, "name": P.PARAMS[pid][0], "value": value})
+            self._phone_cmd({"type": "param_set", "id": pid, "name": registry.param_name(pid, self.schema),
+                             "value": value})
         else:
             self.link.param_set(pid, value)
 
@@ -264,7 +376,8 @@ class Studio:
 
     def mission_arm_balance(self) -> None:
         self.robot_arm(True)
-        self.robot_mode("balance")
+        if "balance" in (self.manifest().get("capabilities") or ["balance"]):
+            self.robot_mode("balance")
 
     async def _ensure_robot(self) -> bool:
         """For Studio missions: make sure some robot is linked (auto-start the sim if nothing is)."""
@@ -306,6 +419,9 @@ class Studio:
                     continue
                 try:
                     await self.handle_ui(msg)
+                except (ValueError, KeyError) as e:  # bad request from the UI: no traceback
+                    log.warning("UI %s rejected: %s", msg.get("type"), e)
+                    self.logbuf.add("error", f"{msg.get('type')} failed: {e}", "studio")
                 except Exception as e:
                     log.exception("UI %s failed", msg.get("type"))
                     self.logbuf.add("error", f"{msg.get('type')} failed: {e}", "studio")
@@ -315,8 +431,9 @@ class Studio:
 
     def _welcome(self) -> list:
         out: list = [
-            {"type": "hello", "studio_version": __version__, "robots": self.robots,
-             "params_schema": registry.params_schema()},
+            {"type": "hello", "studio_version": __version__, "robots": self.robots_summary(),
+             "active_robot": self.robot_id, "params_schema": self.schema},
+            self.robot_message(),
             self.link_status(),
             {"type": "sim", **self.sim.status()},
             self.phone.status(),
@@ -326,7 +443,7 @@ class Studio:
         if self.last_info:
             out.append(self.last_info)
         for pid, value in sorted(self.link.params.items()):
-            out.append({"type": "param", "id": pid, "name": P.PARAMS.get(pid, (f"p{pid}",))[0], "value": value})
+            out.append({"type": "param", "id": pid, "name": registry.param_name(pid, self.schema), "value": value})
         out += self.logbuf.snapshot()
         out += self.missions.history
         if self.missions.busy and self.missions.current:
@@ -334,15 +451,22 @@ class Studio:
         out += [{"type": "train", **j} for j in self.trainer.jobs.values()]
         if self.last_state:
             out.append(self.last_state)
+        if self.last_joints:
+            out.append(self.last_joints)
         return out
 
     async def handle_ui(self, msg: Dict[str, Any]) -> None:
         t = msg.get("type")
-        if t in ("drive", "estop", "arm", "mode", "claim", "param_set", "param_save", "connect", "mission", "say"):
+        if t in ("drive", "estop", "arm", "mode", "claim", "param_set", "param_save", "connect", "mission", "say",
+                 "robot"):
             self.recorder.command(msg)
         if t == "drive":
-            v, w = _num(msg.get("v")), _num(msg.get("w"))
-            self.robot_drive(v, w)
+            v, w, vy = _num(msg.get("v")), _num(msg.get("w")), _num(msg.get("vy"))
+            self.robot_drive(v, w, vy)
+        elif t == "robot":
+            if msg.get("action", "select") != "select":
+                raise ValueError(f"unknown robot action {msg.get('action')!r}")
+            await self.select_robot(str(msg.get("id")))
         elif t == "estop":
             self.robot_estop()
         elif t == "arm":
@@ -355,7 +479,11 @@ class Studio:
                 self.direct = True
             self._send_link()
         elif t == "param_set":
-            pid = registry.resolve_param(msg["id"] if msg.get("id") is not None else msg.get("name"))
+            key = msg["id"] if msg.get("id") is not None else msg.get("name")
+            try:
+                pid = registry.resolve_param(key, self.schema)
+            except (KeyError, ValueError):
+                raise ValueError(f"{self.manifest().get('name', self.robot_id)} has no param {key!r}") from None
             self.robot_param_set(pid, _num(msg.get("value")))
         elif t == "param_save":
             self.robot_param_save()
@@ -363,7 +491,7 @@ class Studio:
             await self._connect(str(msg.get("target", "sim")), msg.get("addr"))
         elif t == "record":
             if msg.get("on"):
-                self.recorder.start({"link": self.link_status(), "robot": self.robots[0]["id"] if self.robots else None})
+                self.recorder.start({"link": self.link_status(), "robot": self.robot_id})
             else:
                 self.recorder.stop()
             self._send_recording()
@@ -402,6 +530,7 @@ class Studio:
                 return
         if target not in ("sim", "real"):
             raise ValueError(f"unknown target {target!r}")
+        self._sim_wanted = target == "sim"
         self.direct = True
         self.last_state = None
         await self.link.connect(target, addr)
@@ -410,15 +539,24 @@ class Studio:
         action = msg.get("action")
         scenario = msg.get("scenario")
         if action == "start":
+            self._sim_wanted = True
             if await self.start_sim(scenario) and self.link.target in ("none", "sim") and not self.link.connected:
                 await self.link.connect("sim")
         elif action == "stop":
+            self._sim_wanted = False
             await asyncio.to_thread(self.sim.stop)
         elif action == "reset":
             self.sim.reset(scenario)
         elif action == "push":
             self.sim.push(_num(msg.get("force_n"), 2.0), _num(msg.get("duration_s"), 0.2))
             self.logbuf.add("info", f"sim push {_num(msg.get('force_n'), 2.0):.1f} N", "studio")
+        elif action == "terrain":
+            name = str(msg.get("name", ""))
+            if name not in TERRAINS:
+                raise ValueError(f"unknown terrain {name!r} (use {', '.join(TERRAINS)})")
+            self.sim.set_terrain(name)
+            if not hasattr(self.sim.sim, "set_terrain") and self.sim.running:
+                self.logbuf.add("info", f"{self.manifest().get('name')} sim has no terrains", "studio")
         else:
             raise ValueError(f"unknown sim action {action!r}")
         if msg.get("phone_mass_g") is not None:  # optional extra used by the Simulation page

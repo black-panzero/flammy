@@ -63,6 +63,7 @@ struct DriveView: View {
         case .estop: "Emergency stopped. Arm to recover"
         case .calibrating: "Calibrating. Keep me still"
         case .wheelsTest: "Wheels test"
+        case .active: "Active"
         case .idle, .boot: "Resting"
         }
     }

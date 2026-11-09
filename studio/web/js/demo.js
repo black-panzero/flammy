@@ -2,6 +2,7 @@
 // (protocol/STUDIO_API.md) so every screen works without hardware or backend.
 // Physics: planar inverted pendulum on wheels, driven by the exact firmware control law.
 import { PARAMS, FLAMY } from './data/flamy.js';
+import { createRover, createCrab, TOYS } from './demo_toys.js';
 
 const G = 9.81, DT = 0.005, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 // The toy plant is stiffer than the real robot, so the speed-loop gains are scaled to keep
@@ -34,7 +35,7 @@ const LOG_LINES = {
   ],
 };
 
-export function createDemo(emit, { phone: withPhone = true } = {}) {
+export function createDemo(emit, { phone: withPhone = true, robot: initialRobot = 'flamy', autoArm = true, terrain = null } = {}) {
   const P = Object.fromEntries(PARAMS.map(p => [p.name, p.default]));
   const saved = { ...P };
   const s = {
@@ -158,16 +159,18 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
 
   // ---------- fake phone camera ----------
   function project(wx, wy) {
-    const dx = wx - s.x, dy = wy - s.y;
-    const fwd = dx * Math.cos(s.psi) + dy * Math.sin(s.psi);
-    const left = -dx * Math.sin(s.psi) + dy * Math.cos(s.psi);
+    const b = body();
+    const dx = wx - b.x, dy = wy - b.y;
+    const fwd = dx * Math.cos(b.psi) + dy * Math.sin(b.psi);
+    const left = -dx * Math.sin(b.psi) + dy * Math.cos(b.psi);
     if (fwd < 0.25) return null;
     return { sx: 320 - (left / fwd) * 420, dist: fwd };
   }
 
   function drawCamera() {
     const W = 640, H = 360;
-    const horizon = H * 0.5 + s.th * R2D * 7; // the phone tilts with the body
+    const b = body();
+    const horizon = H * 0.5 + b.th * R2D * 7; // the phone tilts with the body
     const g = cx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, '#3a332c'); g.addColorStop(Math.max(0.01, Math.min(0.99, horizon / H)), '#6b5f52');
     g.addColorStop(Math.max(0.02, Math.min(1, horizon / H + 0.01)), '#5a4634'); g.addColorStop(1, '#2b2119');
@@ -175,7 +178,7 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
     // floor boards
     cx.strokeStyle = 'rgba(0,0,0,.18)'; cx.lineWidth = 1;
     for (let i = -8; i <= 8; i++) {
-      const off = ((i * 0.5 - (s.psi * 2) % 0.5) * 380);
+      const off = ((i * 0.5 - (b.psi * 2) % 0.5) * 380);
       cx.beginPath(); cx.moveTo(320 + off * 0.08, horizon); cx.lineTo(320 + off * 2.2, H); cx.stroke();
     }
     // baseboard
@@ -229,7 +232,8 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
     const url = cam.toDataURL('image/jpeg', 0.62);
     lastFrame = url.slice(url.indexOf(',') + 1);
     emit({ type: 'phone_frame', jpeg_b64: lastFrame, w: 640, h: 360, t: nowS(), detections });
-    emit({ type: 'phone_pose', x: +s.x.toFixed(3), y: 0.26, z: +(-s.y).toFixed(3), yaw: +s.psi.toFixed(3), tracking: 'normal' });
+    const b = body();
+    emit({ type: 'phone_pose', x: +b.x.toFixed(3), y: 0.26, z: +(-b.y).toFixed(3), yaw: +b.psi.toFixed(3), tracking: 'normal' });
   }
 
   // ---------- missions ----------
@@ -383,7 +387,60 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
   let chatI = 0;
 
   // ---------- message handling ----------
+  // ---------- robots ----------
+  let active = 'flamy', toy = null;
+  const toys = {};
+  const body = () => toy || s;
+  const manifest = (id) => id === 'flamy' ? FLAMY : TOYS[id];
+  const schemaOf = (id) => id === 'flamy'
+    ? PARAMS.map(p => ({ id: p.id, name: p.name, default: p.default, min: p.min, max: p.max }))
+    : TOYS[id].params.map(p => ({ ...p }));
+  function emitRobot() {
+    const m = manifest(active);
+    emit({ type: 'robot', active, name: m.name, drive: m.drive, holonomic: m.drive.interface === 'holonomic',
+      joints: m.joints || [], params_schema: schemaOf(active), sim_available: true, sim_error: null });
+  }
+  function emitParams() {
+    if (toy) for (const p of TOYS[active].params) emit({ type: 'param', id: p.id, name: p.name, value: toy.P[p.name] });
+    else for (const p of PARAMS) emit({ type: 'param', id: p.id, name: p.name, value: P[p.name] });
+    emit({ type: 'param_saved' });
+  }
+  function selectRobot(id) {
+    if (!manifest(id) || id === active) { emitRobot(); return; }
+    if (mission?.status === 'running') abortMission('robot switched');
+    active = id;
+    toy = id === 'flamy' ? null : (toys[id] ||= id === 'rover' ? createRover() : createCrab());
+    emitRobot(); emitParams(); emitLink(); emitSim();
+    log(1, 'studio', `active robot: ${manifest(id).name} · sim restarted`);
+    if (toy) emit(toy.jointsMsg());
+  }
+
+  function toyHandle(m) {
+    switch (m.type) {
+      case 'drive': case 'arm': case 'estop':
+        if (m.type === 'drive' && (m.v || m.w || m.vy)) userDriveT = Date.now();
+        if (m.type === 'estop' && toy.state !== 'estop') log(2, 'robot', 'ESTOP from studio · motors disabled');
+        if (m.type === 'arm') log(1, 'robot', m.on ? 'armed by studio' : 'disarmed');
+        toy.handle(m); return true;
+      case 'mode': return true;
+      case 'param_set': { const r = toy.setParam(m.id, m.name, m.value); if (r) emit({ type: 'param', ...r }); return true; }
+      case 'param_save': emit({ type: 'param_saved' }); log(1, 'robot', `params saved to NVS (${TOYS[active].params.length})`); return true;
+      case 'sim':
+        if (m.action === 'terrain') { toy.setTerrain(m.name); s.terrain = m.name; log(1, 'studio', `terrain → ${m.name}`); emitSim(); return true; }
+        if (m.action === 'reset') { toy.reset(); log(1, 'studio', 'sim reset'); emitSim(); return true; }
+        if (m.action === 'push') { log(1, 'studio', `push ${Number(m.force_n ?? 2).toFixed(1)} N · 0.2 s`); return true; }
+        return false;
+      case 'mission':
+        if (m.action === 'start') emit({ type: 'mission', id: 'm' + (++missionSeq), title: m.text, status: 'failed', steps: [],
+          report: { text: `Missions run on Flamy's brain; ${manifest(active).name} has no mission skills yet.`, verdict: 'Not supported', confidence: 1 } });
+        return true;
+      default: return false;
+    }
+  }
+
   function handle(m) {
+    if (m.type === 'robot') { selectRobot(m.id); return; }
+    if (toy && toyHandle(m)) return;
     switch (m.type) {
       case 'drive':
         if (s.state !== 'balancing' && s.state !== 'wheels_test') return;
@@ -477,9 +534,9 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
   }
 
   function emitLink() {
-    emit({ type: 'link', target: s.simRunning ? 'sim' : 'none', transport: s.simRunning ? 'udp' : 'none', addr: '127.0.0.1:4211', rtt_ms: +(0.5 + Math.random() * 0.6).toFixed(2), connected: s.simRunning });
+    emit({ type: 'link', target: s.simRunning ? 'sim' : 'none', transport: s.simRunning ? 'udp' : 'none', addr: '127.0.0.1:4211', rtt_ms: +(0.5 + Math.random() * 0.6).toFixed(2), connected: s.simRunning, robot: active });
   }
-  function emitSim() { emit({ type: 'sim', running: s.simRunning, realtime_factor: s.simRunning ? +(0.98 + Math.random() * 0.03).toFixed(2) : 0, scenario: s.scenario, phone_mass_g: s.phoneMass }); }
+  function emitSim() { emit({ type: 'sim', running: s.simRunning, realtime_factor: s.simRunning ? +(0.98 + Math.random() * 0.03).toFixed(2) : 0, scenario: s.scenario, phone_mass_g: s.phoneMass, robot: active, terrain: toy?.terrain || 'flat', error: null }); }
 
   function later(ms, fn) { const t = setTimeout(fn, ms); timers.push(t); return t; }
   function every(ms, fn) { const t = setInterval(fn, ms); timers.push(t); return t; }
@@ -496,7 +553,9 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
   }
 
   function start() {
-    emit({ type: 'hello', studio_version: '0.1.0-demo', robots: [FLAMY], params_schema: PARAMS.map(p => ({ id: p.id, name: p.name, default: p.default, min: p.min, max: p.max })) });
+    emit({ type: 'hello', studio_version: '0.1.0-demo', robots: [FLAMY, TOYS.rover, TOYS.crab].map(r => ({ ...r, sim_available: true, sim_error: null })),
+      active_robot: 'flamy', params_schema: schemaOf('flamy') });
+    emitRobot();
     emit({ type: 'info', proto: 1, board: 'sim', motor: 'stepper', caps: 0x1F, fw: 'sim-0.1.0', name: 'Flamy' });
     for (const p of PARAMS) emit({ type: 'param', id: p.id, name: p.name, value: P[p.name] });
     emit({ type: 'param_saved' });
@@ -516,10 +575,11 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
     every(1000 / 60, () => {
       const t = performance.now(); acc += Math.min(0.1, (t - last) / 1000); last = t;
       if (!s.simRunning) { acc = 0; return; }
-      while (acc >= DT) { step(); acc -= DT; }
-      autopilot();
+      while (acc >= DT) { if (toy) toy.step(DT); else step(); acc -= DT; }
+      if (!toy) autopilot();
     });
-    every(1000 / 30, () => { if (s.simRunning) emit(stateMsg()); });
+    every(1000 / 30, () => { if (s.simRunning) emit(toy ? toy.stateMsg() : stateMsg()); });
+    every(50, () => { if (s.simRunning && toy) emit(toy.jointsMsg()); });
     every(125, () => { if (s.simRunning) sendFrame(); });
     every(1000, () => {
       emitLink();
@@ -542,8 +602,28 @@ export function createDemo(emit, { phone: withPhone = true } = {}) {
         emit({ type: 'speech', role, text, final: true });
         if (role === 'flamy') emit({ type: 'emote', name: ['curious', 'happy', 'calm'][chatI % 3] });
       });
-      later(900, () => startMission('Check if the front door is open'));
+      later(900, () => { if (active === 'flamy') startMission('Check if the front door is open'); });
     }
+    startWith();
+  }
+
+  function startWith() {
+    if (initialRobot && initialRobot !== 'flamy' && manifest(initialRobot)) {
+      selectRobot(initialRobot);
+      if (terrain && toy.terrain) { toy.setTerrain(terrain); emitSim(); }
+      if (autoArm) { toy.handle({ type: 'arm', on: true }); demoDrive(); }
+    }
+  }
+  // a gentle scripted drive so the toy diagrams move in screenshots / first look (operator input wins)
+  function demoDrive() {
+    const t0 = Date.now();
+    every(100, () => {
+      if (!toy || toy.state !== 'active' || Date.now() - userDriveT < 2000) return;
+      const t = (Date.now() - t0) / 1000;
+      if (active === 'rover') toy.handle({ type: 'drive', v: 0.18, w: 0.25 * Math.sin(t / 4) });
+      else toy.handle({ type: 'drive', v: 0.04, vy: 0.10, w: 0.15 * Math.sin(t / 5) });
+      toy.owner = 2;
+    });
   }
 
   function stop() { timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers = []; }

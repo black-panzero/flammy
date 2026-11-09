@@ -75,3 +75,92 @@ class FakeSim:
 
     def set_phone_mass(self, grams: float) -> None:
         self.phone_g = grams
+
+
+class FakeWalkerSim:
+    """Kinematic stand-in for a rover/crab sim (SIM_INTERFACE.md): manifest params (ids 32+), IDLE → ARM →
+    ACTIVE, DRIVE and DRIVE3 (strafe only when holonomic), JOINTS that move with the body, terrains."""
+
+    def __init__(self, robot_id: str, schema, n_joints: int, holonomic: bool) -> None:
+        self.robot_id = robot_id
+        self.schema = {p["id"]: p for p in schema}
+        self.params = {pid: float(p["default"]) for pid, p in self.schema.items()}
+        self.n_joints, self.holonomic = n_joints, holonomic
+        self.terrain = "flat"
+        self.rx_types: List[int] = []
+        self.reset()
+
+    def reset(self, randomize: bool = False) -> None:
+        self.time = 0.0
+        self.x = self.y = self.h = 0.0
+        self.cmd = (0.0, 0.0, 0.0)
+        self.ttl_until = 0.0
+        self.st, self.owner = 1, 0
+        self.pushes = 0
+
+    def handle(self, t: int, p: bytes, src: int, seq: int = 0) -> List[Tuple[int, bytes]]:
+        self.rx_types.append(t)
+        if t == P.HELLO:
+            motor = 2 if self.holonomic else 3
+            out = [(P.INFO, P.info(255, motor, 0x02, "fake", f"{self.robot_id}-SIM"))]
+            return out + [(P.PARAM, P.param(i, v)) for i, v in sorted(self.params.items())]
+        if t == P.PARAM_GET:
+            if p[0] == 0xFF:
+                return [(P.PARAM, P.param(i, v)) for i, v in sorted(self.params.items())]
+            if p[0] not in self.params:
+                return [(P.ACK, P.ack(t, seq, 2))]
+            return [(P.PARAM, P.param(p[0], self.params[p[0]]))]
+        if t == P.PARAM_SET:
+            pid, val = struct.unpack("<Bf", p)
+            if pid not in self.schema:
+                return [(P.ACK, P.ack(t, seq, 2))]
+            s = self.schema[pid]
+            self.params[pid] = max(s["min"], min(s["max"], val))
+            return [(P.PARAM, P.param(pid, self.params[pid]))]
+        if t == P.ESTOP:
+            self.st, self.cmd = 5, (0.0, 0.0, 0.0)
+        elif t == P.ARM:
+            self.owner = self.owner or src
+            self.st = 8 if p[0] else 1
+        elif t in (P.DRIVE, P.DRIVE3):
+            if t == P.DRIVE:
+                vx, w, ttl = struct.unpack("<hhH", p)
+                vy = 0
+            else:
+                vx, vy, w, ttl = struct.unpack("<hhhH", p)
+            self.cmd = (vx / 1000, (vy / 1000) if self.holonomic else 0.0, w / 1000)
+            self.ttl_until = self.time + ttl / 1000
+        return []
+
+    def step(self, dt: float) -> None:
+        self.time += dt
+        if self.time > self.ttl_until:
+            self.cmd = (0.0, 0.0, 0.0)
+        vx, vy, w = self.cmd if self.st == 8 else (0.0, 0.0, 0.0)
+        self.h += w * dt
+        self.x += (vx * math.cos(self.h) - vy * math.sin(self.h)) * dt
+        self.y += (vx * math.sin(self.h) + vy * math.cos(self.h)) * dt
+
+    def state(self) -> P.State:
+        v = self.cmd[0] * 1000 if self.st == 8 else 0.0
+        return P.State(t_ms=int(self.time * 1000), x_mm=self.x * 1000, y_mm=self.y * 1000,
+                       heading_deg=math.degrees(self.h), v_left=v, v_right=v, vbat_mv=8000, state=self.st,
+                       owner=self.owner, cmd_v=v, cmd_w=self.cmd[2] * 1000)
+
+    def joints(self) -> List[float]:
+        return [round(0.1 * math.sin(self.x * 5 + i), 3) for i in range(self.n_joints)]
+
+    def push(self, force_n: float, duration_s: float = 0.2) -> None:
+        self.pushes += 1
+
+    def set_terrain(self, name: str) -> None:
+        self.terrain = name
+
+
+def walker_factory(robot_id: str, repo_root):
+    """Factory for FakeWalkerSim built from the real manifest (params, joints, drive interface)."""
+    from perceptx_studio import registry
+    robot = next(r for r in registry.load_robots(repo_root / "robots") if r["id"] == robot_id)
+    schema = registry.params_schema(robot)
+    holo = (robot.get("drive") or {}).get("interface") == "holonomic"
+    return lambda: FakeWalkerSim(robot_id, schema, len(robot.get("joints") or []), holo)

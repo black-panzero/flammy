@@ -1,0 +1,185 @@
+<?xml version="1.0"?>
+<!--
+  Rover - 16-wheel double inverted-V bogie rover, skid steer, iPhone 13 brain on a front mast.
+
+  Frames (REP-103): base_link origin on the centreline at the bogie-pivot height (84 mm above flat
+  ground), x forward (mast / camera), y left, z up. base_footprint is on the ground below it.
+  Numbers come from the FreeCAD model (robots/rover/cad/build_rover.py -> mass_properties.json ->
+  export_models.py -> rover_properties.xacro).
+
+  Kinematic tree (all suspension passive):
+    base_link -> 4 x <side>_<front|rear>_bogie_link        revolute, joint names = manifest `joints:`
+              -> 2 x <bogie>_<front|rear>_pair_link       revolute (tandem: pitch, axis -y; + = nose up)
+              -> 2 x <side>_wheel_<1..8>                  continuous (1 = frontmost), N20 gearmotor each
+  Meshes: STL in METRES in each link frame (base_link, bogie_left/right, pair_left/right, wheel_left/right).
+  Collision: primitives only (box body, capsule-ish cylinders for legs, cylinder tyres).
+
+  phone_camera_link = iPhone 13 rear wide camera; it faces FORWARD (+x), pitched down by the cradle tilt.
+  Optical frames follow REP-103 camera conventions (z forward, x right, y down).
+
+  Regenerate the flat URDF:
+    xacro rover.urdf.xacro > rover.urdf && check_urdf rover.urdf
+-->
+<robot name="rover" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="mesh_prefix" default="package://rover_description/meshes"/>
+  <xacro:property name="mesh_prefix" value="$(arg mesh_prefix)"/>
+  <xacro:include filename="rover_properties.xacro"/>
+
+  <material name="warm_grey"><color rgba="0.725 0.702 0.659 1"/></material>
+  <material name="beam_grey"><color rgba="0.66 0.63 0.59 1"/></material>
+  <material name="ember"><color rgba="1.0 0.357 0.122 1"/></material>
+  <material name="tyre"><color rgba="0.17 0.165 0.16 1"/></material>
+
+  <link name="base_footprint"/>
+  <joint name="base_footprint_joint" type="fixed">
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+    <origin xyz="0 0 ${-base_footprint_z}" rpy="0 0 0"/>
+  </joint>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="${base_com_l}" rpy="0 0 0"/>
+      <mass value="${base_mass}"/>
+      <xacro:base_inertia_l/>
+    </inertial>
+    <visual>
+      <geometry><mesh filename="${mesh_prefix}/base_link.stl" scale="1 1 1"/></geometry>
+      <material name="warm_grey"/>
+    </visual>
+    <collision name="body">
+      <origin xyz="0 0 0.021" rpy="0 0 0"/>
+      <geometry><box size="0.38 0.18 0.07"/></geometry>
+    </collision>
+    <collision name="phone">
+      <origin xyz="${phone_xyz}" rpy="${phone_rpy}"/>
+      <geometry><box size="0.016 0.0795 0.155"/></geometry>
+    </collision>
+  </link>
+
+  <!-- one wheel on a pair beam: k = wheel number 1..8 on that side (1 = front) -->
+  <xacro:macro name="wheel" params="side reflect k dx dy parent">
+    <link name="${side}_wheel_${k}">
+      <inertial>
+        <origin xyz="${wheel_com_l if reflect > 0 else wheel_com_r}" rpy="0 0 0"/>
+        <mass value="${wheel_mass}"/>
+        <xacro:if value="${reflect > 0}"><xacro:wheel_inertia_l/></xacro:if>
+        <xacro:unless value="${reflect > 0}"><xacro:wheel_inertia_r/></xacro:unless>
+      </inertial>
+      <visual>
+        <geometry><mesh filename="${mesh_prefix}/wheel_${side}.stl" scale="1 1 1"/></geometry>
+        <material name="tyre"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+      </collision>
+    </link>
+    <joint name="${side}_wheel_${k}_joint" type="continuous">
+      <parent link="${parent}"/>
+      <child link="${side}_wheel_${k}"/>
+      <origin xyz="${dx} ${reflect * dy} ${wheel_dz}" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
+      <limit effort="0.3" velocity="14.0"/>
+      <dynamics damping="0.0002" friction="0.0015"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="pair" params="side reflect bogie fb fsign k0">
+    <link name="${bogie}_${fb}_pair_link">
+      <inertial>
+        <origin xyz="${pair_com_l if reflect > 0 else pair_com_r}" rpy="0 0 0"/>
+        <mass value="${pair_mass}"/>
+        <xacro:if value="${reflect > 0}"><xacro:pair_inertia_l/></xacro:if>
+        <xacro:unless value="${reflect > 0}"><xacro:pair_inertia_r/></xacro:unless>
+      </inertial>
+      <visual>
+        <geometry><mesh filename="${mesh_prefix}/pair_${side}.stl" scale="1 1 1"/></geometry>
+        <material name="beam_grey"/>
+      </visual>
+      <collision>
+        <origin xyz="0 ${reflect * 0.004} -0.012" rpy="0 0 0"/>
+        <geometry><box size="0.05 0.024 0.014"/></geometry>
+      </collision>
+    </link>
+    <joint name="${bogie}_${fb}_pair" type="revolute">
+      <parent link="${bogie}_link"/>
+      <child link="${bogie}_${fb}_pair_link"/>
+      <origin xyz="${fsign * pair_dx} ${reflect * pair_dy} ${pair_dz}" rpy="0 0 0"/>
+      <axis xyz="${pair_axis}"/>
+      <limit lower="${-pair_limit}" upper="${pair_limit}" effort="0" velocity="10"/>
+      <dynamics damping="0.006" friction="0.001"/>
+    </joint>
+    <xacro:wheel side="${side}" reflect="${reflect}" k="${k0}" dx="${wheel0_dx}" dy="${wheel0_dy}" parent="${bogie}_${fb}_pair_link"/>
+    <xacro:wheel side="${side}" reflect="${reflect}" k="${k0 + 1}" dx="${wheel1_dx}" dy="${wheel1_dy}" parent="${bogie}_${fb}_pair_link"/>
+  </xacro:macro>
+
+  <xacro:macro name="bogie" params="side reflect fb fsign k0">
+    <link name="${side}_${fb}_bogie_link">
+      <inertial>
+        <origin xyz="${bogie_com_l if reflect > 0 else bogie_com_r}" rpy="0 0 0"/>
+        <mass value="${bogie_mass}"/>
+        <xacro:if value="${reflect > 0}"><xacro:bogie_inertia_l/></xacro:if>
+        <xacro:unless value="${reflect > 0}"><xacro:bogie_inertia_r/></xacro:unless>
+      </inertial>
+      <visual>
+        <geometry><mesh filename="${mesh_prefix}/bogie_${side}.stl" scale="1 1 1"/></geometry>
+        <material name="ember"/>
+      </visual>
+      <collision name="front_leg">
+        <origin xyz="${pair_dx / 2} 0 ${pair_dz / 2}" rpy="0 ${pi/2 + atan2(pair_dz, pair_dx)} 0"/>
+        <geometry><cylinder radius="0.006" length="${sqrt(pair_dx**2 + pair_dz**2)}"/></geometry>
+      </collision>
+      <collision name="rear_leg">
+        <origin xyz="${-pair_dx / 2} 0 ${pair_dz / 2}" rpy="0 ${pi/2 - atan2(pair_dz, pair_dx)} 0"/>
+        <geometry><cylinder radius="0.006" length="${sqrt(pair_dx**2 + pair_dz**2)}"/></geometry>
+      </collision>
+    </link>
+    <joint name="${side}_${fb}_bogie" type="revolute">
+      <parent link="base_link"/>
+      <child link="${side}_${fb}_bogie_link"/>
+      <origin xyz="${fsign * bogie_x} ${reflect * bogie_y} 0" rpy="0 0 0"/>
+      <axis xyz="0 -1 0"/>
+      <limit lower="${-bogie_limit}" upper="${bogie_limit}" effort="0" velocity="10"/>
+      <dynamics damping="0.02" friction="0.002"/>
+    </joint>
+    <xacro:pair side="${side}" reflect="${reflect}" bogie="${side}_${fb}_bogie" fb="front" fsign="1" k0="${k0}"/>
+    <xacro:pair side="${side}" reflect="${reflect}" bogie="${side}_${fb}_bogie" fb="rear" fsign="-1" k0="${k0 + 2}"/>
+  </xacro:macro>
+
+  <xacro:bogie side="left" reflect="1" fb="front" fsign="1" k0="1"/>
+  <xacro:bogie side="left" reflect="1" fb="rear" fsign="-1" k0="5"/>
+  <xacro:bogie side="right" reflect="-1" fb="front" fsign="1" k0="1"/>
+  <xacro:bogie side="right" reflect="-1" fb="rear" fsign="-1" k0="5"/>
+
+  <!-- MPU-6050 on the electronics tray, x forward, z up -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="${imu_xyz}" rpy="0 0 0"/>
+  </joint>
+
+  <!-- phone geometric centre: x out of the back (camera side, forward), pitched by the cradle tilt -->
+  <link name="phone_link"/>
+  <joint name="phone_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="phone_link"/>
+    <origin xyz="${phone_xyz}" rpy="${phone_rpy}"/>
+  </joint>
+
+  <!-- iPhone 13 rear wide camera (approx. +-3 mm): x = optical axis, looks forward and slightly down -->
+  <link name="phone_camera_link"/>
+  <joint name="phone_camera_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="phone_camera_link"/>
+    <origin xyz="${cam_xyz}" rpy="${cam_rpy}"/>
+  </joint>
+  <link name="phone_camera_optical_frame"/>
+  <joint name="phone_camera_optical_joint" type="fixed">
+    <parent link="phone_camera_link"/>
+    <child link="phone_camera_optical_frame"/>
+    <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+</robot>

@@ -67,6 +67,6 @@ Left rail (icons + labels): **Live** · **Tune** · **Missions** · **Simulate &
   wheel speed), push test, save to robot.
 - **Missions:** type a task, watch steps, history with photo evidence.
 - **Simulate & Train:** start MuJoCo sim robot, push it, run LQR synthesis / gain search, compare runs.
-- **Builder:** robot manifests (Flamy now; Rover, Crab "coming soon" as real empty states), hardware
+- **Builder:** robot manifests for every robot (Flamy, Rover, Crab: CAD render, BOM, joints, params; firmware status stated honestly, e.g. "planned"), hardware
   config, pin map per board, firmware flashing steps.
 - **Logs:** filterable stream, recordings.

@@ -1,6 +1,7 @@
 // Reduces server messages into the store and telemetry ring buffers.
 import { store, bus } from './store.js';
-import { PARAMS, PARAM_BY_NAME, PARAM_BY_ID, STATES } from './data/flamy.js';
+import { PARAM_BY_NAME, STATES } from './data/flamy.js';
+import { paramsFor, paramById, paramByName, activeId } from './robots.js';
 
 export class Ring {
   constructor(n) { this.n = n; this.a = new Float32Array(n); this.i = 0; this.len = 0; }
@@ -17,6 +18,7 @@ export const tele = {
   loop_us: new Ring(N), yaw: new Ring(N), cmd_w: new Ring(N),
   trailX: [], trailY: [],
   latest: null, version: 0, rxTimes: [], targetEstimated: true,
+  joints: null, jointsVersion: 0,   // {names, angles_rad, t} from `joints` messages (rover, crab)
   t0: performance.now(),
 };
 export function now() { return (performance.now() - tele.t0) / 1000; }
@@ -41,8 +43,20 @@ function param(name) {
   return name in p ? p[name] : PARAM_BY_NAME[name]?.default;
 }
 
-store.set('params', Object.fromEntries(PARAMS.map(p => [p.name, p.default])));
-store.set('saved', Object.fromEntries(PARAMS.map(p => [p.name, p.default])));
+function resetParams() {
+  const defaults = Object.fromEntries(paramsFor().map(p => [p.name, p.default]));
+  store.set('params', { ...defaults });
+  store.set('saved', { ...defaults });
+}
+resetParams();
+// A different robot: its own param table, and nothing of the previous robot's telemetry.
+store.on('robotId', () => {
+  resetParams();
+  for (const k of ['t', 'pitch', 'target', 'v', 'cmd_v', 'loop_us', 'yaw', 'cmd_w']) tele[k].clear();
+  resetTrail();
+  tele.latest = null; tele.joints = null; tele.version++; tele.jointsVersion++;
+  lastRobotKey = '';
+});
 store.set('missions', []);
 store.set('places', []);
 store.set('speech', []);
@@ -59,20 +73,35 @@ export function handle(msg) {
   switch (type) {
     case 'hello': {
       store.set('hello', msg);
-      if (Array.isArray(msg.params_schema)) {
+      if (msg.active_robot) store.set('robotId', msg.active_robot);
+      if (Array.isArray(msg.params_schema) && (msg.active_robot || 'flamy') === 'flamy') {
         // server defaults win over our mirror
         for (const s of msg.params_schema) {
-          const p = PARAM_BY_ID[s.id] || PARAM_BY_NAME[s.name];
+          const p = PARAM_BY_NAME[s.name];
           if (p) Object.assign(p, { default: s.default ?? p.default, min: s.min ?? p.min, max: s.max ?? p.max });
         }
       }
       break;
     }
+    case 'robot':
+      store.set('robotInfo', msg);
+      store.set('robotId', msg.active);
+      if (Array.isArray(msg.params_schema)) {  // a changed manifest schema (ids 32+) re-derives the rows
+        const p = store.get('params'), have = new Set(Object.keys(p));
+        const missing = paramsFor().filter(r => !have.has(r.name));
+        if (missing.length) store.set('params', { ...p, ...Object.fromEntries(missing.map(r => [r.name, r.default])) });
+      }
+      break;
+    case 'joints':
+      if (msg.robot && msg.robot !== activeId()) break;
+      tele.joints = { names: msg.names || [], angles_rad: msg.angles_rad || [], t: now() };
+      tele.jointsVersion++;
+      break;
     case 'state': onState(msg); break;
     case 'link': store.set('link', msg); break;
     case 'info': store.set('info', msg); break;
     case 'param': {
-      const p = PARAM_BY_ID[msg.id] || PARAM_BY_NAME[msg.name];
+      const p = paramById(msg.id) || paramByName(msg.name);
       const name = p ? p.name : msg.name;
       const params = { ...store.get('params'), [name]: Number(msg.value) };
       store.set('params', params);
@@ -126,7 +155,8 @@ function onState(s) {
   const t = now();
   const v = ((s.v_left || 0) + (s.v_right || 0)) / 2;
   let target = s.target_pitch_deg;
-  if (target == null) {
+  if (activeId() !== 'flamy') { target = 0; tele.targetEstimated = false; }  // no balance loop: level is the reference
+  else if (target == null) {
     const tilt = param('max_tilt_deg');
     target = Math.max(-tilt, Math.min(tilt, param('kp_speed') * ((s.cmd_v || 0) - v))) + param('pitch_trim_deg');
     tele.targetEstimated = true;

@@ -1,6 +1,7 @@
-"""SimRobot: runs FlamySim (sim_core.py) in a real-time background thread and exposes it as an
-FWP1 UDP endpoint on 127.0.0.1:4211 (src = 4), so RobotLink — or the iPhone app, or any tool —
-talks to the sim exactly like to the real robot.
+"""SimRobot: runs a robot simulator (FlamySim from sim_core.py, or sims/<id>.py per the manifest
+`sim:` block, protocol/SIM_INTERFACE.md) in a real-time background thread and exposes it as an FWP1
+UDP endpoint on 127.0.0.1:4211 (src = 4), so RobotLink — or the iPhone app, or any tool — talks to the
+sim exactly like to the real robot. Robots with joints also get JOINTS frames at JOINTS_HZ.
 """
 from __future__ import annotations
 
@@ -20,6 +21,8 @@ Addr = Tuple[str, int]
 DT = 1.0 / 200.0
 MAX_SUBSCRIBERS = 3
 SUBSCRIBER_TTL_S = 5.0
+JOINTS_HZ = 20.0
+TERRAINS = ("flat", "rough", "rocks", "ramp")
 
 # scenario name -> (randomize on reset, phone mass delta in grams or None)
 NOMINAL_PHONE_G = 174.0
@@ -45,6 +48,8 @@ class SimRobot:
         self.factory = factory
         self.on_change = on_change or (lambda: None)
         self.scenario = "flat_floor"
+        self.terrain = "flat"
+        self.robot_id = getattr(factory, "robot_id", "flamy")
         self.phone_mass_g = NOMINAL_PHONE_G
         self.realtime_factor = 0.0
         self.error: Optional[str] = None
@@ -65,7 +70,14 @@ class SimRobot:
 
     def status(self) -> Dict[str, Any]:
         return {"running": self.running, "realtime_factor": round(self.realtime_factor, 3),
-                "scenario": self.scenario, "phone_mass_g": self.phone_mass_g}
+                "scenario": self.scenario, "phone_mass_g": self.phone_mass_g, "robot": self.robot_id,
+                "terrain": self.terrain, "error": None if self.running else self.error}
+
+    def set_factory(self, factory: Callable[[], Any], robot_id: str) -> None:
+        """Swap the robot (call while stopped; the next start() builds the new sim)."""
+        self.factory, self.robot_id = factory, robot_id
+        self.error, self.sim, self.terrain = None, None, "flat"
+        self.scenario, self.phone_mass_g, self._user_mass, self._mass_changed = "flat_floor", NOMINAL_PHONE_G, None, False
 
     # ---------- control (thread-safe, called from the asyncio side) ----------
     def start(self, scenario: Optional[str] = None) -> bool:
@@ -110,6 +122,12 @@ class SimRobot:
         """Explicit phone mass override (kept across resets until a scenario sets its own)."""
         self._cmds.put(("phone_mass", (float(grams),)))
 
+    def set_terrain(self, name: str) -> None:
+        if name not in TERRAINS:
+            raise ValueError(f"unknown terrain {name!r} (use {', '.join(TERRAINS)})")
+        self.terrain = name
+        self._cmds.put(("terrain", (name,)))
+
     def estop(self) -> None:
         """Direct ESTOP into the virtual firmware (in addition to the UDP path)."""
         self._cmds.put(("estop", ()))
@@ -128,8 +146,10 @@ class SimRobot:
             sock.bind((self.host, self.port))
             sock.setblocking(False)
             self._apply_scenario(self.scenario)
+            if self.terrain != "flat" and hasattr(self.sim, "set_terrain"):
+                self.sim.set_terrain(self.terrain)
         except Exception as e:
-            self.error = f"{type(e).__name__}: {e}"
+            self.error = str(e) if type(e).__name__ == "SimUnavailable" else f"{type(e).__name__}: {e}"
             if sock:
                 sock.close()
             self._ready.set()
@@ -148,7 +168,8 @@ class SimRobot:
     def _loop(self, sock: socket.socket) -> None:
         sim = self.sim
         next_t = time.perf_counter()
-        next_telem = sim.time
+        next_telem = next_joints = sim.time
+        has_joints = callable(getattr(sim, "joints", None))
         rtf_wall, rtf_sim = time.perf_counter(), sim.time
         while not self._stop.is_set():
             self._drain_cmds()
@@ -159,6 +180,9 @@ class SimRobot:
             if sim.time >= next_telem:
                 next_telem = sim.time + 1.0 / self._telem_hz()
                 self._broadcast_state(sock, loop_us)
+            if has_joints and sim.time >= next_joints:
+                next_joints = sim.time + 1.0 / JOINTS_HZ
+                self._broadcast_joints(sock)
             now = time.perf_counter()
             if now - rtf_wall >= 1.0:
                 self.realtime_factor = (sim.time - rtf_sim) / (now - rtf_wall)
@@ -199,6 +223,9 @@ class SimRobot:
                     self.phone_mass_g = args[0]
                 elif cmd == "push":
                     self.sim.push(*args)
+                elif cmd == "terrain":
+                    if hasattr(self.sim, "set_terrain"):
+                        self.sim.set_terrain(args[0])
                 elif cmd == "estop":
                     self.sim.handle(P.ESTOP, b"", P.SRC_STUDIO)
             except Exception as e:
@@ -256,6 +283,20 @@ class SimRobot:
         payload = st.pack()
         for addr in list(self._subs):
             self._sendto(sock, P.STATE, payload, addr)
+
+    def _broadcast_joints(self, sock: socket.socket) -> None:
+        if not self._subs:
+            return
+        try:
+            angles = list(self.sim.joints() or [])
+        except Exception as e:  # a sim bug must not kill telemetry
+            log.debug("sim joints() failed: %s", e)
+            return
+        if not angles:
+            return
+        payload = P.joints(angles)
+        for addr in list(self._subs):
+            self._sendto(sock, P.JOINTS, payload, addr)
 
     def _sendto(self, sock: socket.socket, t: int, p: bytes, addr: Addr) -> None:
         self._seq = (self._seq + 1) & 0xFF

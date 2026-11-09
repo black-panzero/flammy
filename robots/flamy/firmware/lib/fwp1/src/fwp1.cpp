@@ -191,6 +191,15 @@ size_t build_drive(uint8_t* p, double v_mm_s, double w_mrad_s, int32_t ttl_ms) {
   return DRIVE_LEN;
 }
 
+size_t build_drive3(uint8_t* p, double vx_mm_s, double vy_mm_s, double w_mrad_s, int32_t ttl_ms) {
+  put_i16(p, clamp_i16(vx_mm_s));
+  put_i16(p + 2, clamp_i16(vy_mm_s));
+  put_i16(p + 4, clamp_i16(w_mrad_s));
+  int32_t ttl = ttl_ms < 0 ? 0 : (ttl_ms > 1000 ? 1000 : ttl_ms);
+  put_u16(p + 6, (uint16_t)ttl);
+  return DRIVE3_LEN;
+}
+
 size_t build_u8(uint8_t* p, uint8_t v) {
   p[0] = v;
   return 1;
@@ -292,6 +301,31 @@ size_t build_ack(uint8_t* p, uint8_t acked_type, uint8_t acked_seq, uint8_t stat
   p[1] = acked_seq;
   p[2] = status;
   return ACK_LEN;
+}
+
+size_t build_joints(uint8_t* p, const double* angles_rad, size_t count) {
+  if (count > MAX_JOINTS) count = MAX_JOINTS;
+  p[0] = (uint8_t)count;
+  for (size_t i = 0; i < count; ++i) put_i16(p + 1 + 2 * i, clamp_i16(angles_rad[i] * 1000.0));
+  return 1 + 2 * count;
+}
+
+bool parse_drive3(const uint8_t* p, size_t len, Drive3* d) {
+  if (len != DRIVE3_LEN) return false;
+  d->vx_mm_s = get_i16(p);
+  d->vy_mm_s = get_i16(p + 2);
+  d->w_mrad_s = get_i16(p + 4);
+  d->ttl_ms = get_u16(p + 6);
+  return true;
+}
+
+bool parse_joints(const uint8_t* p, size_t len, int16_t* angles_mrad, size_t* count) {
+  if (len < 1) return false;
+  const size_t n = p[0];
+  if (n > MAX_JOINTS || len != 1 + 2 * n) return false;
+  for (size_t i = 0; i < n; ++i) angles_mrad[i] = get_i16(p + 1 + 2 * i);
+  *count = n;
+  return true;
 }
 
 bool parse_drive(const uint8_t* p, size_t len, Drive* d) {

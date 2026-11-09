@@ -1,15 +1,21 @@
-"""Robot registry: robots/*/robot.yaml manifests + the FWP1 parameter schema."""
+"""Robot registry: robots/*/robot.yaml manifests + each robot's parameter schema.
+
+Flamy's params are FWP1 ids 1-25 (protocol.PARAMS); every other robot lists its own under `params:`
+in its manifest (ids 32-127, PROTOCOL.md "Multi-robot notes")."""
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from . import protocol
 
 log = logging.getLogger("studio.registry")
 
 ASSET_DIRS = ("cad", "meshes", "urdf", "mjcf", "firmware")
+RENDER_EXT = (".png", ".jpg", ".jpeg", ".webp", ".svg")
+ASSET_PREFIX = "/assets/robots"
+ORDER = ("flamy", "rover", "crab")  # Studio's robot switcher order; others follow alphabetically
 
 
 def _jsonable(x: Any) -> Any:
@@ -42,20 +48,51 @@ def load_robots(robots_dir: Path) -> List[Dict[str, Any]]:
         summary["path"] = str(path.relative_to(Path(robots_dir).parent))
         summary["assets"] = {d: (path.parent / d).is_dir() and any((path.parent / d).iterdir())
                              for d in ASSET_DIRS}
+        rdir = path.parent / "cad" / "renders"
+        summary["renders"] = sorted(f"{ASSET_PREFIX}/{summary['id']}/cad/renders/{f.name}"
+                                    for f in (rdir.iterdir() if rdir.is_dir() else [])
+                                    if f.is_file() and f.suffix.lower() in RENDER_EXT)
         out.append(summary)
+    out.sort(key=lambda r: (ORDER.index(r["id"]) if r["id"] in ORDER else len(ORDER), r["id"]))
     return out
 
 
-def params_schema() -> List[Dict[str, Any]]:
-    return [{"id": pid, "name": n, "default": d, "min": lo, "max": hi}
-            for pid, (n, d, lo, hi) in sorted(protocol.PARAMS.items())]
+def params_schema(robot: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+    """Param schema of a robot: protocol.PARAMS for Flamy (or no robot), else the manifest `params:`."""
+    if robot is None or robot.get("id", "flamy") == "flamy" or not robot.get("params"):
+        return [{"id": pid, "name": n, "default": d, "min": lo, "max": hi}
+                for pid, (n, d, lo, hi) in sorted(protocol.PARAMS.items())]
+    out: List[Dict[str, Any]] = []
+    for p in robot.get("params") or []:
+        try:
+            entry = {"id": int(p["id"]), "name": str(p["name"]), "default": float(p["default"]),
+                     "min": float(p["min"]), "max": float(p["max"])}
+        except (KeyError, TypeError, ValueError):
+            log.warning("bad param entry in %s manifest: %r", robot.get("id"), p)
+            continue
+        for k in ("unit", "note"):
+            if p.get(k) not in (None, ""):
+                entry[k] = str(p[k])
+        out.append(entry)
+    return sorted(out, key=lambda e: e["id"])
 
 
-def resolve_param(id_or_name: Any) -> int:
-    """Accept an id (int / numeric str) or a param name; raise KeyError if unknown."""
+def resolve_param(id_or_name: Any, schema: Optional[List[Dict[str, Any]]] = None) -> int:
+    """Accept an id (int / numeric str) or a param name; raise KeyError if unknown to the schema."""
+    schema = schema if schema is not None else params_schema()
     if isinstance(id_or_name, str) and not id_or_name.isdigit():
-        return protocol.PARAM_IDS[id_or_name]
+        for p in schema:
+            if p["name"] == id_or_name:
+                return p["id"]
+        raise KeyError(id_or_name)
     pid = int(id_or_name)
-    if pid not in protocol.PARAMS:
+    if not any(p["id"] == pid for p in schema):
         raise KeyError(pid)
     return pid
+
+
+def param_name(pid: int, schema: Optional[List[Dict[str, Any]]] = None) -> str:
+    for p in schema if schema is not None else params_schema():
+        if p["id"] == pid:
+            return p["name"]
+    return protocol.PARAMS.get(pid, (f"p{pid}",))[0]

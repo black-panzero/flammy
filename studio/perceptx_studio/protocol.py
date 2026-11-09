@@ -21,21 +21,24 @@ SRC_PHONE, SRC_STUDIO, SRC_ROBOT, SRC_SIM, SRC_GAMEPAD = 1, 2, 3, 4, 5
 # message types
 HEARTBEAT, HELLO = 0x01, 0x02
 DRIVE, ESTOP, ARM, MODE, CLAIM = 0x10, 0x11, 0x12, 0x13, 0x14
+DRIVE3 = 0x15  # holonomic: vx, vy, w (crab walks sideways)
 PARAM_SET, PARAM_GET, PARAM_SAVE, WIFI_SET, EMOTE_LED = 0x20, 0x21, 0x22, 0x23, 0x24
 STATE, PARAM, INFO, LOG, ACK = 0x80, 0x81, 0x82, 0x83, 0x84
+JOINTS = 0x85  # joint angles for visualisation (rover bogies, crab legs)
 
 TYPE_NAMES = {
     HEARTBEAT: "heartbeat", HELLO: "hello", DRIVE: "drive", ESTOP: "estop", ARM: "arm",
-    MODE: "mode", CLAIM: "claim", PARAM_SET: "param_set", PARAM_GET: "param_get",
+    MODE: "mode", CLAIM: "claim", DRIVE3: "drive3", PARAM_SET: "param_set", PARAM_GET: "param_get",
     PARAM_SAVE: "param_save", WIFI_SET: "wifi_set", EMOTE_LED: "emote_led",
-    STATE: "state", PARAM: "param", INFO: "info", LOG: "log", ACK: "ack",
+    STATE: "state", PARAM: "param", INFO: "info", LOG: "log", ACK: "ack", JOINTS: "joints",
 }
 
-STATES = ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating"]
+STATES = ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating", "active"]
+# state 8 "active": armed and driving/walking, for robots that do not balance (rover, crab)
 MODES = ["idle", "balance", "wheels_test", "calibrate_imu"]
 FAULTS = {0x01: "imu", 0x02: "low_batt", 0x04: "cmd_timeout", 0x08: "tilt", 0x10: "motor", 0x20: "brownout"}
 BOARDS = {0: "ESP32", 1: "ESP32-S2", 2: "ESP32-S3", 3: "ESP32-C3", 4: "ESP32-C6", 255: "sim"}
-MOTORS = {0: "stepper", 1: "dc"}
+MOTORS = {0: "stepper", 1: "dc", 2: "servo_bus", 3: "dc_multi"}
 
 # id: (name, default, min, max)
 PARAMS: Dict[int, Tuple[str, float, float, float]] = {
@@ -128,6 +131,9 @@ def heartbeat(t_ms: int) -> bytes: return struct.pack("<I", t_ms & 0xFFFFFFFF)
 def hello(role: int, name: str) -> bytes: return bytes([role]) + _name16(name)
 def drive(v_mm_s: float, w_mrad_s: float, ttl_ms: int = 300) -> bytes:
     return struct.pack("<hhH", _clamp_i16(v_mm_s), _clamp_i16(w_mrad_s), max(0, min(1000, int(ttl_ms))))
+def drive3(vx_mm_s: float, vy_mm_s: float, w_mrad_s: float, ttl_ms: int = 300) -> bytes:
+    return struct.pack("<hhhH", _clamp_i16(vx_mm_s), _clamp_i16(vy_mm_s), _clamp_i16(w_mrad_s),
+                       max(0, min(1000, int(ttl_ms))))
 def arm(on: bool) -> bytes: return bytes([1 if on else 0])
 def mode(m: int) -> bytes: return bytes([m])
 def claim(force: bool = False) -> bytes: return bytes([1 if force else 0])
@@ -181,6 +187,10 @@ def info(board: int, motor: int, caps: int, fw: str, name: str) -> bytes:
 def param(pid: int, value: float) -> bytes: return struct.pack("<Bf", pid, value)
 def log(level: int, text: str) -> bytes: return bytes([level]) + text.encode()[: MAX_PAYLOAD - 1]
 def ack(acked_type: int, acked_seq: int, status: int) -> bytes: return bytes([acked_type, acked_seq, status])
+def joints(angles_rad) -> bytes:
+    """JOINTS payload: u8 count, then count x i16 angle in mrad (max 64 joints)."""
+    a = list(angles_rad)[:64]
+    return bytes([len(a)]) + b"".join(struct.pack("<h", _clamp_i16(x * 1000)) for x in a)
 
 
 def to_dict(fr: Frame) -> Dict[str, Any]:
@@ -202,6 +212,12 @@ def to_dict(fr: Frame) -> Dict[str, Any]:
         d.update(level=p[0], text=p[1:].decode("utf-8", "replace"))
     elif t == ACK:
         d.update(acked_type=p[0], acked_seq=p[1], status=p[2])
+    elif t == DRIVE3:
+        vx, vy, w, ttl = struct.unpack("<hhhH", p)
+        d.update(vx_mm_s=vx, vy_mm_s=vy, w_mrad_s=w, ttl_ms=ttl)
+    elif t == JOINTS:
+        n = p[0]
+        d.update(count=n, angles_rad=[round(v / 1000, 3) for v in struct.unpack_from("<%dh" % n, p, 1)])
     elif t == DRIVE:
         v, w, ttl = struct.unpack("<hhH", p)
         d.update(v_mm_s=v, w_mrad_s=w, ttl_ms=ttl)
@@ -250,6 +266,8 @@ def _vectors() -> Dict[str, Any]:
         ("info", INFO, info(2, 0, 0x1B, "0.1.0", "Flamy-A1B2"), 202, SRC_ROBOT),
         ("log", LOG, log(2, "low battery"), 203, SRC_ROBOT),
         ("ack", ACK, ack(PARAM_SAVE, 11, 0), 204, SRC_ROBOT),
+        ("drive3_crab_walk", DRIVE3, drive3(0, 120, -250, 300), 14, SRC_PHONE),
+        ("joints_rover", JOINTS, joints([0.12, -0.08, 0.031, -0.5]), 205, SRC_SIM),
     ]
     out = []
     for name, t, p, seq, src in cases:

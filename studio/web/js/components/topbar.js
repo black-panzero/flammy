@@ -1,13 +1,15 @@
-import { h, setText, replace, duration } from '../ui.js';
+import { h, setText, replace, duration, storage } from '../ui.js';
 import { icon, faceMark } from '../icons.js';
 import { store } from '../store.js';
 import { STATE_UI, PARAM_BY_NAME } from '../data/flamy.js';
 import { send, sendEstop } from '../ws.js';
 import { menu } from './menu.js';
+import { robot, robotList, robotGlyph, cells, setActive } from '../robots.js';
+import { isDemo } from '../ws.js';
 
-export function batteryPct(mv) {
-  // 3S Li-ion, rough open-circuit curve
-  const v = mv / 3000;
+export function batteryPct(mv, n = 3) {
+  // Li-ion, n cells in series, rough open-circuit curve
+  const v = mv / n / 1000;
   const pts = [[3.3, 0], [3.5, 5], [3.6, 12], [3.7, 35], [3.8, 55], [3.9, 70], [4.0, 82], [4.1, 92], [4.2, 100]];
   if (v <= pts[0][0]) return 0;
   for (let i = 1; i < pts.length; i++) if (v <= pts[i][0]) {
@@ -29,8 +31,32 @@ function batteryGlyph(pct, tone) {
 
 export function topbar({ openPalette, cycleTheme }) {
   const idMeta = h('span.id-meta');
+  const idName = h('span.id-name', 'Flamy');
   const idBtn = h('button.identity', { 'aria-haspopup': 'menu', 'aria-label': 'Robot and connection' },
-    h('span.face-mark', faceMark()), h('span.id-text', h('span.id-name', 'Flamy'), idMeta));
+    h('span.face-mark', faceMark()), h('span.id-text', idName, idMeta));
+
+  // robot switcher: one segment per manifest, the sim swaps behind it
+  const switcher = h('div.seg.robot-switch', { role: 'radiogroup', 'aria-label': 'Active robot' });
+  function renderSwitcher() {
+    const active = store.get('robotId');
+    replace(switcher, robotList().map(r => {
+      const off = r.sim_available === false;
+      return h('button', {
+        role: 'radio', 'aria-checked': String(r.id === active), 'aria-pressed': String(r.id === active), 'data-id': r.id,
+        title: r.id === active ? `${r.name} is active` : off ? `Switch to ${r.name} (sim not ready: ${r.sim_error || 'unavailable'})` : `Switch to ${r.name}`,
+        class: off ? 'is-unready' : null,
+        onclick: () => { if (r.id !== store.get('robotId')) selectRobot(r.id); },
+      }, robotGlyph(r.id), h('span', r.name));
+    }));
+  }
+  function selectRobot(id) {
+    storage.set('robot', id);
+    if (!send({ type: 'robot', action: 'select', id }) || isDemo()) { setActive(id); return; }
+    // live: the server stops the sim, swaps the robot and answers with a `robot` message
+    switcher.querySelectorAll('button').forEach(b => b.classList.toggle('is-pending', b.dataset.id === id));
+  }
+  store.on('hello', renderSwitcher);
+  store.on('robotId', (id) => { renderSwitcher(); setText(idName, robot(id)?.name || id); }, { now: true });
 
   const stateChip = h('span.chip', { role: 'status', 'aria-live': 'polite' }, h('span.dot'), h('span.label', '—'));
   const faultTag = h('span.tag.danger', { hidden: true });
@@ -58,6 +84,8 @@ export function topbar({ openPalette, cycleTheme }) {
 
   const el = h('header.topbar',
     idBtn,
+    switcher,
+    h('span.top-sep'),
     h('div.top-group', stateChip, faultTag),
     h('span.top-sep'),
     h('div.top-group', batt, phone),
@@ -105,8 +133,8 @@ export function topbar({ openPalette, cycleTheme }) {
     faultTag.hidden = !faults.length;
     setText(faultTag, faults.map(f => f.replace('_', ' ')).join(', '));
     // battery
-    const mv = s.vbat_mv || 0, pct = batteryPct(mv);
-    const low = store.get('params')?.vbat_low_mv ?? PARAM_BY_NAME.vbat_low_mv.default;
+    const mv = s.vbat_mv || 0, pct = batteryPct(mv, cells());
+    const low = store.get('params')?.vbat_low_mv ?? (PARAM_BY_NAME.vbat_low_mv.default * cells() / 3);
     const tone = mv && mv < low ? 'danger' : pct < 25 ? 'warn' : '';
     batt.className = 'metric-inline' + (tone ? ' tone-' + tone : '');
     replace(batt, batteryGlyph(pct, tone), h('span.num', `${(mv / 1000).toFixed(2)} V`), h('span.faint.num', `${pct}%`));

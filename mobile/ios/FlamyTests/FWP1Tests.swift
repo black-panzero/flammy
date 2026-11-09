@@ -78,7 +78,7 @@ struct FWP1Tests {
     @Test("vector file is bundled and complete")
     func vectorFileIsBundledAndComplete() throws {
         let file = try VectorFile.load()
-        #expect(file.vectors.count == 18)
+        #expect(file.vectors.count == 20)
         #expect(Set(file.vectors.map(\.type)) == Set(FWP1.MessageType.allCases.map(\.rawValue)))
     }
 
@@ -173,6 +173,16 @@ struct FWP1Tests {
             #expect(Double(vel) == (try v.number("v_mm_s")))
             #expect(Double(w) == (try v.number("w_mrad_s")))
             #expect(Double(ttl) == (try v.number("ttl_ms")))
+        case .drive3(let vx, let vy, let w, let ttl):
+            #expect(Double(vx) == (try v.number("vx_mm_s")))
+            #expect(Double(vy) == (try v.number("vy_mm_s")))
+            #expect(Double(w) == (try v.number("w_mrad_s")))
+            #expect(Double(ttl) == (try v.number("ttl_ms")))
+        case .joints(let mrad):
+            #expect(Double(mrad.count) == (try v.number("count")))
+            let expected = (v.decoded["angles_rad"]?.array ?? []).compactMap(\.double)
+            #expect(expected.count == mrad.count)
+            for (got, want) in zip(message.jointRadians ?? [], expected) { #expect(abs(got - want) < 1e-9) }
         case .heartbeat(let t):
             #expect(Double(t) == (try v.number("t_ms")))
         case .hello(let role, let name):
@@ -216,6 +226,19 @@ struct FWP1Tests {
         #expect(FWP1.Message.driveCommand(vMmS: 1e9, wMradS: -1e9, ttlMs: -3) == .drive(vMmS: 32767, wMradS: -32768, ttlMs: 0))
     }
 
+    @Test("drive3 and joints builders clamp like Python")
+    func drive3AndJointsBuildersClampLikePython() throws {
+        #expect(FWP1.Message.drive3Command(vxMmS: 0.5, vyMmS: 1e9, wMradS: -2.5, ttlMs: 9999)
+                == .drive3(vxMmS: 0, vyMmS: 32767, wMradS: -2, ttlMs: 1000))
+        let many = FWP1.Message.jointsCommand(radians: Array(repeating: 0.0025, count: 80))
+        #expect(many.payload().count == 1 + 2 * 64)
+        #expect(many.payload()[0] == 64)
+        #expect(many.payload()[1] == 2)   // 2.5 mrad → 2 (half-to-even)
+        // a truncated JOINTS payload is rejected
+        let frame = FWP1.Frame(type: 0x85, seq: 0, src: 4, payload: [2, 1, 0, 2])
+        #expect(throws: FWP1.CodecError.self) { try FWP1.Message(frame: frame) }
+    }
+
     /// Rebuild each message with the app's own builders from the reference's decoded fields.
     static func build(_ v: Vector) throws -> FWP1.Message {
         let type = try #require(FWP1.MessageType(rawValue: v.type))
@@ -223,6 +246,11 @@ struct FWP1Tests {
         case .heartbeat: return .heartbeat(tMs: UInt32(try v.number("t_ms")))
         case .hello: return .hello(role: UInt8(try v.number("role")), name: try #require(v.decoded["name"]?.string))
         case .drive: return .driveCommand(vMmS: try v.number("v_mm_s"), wMradS: try v.number("w_mrad_s"), ttlMs: Int(try v.number("ttl_ms")))
+        case .drive3:
+            return .drive3Command(vxMmS: try v.number("vx_mm_s"), vyMmS: try v.number("vy_mm_s"),
+                                  wMradS: try v.number("w_mrad_s"), ttlMs: Int(try v.number("ttl_ms")))
+        case .joints:
+            return .jointsCommand(radians: (v.decoded["angles_rad"]?.array ?? []).compactMap(\.double))
         case .estop: return .estop
         case .arm: return .arm(try v.number("value") != 0)
         case .mode: return .mode(UInt8(try v.number("value")))

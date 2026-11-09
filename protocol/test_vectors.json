@@ -290,6 +290,43 @@
         "acked_seq": 11,
         "status": 0
       }
+    },
+    {
+      "name": "drive3_crab_walk",
+      "type": 21,
+      "seq": 14,
+      "src": 1,
+      "payload_hex": "0000780006ff2c01",
+      "frame_hex": "f101150e01080000780006ff2c012e6f",
+      "decoded": {
+        "type": "drive3",
+        "seq": 14,
+        "src": 1,
+        "vx_mm_s": 0,
+        "vy_mm_s": 120,
+        "w_mrad_s": -250,
+        "ttl_ms": 300
+      }
+    },
+    {
+      "name": "joints_rover",
+      "type": 133,
+      "seq": 205,
+      "src": 4,
+      "payload_hex": "047800b0ff1f000cfe",
+      "frame_hex": "f10185cd0409047800b0ff1f000cfedbc2",
+      "decoded": {
+        "type": "joints",
+        "seq": 205,
+        "src": 4,
+        "count": 4,
+        "angles_rad": [
+          0.12,
+          -0.08,
+          0.031,
+          -0.5
+        ]
+      }
     }
   ]
 }

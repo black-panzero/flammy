@@ -2,7 +2,7 @@ import { h, replace, storage, toast } from './ui.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
 import { handle, resetTrail } from './model.js';
-import { start, send, sendEstop, retryLive, WS_URL } from './ws.js';
+import { start, send, sendEstop, retryLive, WS_URL, isDemo } from './ws.js';
 import { refreshTheme } from './frame.js';
 import { installKeyboard } from './keyboard.js';
 import { setPreset, PRESETS, releaseAll } from './drive.js';
@@ -13,6 +13,9 @@ import { tuneView } from './views/tune.js';
 import { missionsView } from './views/missions.js';
 import { simulateView } from './views/simulate.js';
 import { builderView } from './views/builder.js';
+import { robot, robotList, balances, isHolonomic } from './robots.js';
+import { GAITS } from './data/crab.js';
+import { TERRAINS } from './data/rover.js';
 import { logsView } from './views/logs.js';
 
 const qs = new URLSearchParams(location.search);
@@ -84,9 +87,13 @@ function show(id) {
   railLinks.forEach(a => { if (a.dataset.id === id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (current) releaseAll();
   current = id;
-  document.title = `${VIEWS.find(v => v.id === id).name} · Flamy · Perceptx Studio`;
+  setTitle();
   main.scrollTop = 0;
 }
+function setTitle() {
+  if (current) document.title = `${VIEWS.find(v => v.id === current).name} · ${robot()?.name || 'Flamy'} · Perceptx Studio`;
+}
+store.on('robotId', setTitle);
 addEventListener('hashchange', () => show((location.hash.match(/^#\/([\w-]+)/) || [])[1] || 'live'));
 
 // ---------------------------------------------------------------- shell
@@ -98,7 +105,7 @@ document.body.append(h('div.app', top.el, bannerSlot, rail, main));
 store.on('conn', (c) => {
   if (c.mode === 'demo') {
     replace(bannerSlot, h('div.banner', { role: 'status' }, icon('info'),
-      h('span', h('strong', 'Demo mode. '), c.demoReason === 'forced' ? 'Showing a simulated Flamy in the browser.' : `No Studio server at ${WS_URL}. Showing a simulated Flamy in the browser.`),
+      h('span', h('strong', 'Demo mode. '), c.demoReason === 'forced' ? 'Showing simulated robots in the browser.' : `No Studio server at ${WS_URL}. Showing simulated robots in the browser.`),
       h('span.grow'), h('button.btn.btn-sm', { onclick: retryLive }, 'Connect to Studio')));
   } else if (c.mode === 'reconnecting') {
     replace(bannerSlot, h('div.banner', { role: 'status' }, icon('link'), h('span', h('strong', 'Connection lost. '), `Reconnecting to ${WS_URL}…`)));
@@ -120,9 +127,16 @@ function commands() {
     c('Robot', 'Connect sim', 'simulate', () => send({ type: 'connect', target: 'sim' }), { keywords: 'simulated robot mujoco' }),
     c('Robot', 'Connect real robot', 'link', () => send({ type: 'connect', target: 'real' }), { keywords: 'udp discovery hardware' }),
     c('Robot', 'Claim control', 'drive', () => send({ type: 'claim', force: true }), { keywords: 'owner' }),
-    c('Robot', 'Mode: Balance', 'target', () => send({ type: 'mode', mode: 'balance' })),
-    c('Robot', 'Mode: Wheels test (on a stand)', 'drive', () => send({ type: 'mode', mode: 'wheels_test' })),
-    c('Robot', 'Calibrate IMU', 'target', () => send({ type: 'mode', mode: 'calibrate_imu' })),
+    ...robotList().filter(r => r.id !== store.get('robotId')).map(r => c('Robot', `Switch to ${r.name}`, 'link', () => {
+      document.querySelector(`.robot-switch button[data-id="${r.id}"]`)?.click();
+    }, { keywords: `robot select ${r.kind || ''}` })),
+    ...(balances() ? [
+      c('Robot', 'Mode: Balance', 'target', () => send({ type: 'mode', mode: 'balance' })),
+      c('Robot', 'Mode: Wheels test (on a stand)', 'drive', () => send({ type: 'mode', mode: 'wheels_test' })),
+      c('Robot', 'Calibrate IMU', 'target', () => send({ type: 'mode', mode: 'calibrate_imu' })),
+    ] : []),
+    ...(store.get('robotId') === 'rover' ? TERRAINS.map(([t, l]) => c('Simulate', `Terrain: ${l}`, 'wave', () => send({ type: 'sim', action: 'terrain', name: t }), { keywords: 'ground sim' })) : []),
+    ...(isHolonomic() ? GAITS.map(([g, l], i) => c('Robot', `Gait: ${l}`, 'wave', () => send({ type: 'param_set', id: 32, name: 'gait', value: i }), { keywords: 'walk legs' })) : []),
     c('Robot', 'Save params to robot', 'flash', () => { send({ type: 'param_save' }); store.set('saved', { ...store.get('params') }); toast('Saved to robot (NVS)'); }),
     ...VIEWS.map((v, i) => c('Go to', `Go to ${v.name}`, v.icon, () => go(v.id), { hint: String(i + 1) })),
     ...Object.entries(PRESETS).map(([id, p]) => c('Drive', `Speed: ${p.label}`, 'drive', () => setPreset(id), { keywords: 'preset' })),
@@ -148,4 +162,9 @@ installKeyboard({
 });
 
 show((location.hash.match(/^#\/([\w-]+)/) || [])[1] || 'live');
+// ?robot=rover against a live server: ask for that robot once, after the server says who is active
+const wantRobot = qs.get('robot');
+if (wantRobot) {
+  const off = store.on('hello', (m) => { off(); if (m.active_robot && m.active_robot !== wantRobot && !isDemo()) send({ type: 'robot', action: 'select', id: wantRobot }); });
+}
 start(handle);

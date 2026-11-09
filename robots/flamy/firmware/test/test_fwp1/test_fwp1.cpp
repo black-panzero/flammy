@@ -31,7 +31,7 @@ static bool load() {
 static void test_vectors_file_loads(void) {
   TEST_ASSERT_TRUE_MESSAGE(load(), "cannot read/parse protocol/test_vectors.json");
   TEST_ASSERT_EQUAL_STRING("FWP1", g_root["protocol"].str.c_str());
-  TEST_ASSERT_TRUE(g_root["vectors"].arr.size() >= 18);
+  TEST_ASSERT_TRUE(g_root["vectors"].arr.size() >= 20);
 }
 
 static void test_crc_check_value(void) {
@@ -93,6 +93,15 @@ static size_t build_from_decoded(const mj::Value& v, uint8_t* p, std::string& wh
     case T_HEARTBEAT: return build_heartbeat(p, (uint32_t)d["t_ms"].num);
     case T_HELLO: return build_hello(p, (uint8_t)d["role"].num, d["name"].str.c_str());
     case T_DRIVE: return build_drive(p, d["v_mm_s"].num, d["w_mrad_s"].num, (int32_t)d["ttl_ms"].num);
+    case T_DRIVE3:
+      return build_drive3(p, d["vx_mm_s"].num, d["vy_mm_s"].num, d["w_mrad_s"].num, (int32_t)d["ttl_ms"].num);
+    case T_JOINTS: {
+      double a[MAX_JOINTS];
+      size_t n = d["angles_rad"].arr.size();
+      if (n > MAX_JOINTS || n != (size_t)d["count"].num) { why = "joints count"; return 0; }
+      for (size_t i = 0; i < n; ++i) a[i] = d["angles_rad"].arr[i].num;
+      return build_joints(p, a, n);
+    }
     case T_ESTOP:
     case T_PARAM_SAVE: return 0;
     case T_ARM:
@@ -139,7 +148,10 @@ static size_t build_from_decoded(const mj::Value& v, uint8_t* p, std::string& wh
       uint8_t board = 255;
       for (uint8_t i = 0; i < 5; ++i)
         if (d["board"].str == boards[i]) board = i;
-      uint8_t motor = d["motor"].str == "dc" ? MOTOR_DC : MOTOR_STEPPER;
+      uint8_t motor = d["motor"].str == "dc"          ? MOTOR_DC
+                      : d["motor"].str == "servo_bus" ? MOTOR_SERVO_BUS
+                      : d["motor"].str == "dc_multi"  ? MOTOR_DC_MULTI
+                                                      : MOTOR_STEPPER;
       return build_info(p, board, motor, (uint8_t)d["caps"].num, d["fw"].str.c_str(), d["name"].str.c_str());
     }
     case T_LOG: return build_log(p, (uint8_t)d["level"].num, d["text"].str.c_str());
@@ -204,6 +216,25 @@ static void test_every_vector_decodes(void) {
         TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["v_mm_s"].num, dr.v_mm_s, nm);
         TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["w_mrad_s"].num, dr.w_mrad_s, nm);
         TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["ttl_ms"].num, dr.ttl_ms, nm);
+      } break;
+      case T_DRIVE3: {
+        Drive3 dr;
+        TEST_ASSERT_TRUE(parse_drive3(f.payload, f.len, &dr));
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["vx_mm_s"].num, dr.vx_mm_s, nm);
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["vy_mm_s"].num, dr.vy_mm_s, nm);
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["w_mrad_s"].num, dr.w_mrad_s, nm);
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["ttl_ms"].num, dr.ttl_ms, nm);
+        Drive bad;
+        TEST_ASSERT_FALSE(parse_drive(f.payload, f.len, &bad));  // 8-byte payload is not a DRIVE
+      } break;
+      case T_JOINTS: {
+        int16_t mrad[MAX_JOINTS];
+        size_t n = 0;
+        TEST_ASSERT_TRUE(parse_joints(f.payload, f.len, mrad, &n));
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["count"].num, (int)n, nm);
+        for (size_t i = 0; i < n; ++i)
+          TEST_ASSERT_FLOAT_WITHIN_MESSAGE(1e-9, d["angles_rad"].arr[i].num, mrad[i] / 1000.0, nm);
+        TEST_ASSERT_FALSE(parse_joints(f.payload, f.len - 1, mrad, &n));  // truncated
       } break;
       case T_ARM:
       case T_MODE:
@@ -311,6 +342,16 @@ static void test_python_rounding_semantics(void) {
   uint8_t d[DRIVE_LEN];
   build_drive(d, 0, 0, 5000);
   TEST_ASSERT_EQUAL_INT(1000, get_u16(d + 4));
+  uint8_t d3[DRIVE3_LEN];
+  build_drive3(d3, 0, 0, 0, -5);
+  TEST_ASSERT_EQUAL_INT(0, get_u16(d3 + 6));
+  // JOINTS: count capped at 64, mrad rounding half-to-even
+  double many[80] = {0};
+  many[0] = 0.0025;  // 2.5 mrad -> 2
+  uint8_t jp[1 + 2 * 80];
+  TEST_ASSERT_EQUAL_INT(1 + 2 * MAX_JOINTS, build_joints(jp, many, 80));
+  TEST_ASSERT_EQUAL_INT(MAX_JOINTS, jp[0]);
+  TEST_ASSERT_EQUAL_INT(2, get_i16(jp + 1));
 }
 
 int main(int, char**) {

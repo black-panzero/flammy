@@ -20,6 +20,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--robot-addr", default="auto",
                     help="real robot at startup: ip[:port] | auto (broadcast discovery) | none")
     ap.add_argument("--sim", action="store_true", help="start the MuJoCo sim robot and connect to it")
+    ap.add_argument("--robot", default="flamy", metavar="ID",
+                    help="active robot: flamy | rover | crab (any robots/<id>/robot.yaml); switchable from the UI")
     ap.add_argument("--web-dir", type=Path, default=STUDIO_DIR / "web")
     ap.add_argument("--data-dir", type=Path, default=STUDIO_DIR / "data")
     ap.add_argument("--robot-port", type=int, default=4210)
@@ -32,7 +34,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 async def amain(args: argparse.Namespace, logbuf: LogBuffer) -> None:
     cfg = Config(http_port=args.http_port, ws_port=args.ws_port, host=args.host, robot_addr=args.robot_addr,
-                 sim=args.sim, web_dir=args.web_dir.resolve(), data_dir=args.data_dir.resolve(),
+                 sim=args.sim, robot=args.robot, web_dir=args.web_dir.resolve(), data_dir=args.data_dir.resolve(),
                  robot_port=args.robot_port, sim_port=args.sim_port, sim_host=args.sim_host)
     studio = Studio(cfg, logbuf)
     stop = asyncio.Event()

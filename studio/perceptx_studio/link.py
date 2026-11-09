@@ -2,9 +2,9 @@
 
 - discovery: broadcast HELLO to 255.255.255.255:<robot_port>, first INFO wins
 - HEARTBEAT at 5 Hz keeps us subscribed to telemetry
-- DRIVE is re-sent (ttl 300 ms) only while the UI keeps sending drive messages; once the UI has been
+- DRIVE (or DRIVE3 for holonomic commands) is re-sent (ttl 300 ms) only while the UI keeps sending drive messages; once the UI has been
   silent for > 300 ms we stop, so the robot's own TTL ramps the setpoint to 0
-- RTT from PARAM_GET(telem_hz) → PARAM round trips (1 Hz), HELLO → INFO on connect
+- RTT from PARAM_GET(rtt_param_id: telem_hz on Flamy, the first manifest param elsewhere) → PARAM round trips (1 Hz), HELLO → INFO on connect
 - ESTOP is sent 3× (0 / 25 / 50 ms) for robustness against packet loss
 """
 from __future__ import annotations
@@ -52,6 +52,7 @@ class RobotLink:
         self.sim_addr = sim_addr
         self.name = name
         self.broadcast_addr = broadcast_addr
+        self.rtt_param_id = RTT_PARAM_ID  # must be a param the robot knows (else it ACKs "bad payload")
         self.target = "none"            # real | sim | none
         self.addr: Optional[Addr] = None
         self.rtt_ms: Optional[float] = None
@@ -63,6 +64,7 @@ class RobotLink:
         self._seq = 0
         self._t0 = time.monotonic()
         self._drive: Tuple[float, float] = (0.0, 0.0)  # mm/s, mrad/s
+        self._vy: Optional[float] = None               # mm/s; not None -> send DRIVE3
         self._last_ui_drive = 0.0
         self._last_drive_tx = 0.0
         self._rtt_sent: Optional[float] = None
@@ -143,15 +145,20 @@ class RobotLink:
         self._hello_sent = time.monotonic()
         self.send(P.HELLO, P.hello(P.SRC_STUDIO, self.name), dest)
 
-    def drive(self, v_mm_s: float, w_mrad_s: float) -> None:
-        """Called for every UI drive message (~20 Hz). Sent now, re-sent while the UI keeps talking."""
+    def drive(self, v_mm_s: float, w_mrad_s: float, vy_mm_s: Optional[float] = None) -> None:
+        """Called for every UI drive message (~20 Hz). Sent now, re-sent while the UI keeps talking.
+        With vy_mm_s (holonomic robots, or any strafe request) the frame is DRIVE3 (vx = v)."""
         self._drive = (v_mm_s, w_mrad_s)
+        self._vy = vy_mm_s
         self._last_ui_drive = time.monotonic()
         self._send_drive()
 
     def _send_drive(self) -> None:
         self._last_drive_tx = time.monotonic()
-        self.send(P.DRIVE, P.drive(self._drive[0], self._drive[1], DRIVE_TTL_MS))
+        if self._vy is not None:
+            self.send(P.DRIVE3, P.drive3(self._drive[0], self._vy, self._drive[1], DRIVE_TTL_MS))
+        else:
+            self.send(P.DRIVE, P.drive(self._drive[0], self._drive[1], DRIVE_TTL_MS))
 
     def estop(self) -> None:
         self._last_ui_drive = 0.0  # stop any drive re-sends
@@ -188,7 +195,7 @@ class RobotLink:
         elif fr.type == P.PARAM:
             d = P.to_dict(fr)
             self.params[d["id"]] = d["value"]
-            if d["id"] == RTT_PARAM_ID and self._rtt_sent is not None:
+            if d["id"] == self.rtt_param_id and self._rtt_sent is not None:
                 sample = (now - self._rtt_sent) * 1000
                 self.rtt_ms = sample if self.rtt_ms is None else 0.7 * self.rtt_ms + 0.3 * sample
                 self._rtt_sent = None
@@ -228,7 +235,7 @@ class RobotLink:
             await asyncio.sleep(RTT_PROBE_S)
             if self.addr is not None:
                 self._rtt_sent = time.monotonic()
-                self.send(P.PARAM_GET, P.param_get(RTT_PARAM_ID))
+                self.send(P.PARAM_GET, P.param_get(self.rtt_param_id))
                 if self.connected is False and self.target != "none" and time.monotonic() - self.last_rx > 3:
                     self._send_hello(self.addr)  # robot rebooted / sim restarted: resubscribe
 

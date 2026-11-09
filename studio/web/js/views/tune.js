@@ -5,13 +5,14 @@ import { tele } from '../model.js';
 import { onFrame } from '../frame.js';
 import { send } from '../ws.js';
 import { StripChart } from '../charts.js';
-import { PARAMS, GROUPS } from '../data/flamy.js';
+import { paramsFor, groupsFor, robot, activeId } from '../robots.js';
 
 function decimals(step) { const s = String(step); return s.includes('.') ? s.split('.')[1].length : 0; }
 const eq = (a, b, p) => Math.abs(a - b) <= p.step / 2;
 
 export function tuneView() {
   const rows = new Map(); // name -> {sync}
+  let PARAMS = paramsFor();
   let sendTimer = null, pendingSend = null;
 
   function sendParam(p, value, now = false) {
@@ -72,15 +73,24 @@ export function tuneView() {
       h('div.param-top',
         h('label.param-label', dot, h('span', p.label), h('span.param-id.mono', p.name)),
         h('div.param-val', resetBtn, num, h('span.unit', p.unit || ''))),
-      isBool ? h('div.param-bool', control, h('span.faint', 'Reverse motor direction')) : control);
+      isBool ? h('div.param-bool', control, h('span.faint', 'Reverse motor direction')) : control,
+    p.note && !isBool ? h('p.param-note.faint', p.note) : null);
     rows.set(p.name, { sync, mark, el });
     sync();
     return el;
   }
 
-  const groups = GROUPS.map(g => h('section.card.pgroup', { id: 'pg-' + g.id },
-    h('div.card-head', h('h2', g.name), h('span.sub', g.note)),
-    h('div.card-body', PARAMS.filter(p => p.group === g.id).map(paramRow))));
+  const paramsCol = h('div.tune-params');
+  function buildGroups() {
+    rows.clear();
+    PARAMS = paramsFor();
+    const groups = groupsFor().map(g => [g, PARAMS.filter(p => p.group === g.id)]).filter(([, ps]) => ps.length)
+      .map(([g, ps]) => h('section.card.pgroup', { id: 'pg-' + g.id },
+        h('div.card-head', h('h2', g.name), h('span.sub', g.note)),
+        h('div.card-body', ps.map(paramRow))));
+    replace(paramsCol, groups.length ? groups : h('section.card.empty-card', h('p.faint', `${robot()?.name || 'This robot'} has no parameters in its manifest yet.`)));
+  }
+  buildGroups();
 
   store.on('params', () => rows.forEach(r => r.sync()));
   store.on('saved', () => { rows.forEach(r => r.mark()); updateDirty(); });
@@ -105,8 +115,9 @@ export function tuneView() {
   }
   updateDirty();
 
+  const subtitle = h('p.muted');
   const head = h('div.view-head',
-    h('div.titles', h('h1', 'Tune'), h('p.muted', 'Changes apply to the robot as you move them. Save writes them to flash.')),
+    h('div.titles', h('h1', 'Tune'), subtitle),
     dirtyTag, revertBtn, saveBtn);
 
   // ---------- charts ----------
@@ -159,7 +170,7 @@ export function tuneView() {
     else push.calm = null;
     if (push && t > 6) { setText(pushResult, `Still oscillating after 6 s (peak ${push.peak.toFixed(1)}°). Reduce Kp or add Kd.`); pushResult.className = 'push-result bad'; push = null; }
   }
-  const pushCard = h('section.card',
+  const pushCard = h('section.card.push-card',
     h('div.card-head', h('h2', 'Push test'), pushNote),
     h('div.card-body.push-body',
       h('div.push-row', h('span.faint', 'Force'), force, forceOut, pushBtn),
@@ -172,7 +183,7 @@ export function tuneView() {
     ['ki_pitch', 'Then a little Ki', 'Add Pitch Ki only to remove a slow lean or drift. Small steps; it winds up quickly.'],
   ];
   const guideVals = [];
-  const guide = h('section.card.guide',
+  const guide = h('section.card.guide', { 'data-robot': 'flamy' },
     h('div.card-head', h('h2', 'Tuning procedure'), h('span.sub', 'from the reference build')),
     h('ol.card-body.guide-steps', steps.map(([name, title, body], i) => {
       const v = h('span.num'); guideVals.push([name, v]);
@@ -188,9 +199,26 @@ export function tuneView() {
     (r.el.querySelector('input.range') || r.el.querySelector('input'))?.focus({ preventScroll: true });
   }
 
+  // ---------- per robot ----------
+  function applyRobot() {
+    buildGroups();
+    const r = robot(), flamy = activeId() === 'flamy';
+    setText(subtitle, flamy ? 'Changes apply to the robot as you move them. Save writes them to flash.'
+      : `${r?.name || 'Robot'} parameters from robots/${activeId()}/robot.yaml (ids 32+). Changes apply live; Save writes them to flash.`);
+    guide.hidden = !flamy;
+    pitchChart.querySelector('.legend span:nth-child(2)').hidden = !flamy;
+    setText(pitchChart.querySelector('h3'), flamy ? 'Pitch' : 'Body pitch');
+    setText(speedChart.querySelector('h3'), activeId() === 'crab' ? 'Body speed' : 'Wheel speed');
+    setText(pushResult, flamy ? 'Push the simulated robot and watch it recover.' : `Push the simulated ${r?.name || 'robot'} and watch the body settle.`);
+    updateDirty();
+  }
+  store.on('robotId', applyRobot);
+  store.on('robotInfo', () => { if (paramsFor() !== PARAMS) applyRobot(); });
+
   const root = h('div.view-inner.tune', head,
     h('div.tune-grid',
-      h('div.tune-params', groups),
+      paramsCol,
       h('div.tune-side', h('div.tune-sticky', pitchChart, speedChart, loopChart, pushCard, guide))));
+  applyRobot();
   return { el: root, title: 'Tune' };
 }

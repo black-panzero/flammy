@@ -62,6 +62,12 @@ final class SimulatedRobot {
             targetW = Double(wMrad) / 1000
             driveDeadline = .now + .milliseconds(Int(ttl))
             faults.remove(.commandTimeout)
+        case .drive3(let vxMm, _, let wMrad, let ttl):   // Flamy can't strafe: vx → v, vy ignored
+            guard src == owner else { return reply(.ack(ackedType: frame.type, ackedSeq: frame.seq, status: 3)) }
+            targetV = Double(vxMm) / 1000
+            targetW = Double(wMrad) / 1000
+            driveDeadline = .now + .milliseconds(Int(ttl))
+            faults.remove(.commandTimeout)
         case .estop:
             setStatus(.estop)
             armed = false
@@ -96,7 +102,7 @@ final class SimulatedRobot {
         case .wifiSet(let ssid, _):
             reply(.ack(ackedType: frame.type, ackedSeq: frame.seq, status: 0))
             reply(.log(level: 1, text: "Saved Wi-Fi \(String(decoding: ssid, as: UTF8.self)) (simulated)"))
-        case .emoteLED, .state, .param, .info, .log, .ack:
+        case .emoteLED, .state, .param, .info, .log, .ack, .joints:
             break
         }
     }

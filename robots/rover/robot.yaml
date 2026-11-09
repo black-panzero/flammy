@@ -1,0 +1,98 @@
+# Rover — robot manifest. The rover CAD agent owns `physical` + `mass_properties` and rewrites them.
+id: rover
+name: Rover
+kind: double_bogie_rover
+version: 0.1.0
+status: sim                     # sim | hardware
+drive:
+  interface: skid_steer         # accepts v (m/s), w (rad/s); DRIVE3 vy ignored
+  max_speed_m_s: 0.35
+  max_turn_rad_s: 0.7             # skid-steer with 16 wheels: sim tops out ~0.72 rad/s in place
+capabilities: [drive, imu, battery, terrain_adaptive, phone_brain, camera_via_phone, speech_via_phone, face_display]
+
+suspension:                     # passive, all joints free (no actuators)
+  description: >
+    Per side: a FRONT and a REAR inverted-V bogie. Each V pivots on the body at its apex (pitch axis).
+    Each V leg ends in a pivoting wheel-pair beam carrying 2 wheels one behind the other.
+    Per side 2 Vs x 2 legs x 2 wheels = 8 wheels; 16 wheels total. Every wheel stays on the ground on rough terrain.
+  bogies_per_side: 2
+  legs_per_bogie: 2
+  wheels_per_pair: 2
+  pair_layout: tandem           # tandem (fore-aft, pivoting) | dual (side-by-side on one axle) — change if desired
+  total_wheels: 16
+  differential: false           # left/right bogies independent; body pitch is the average (refine in CAD if a diff bar is added)
+
+physical:                       # mm / g, from CAD (robots/rover/cad/build_rover.py + rover_geometry.py)
+  wheel_diameter: 56
+  wheel_width: 20
+  track: 280                    # left-right wheel centre distance
+  body_length: 380
+  body_width: 180
+  body_height: 70
+  overall_length: 534          # front tyre to rear tyre
+  overall_width: 300
+  overall_height: 353           # floor -> top of phone
+  ground_clearance: 70
+  bogie_pivot_height: 84       # = base_link origin above flat ground
+  bogie_spacing: 276           # front apex to rear apex
+  leg_span: 140                # pair pivot to pair pivot within one V
+  pair_pitch: 62               # wheel spacing on one pair beam (tandem)
+  joint_limits_deg: {bogie: 35, pair: 32}
+  phone_mount: {type: "iPhone 13 cradle on front mast", camera: rear camera faces forward, screen faces back/up toward the user, tilt_deg: 12}
+  motor_model: {stall_torque_nm: 0.24, no_load_rad_s: 10.47, rated_v: 6, mjcf_kv: 0.02292}
+
+mass_properties:                # SI, generated from CAD by robots/rover/cad/export_models.py
+  source: robots/rover/cad/mass_properties.json (cad)
+  total_mass_kg: 1.7293
+  com_m: [0.0127, 0.0001, 0.0038]          # base_link frame
+  com_height_above_ground_m: 0.0878
+  body:  {mass_kg: 0.9222, com_m: [0.0239, 0.0003, 0.0523]}
+  bogie: {mass_kg: 0.0271, count: 4}
+  pair:  {mass_kg: 0.0324, count: 8, note: beam + 2 motor pods + 2 N20}
+  wheel: {mass_kg: 0.0275, count: 16, rotor_reflected_kg_m2: 2e-05}
+  measured: null
+
+components:
+  drive_motors: {type: "N20 6V 100rpm gearmotor", count: 16, mass: 12, note: "300rpm stalls on the 60 mm step in sim; 100rpm still reaches ~0.40 m/s at 8 V"}
+  drivers:      {type: "TB6612FNG dual H-bridge", count: 4, note: "8 channels, one per wheel-pair beam (2 N20s in parallel per channel, ~1.6 A stall; TB6612 3.2 A peak)"}
+  mcu:          {type: "ESP32-S3-DevKitC-1 N16R8"}
+  imu:          {type: MPU-6050}
+  battery:      {type: "2S Li-ion 18650 7.4V 3000mAh", mass: 95}
+  regulator:    {type: "MP1584 buck 7.4V->5V 3A"}
+  phone:        {type: "iPhone 13", mass: 174}
+
+joints:                         # JOINTS message order (radians, + = nose up)
+  - left_front_bogie
+  - left_rear_bogie
+  - right_front_bogie
+  - right_rear_bogie
+  - left_front_bogie_front_pair
+  - left_front_bogie_rear_pair
+  - left_rear_bogie_front_pair
+  - left_rear_bogie_rear_pair
+  - right_front_bogie_front_pair
+  - right_front_bogie_rear_pair
+  - right_rear_bogie_front_pair
+  - right_rear_bogie_rear_pair
+
+params:                         # ids 32-127, robot-specific
+  - {id: 32, name: max_speed_mm_s, default: 350, min: 50, max: 600, unit: mm/s}
+  - {id: 33, name: max_turn_mrad_s, default: 700, min: 100, max: 4000, unit: mrad/s}
+  - {id: 34, name: max_accel_mm_s2, default: 600, min: 100, max: 3000, unit: mm/s²}
+  - {id: 35, name: cmd_timeout_ms, default: 500, min: 100, max: 5000, unit: ms}
+  - {id: 36, name: turn_slip_gain, default: 1.6, min: 1.0, max: 3.0, unit: "", note: skid-steer slip compensation}
+  - {id: 37, name: fall_angle_deg, default: 50, min: 20, max: 80, unit: deg}
+
+firmware:
+  status: planned
+  boards:
+    # 8 drive channels, one per wheel-pair beam (L/R x front-bogie/rear-bogie x front/rear pair); left side 4 channels, right side 4
+    esp32s3: {pio_env: rover_esp32s3, i2c_sda: 8, i2c_scl: 9,
+              lff: [4, 5], lfr: [6, 7], lrf: [15, 16], lrr: [17, 18],
+              rff: [38, 39], rfr: [40, 41], rrf: [42, 2], rrr: [12, 13],
+              stby: 10, vbat_adc: 1, led: 48}
+
+sim:
+  module: perceptx_studio.sims.rover
+  class: RoverSim
+  mjcf: robots/rover/mjcf/scene.xml

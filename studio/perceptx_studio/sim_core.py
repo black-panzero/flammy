@@ -339,6 +339,11 @@ class Supervisor:
         if src == self.owner:
             self.faults &= ~F_CMD_TIMEOUT & 0xFF
         n = len(payload)
+        if typ == P.DRIVE3:  # firmware parity (safety.cpp): vx -> v, w -> w; Flamy can't strafe, vy ignored
+            if n != 8:
+                return True, ACK_BAD_PAYLOAD
+            vx, _vy, w3, ttl3 = struct.unpack("<hhhH", payload)
+            typ, payload, n = P.DRIVE, struct.pack("<hhH", vx, w3, ttl3), 6
         if typ == P.DRIVE:
             if n != 6:
                 return True, ACK_BAD_PAYLOAD
@@ -481,6 +486,8 @@ class GyroCalibrator:
 
 # =============================================================================== the twin
 class FlamySim:
+    robot_id = "flamy"  # protocol/SIM_INTERFACE.md
+
     def __init__(self, mjcf_path: Optional[str] = None, params: Optional[dict] = None, seed: int = 0,
                  realtime_render: bool = False):
         self.mjcf_path = mjcf_path or DEFAULT_MJCF
@@ -868,6 +875,13 @@ class FlamySim:
             yaw_rate_dps=self.yaw_rate, v_left=self.v_left, v_right=self.v_right, x_mm=self.x, y_mm=self.y,
             heading_deg=self.heading, vbat_mv=int(self.vbat), state=self.sup.state, faults=self.sup.faults,
             owner=self.sup.owner, cmd_v=self.sup.cmd_v, cmd_w=self.sup.cmd_w, loop_us=int(1e6 / CONTROL_HZ))
+
+    def joints(self) -> List[float]:
+        """No articulated joints to report (SIM_INTERFACE.md): Flamy sends no JOINTS."""
+        return []
+
+    def set_terrain(self, name: str) -> None:
+        """Flamy runs on the flat floor only (SIM_INTERFACE.md: no-op if unsupported)."""
 
     # convenience for training / eval
     def ground_truth(self) -> dict:

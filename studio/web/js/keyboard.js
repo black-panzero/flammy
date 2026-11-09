@@ -1,11 +1,12 @@
 // Global keyboard map.
 //   Space            E-stop (everywhere except while typing in a text field)
 //   ⌘K / Ctrl+K      command palette
-//   W A S D / arrows drive (Live and Tune)
+//   W A S D / arrows drive (Live and Tune); A/D strafe on holonomic robots
+//   Q / E            turn left / right (all robots; the crab's only turn keys)
 //   1–6              switch view
 import { keyDown, keyUp } from './drive.js';
 
-const DRIVE_KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right' };
+const DRIVE_KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyQ: 'turnLeft', KeyE: 'turnRight' };
 
 export function isTyping(el) {
   if (!el) return false;

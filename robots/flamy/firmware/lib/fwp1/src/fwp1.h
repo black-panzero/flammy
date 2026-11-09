@@ -41,6 +41,7 @@ enum Type : uint8_t {
   T_ARM = 0x12,
   T_MODE = 0x13,
   T_CLAIM = 0x14,
+  T_DRIVE3 = 0x15,  // holonomic vx, vy, w (crab); robots that can't strafe ignore vy
   T_PARAM_SET = 0x20,
   T_PARAM_GET = 0x21,
   T_PARAM_SAVE = 0x22,
@@ -51,6 +52,7 @@ enum Type : uint8_t {
   T_INFO = 0x82,
   T_LOG = 0x83,
   T_ACK = 0x84,
+  T_JOINTS = 0x85,  // joint angles (mrad), order from the robot manifest
 };
 
 enum RobotState : uint8_t {
@@ -62,6 +64,7 @@ enum RobotState : uint8_t {
   ST_ESTOP = 5,
   ST_WHEELS_TEST = 6,
   ST_CALIBRATING = 7,
+  ST_ACTIVE = 8,  // armed and moving, robots that don't balance (rover, crab)
 };
 
 enum Mode : uint8_t {
@@ -89,7 +92,7 @@ enum Board : uint8_t {
   BOARD_SIM = 255,
 };
 
-enum Motor : uint8_t { MOTOR_STEPPER = 0, MOTOR_DC = 1 };
+enum Motor : uint8_t { MOTOR_STEPPER = 0, MOTOR_DC = 1, MOTOR_SERVO_BUS = 2, MOTOR_DC_MULTI = 3 };
 
 enum Caps : uint8_t {
   CAP_BLE = 0x01,
@@ -183,6 +186,8 @@ uint16_t clamp_u16(double x);
 constexpr size_t STATE_LEN = 35;
 constexpr size_t INFO_LEN = 36;
 constexpr size_t DRIVE_LEN = 6;
+constexpr size_t DRIVE3_LEN = 8;
+constexpr size_t MAX_JOINTS = 64;
 constexpr size_t HELLO_LEN = 17;
 constexpr size_t PARAM_LEN = 5;
 constexpr size_t ACK_LEN = 3;
@@ -191,6 +196,7 @@ constexpr size_t ACK_LEN = 3;
 size_t build_heartbeat(uint8_t* p, uint32_t t_ms);
 size_t build_hello(uint8_t* p, uint8_t role, const char* name);
 size_t build_drive(uint8_t* p, double v_mm_s, double w_mrad_s, int32_t ttl_ms);
+size_t build_drive3(uint8_t* p, double vx_mm_s, double vy_mm_s, double w_mrad_s, int32_t ttl_ms);
 size_t build_u8(uint8_t* p, uint8_t v);  // ARM / MODE / CLAIM / PARAM_GET
 size_t build_param_set(uint8_t* p, uint8_t id, float value);
 // Returns 0 if ssid/pass exceed 255 bytes or the total exceeds MAX_PAYLOAD.
@@ -225,6 +231,8 @@ size_t build_param(uint8_t* p, uint8_t id, float value);
 // Text is truncated to fit max_text bytes (and MAX_PAYLOAD-1).
 size_t build_log(uint8_t* p, uint8_t level, const char* text, size_t max_text = MAX_PAYLOAD - 1);
 size_t build_ack(uint8_t* p, uint8_t acked_type, uint8_t acked_seq, uint8_t status);
+// JOINTS: u8 count + count x i16 mrad. count is capped at MAX_JOINTS.
+size_t build_joints(uint8_t* p, const double* angles_rad, size_t count);
 
 // ---------------------------------------------------------------- parsers
 struct Drive {
@@ -233,6 +241,15 @@ struct Drive {
   uint16_t ttl_ms;
 };
 bool parse_drive(const uint8_t* p, size_t len, Drive* d);
+struct Drive3 {
+  int16_t vx_mm_s;
+  int16_t vy_mm_s;
+  int16_t w_mrad_s;
+  uint16_t ttl_ms;
+};
+bool parse_drive3(const uint8_t* p, size_t len, Drive3* d);
+// angles_mrad must hold MAX_JOINTS entries.
+bool parse_joints(const uint8_t* p, size_t len, int16_t* angles_mrad, size_t* count);
 bool parse_heartbeat(const uint8_t* p, size_t len, uint32_t* t_ms);
 // name_out must hold 17 bytes (NUL-terminated).
 bool parse_hello(const uint8_t* p, size_t len, uint8_t* role, char* name_out);

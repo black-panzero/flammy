@@ -51,3 +51,8 @@ firmware:
     esp32s2:  {pio_env: esp32s2,   i2c_sda: 8,  i2c_scl: 9,  step_l: 4,  dir_l: 5,  step_r: 6,  dir_r: 7,  en: 15, vbat_adc: 1,  led: 18, note: "no Bluetooth — Wi-Fi only"}
   vbat_divider: {r_top_k: 30, r_bottom_k: 10}   # ratio 4.0, 12.6 V -> 3.15 V
   control_hz: 200
+
+sim:
+  module: perceptx_studio.sim_core
+  class: FlamySim
+  mjcf: robots/flamy/mjcf/scene.xml

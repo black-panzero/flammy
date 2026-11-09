@@ -43,7 +43,24 @@
 
 .live-instr { display: grid; grid-template-columns: 1.2fr 1fr 152px; gap: var(--s-3); height: 236px; flex: none; }
 .live.no-phone .live-instr { flex: 1 1 auto; height: auto; min-height: 460px; grid-template-columns: 1.25fr 1fr; grid-template-rows: minmax(0, 1fr) 210px; }
-.live.no-phone .inst-pitch { grid-row: 1 / 3; }
+.live.no-phone .inst-primary { grid-row: 1 / 3; }
+.inst-primary[hidden] { display: none; }
+/* articulated robots: the diagram is the hero, so it gets the wider column */
+.live[data-robot="rover"] .live-instr, .live[data-robot="crab"] .live-instr { grid-template-columns: 1.5fr 1fr 152px; }
+.live.no-phone[data-robot="rover"] .live-instr, .live.no-phone[data-robot="crab"] .live-instr { grid-template-columns: 1.6fr 1fr; }
+.attitude { display: flex; gap: 18px; text-align: right; }
+.attitude > div { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.attitude .num { font-size: var(--fs-22); font-weight: 500; line-height: 1; letter-spacing: -0.02em; color: var(--text); min-width: 4.4ch; }
+.live.no-phone .attitude .num { font-size: var(--fs-28); }
+.feet-down { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 11.5px; }
+.feet-down .big-num { min-width: 0; }
+.leg-legend { display: flex; gap: 16px; padding: 0 14px 12px; font-size: 11.5px; color: var(--text-2); }
+.leg-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.leg-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+.lg-stance { background: var(--text); }
+.lg-swing { box-shadow: inset 0 0 0 2px var(--ember); }
+.lg-poly { border-radius: 2px !important; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.field-row .seg[hidden] { display: none; }
 .inst { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .inst-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 12px 14px 0; }
 .inst-head h2 { font-size: var(--fs-13); }
@@ -216,9 +233,17 @@
 .runs .table td.mono:nth-child(5) { white-space: normal; color: var(--text-2); }
 
 /* ================================================================ builder */
-.robot-cards { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: var(--s-3); margin-bottom: var(--s-6); }
-.robot-card { display: flex; gap: 16px; padding: 16px; }
-.robot-card.is-active { box-shadow: var(--elev), 0 0 0 1.5px var(--text); }
+.robot-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); margin-bottom: var(--s-6); }
+.robot-card { display: flex; gap: 16px; padding: 16px; text-align: left; font: inherit; color: inherit; border: 0; cursor: pointer; transition: outline-color 140ms ease, transform 160ms var(--ease-out); }
+.robot-card:active { transform: scale(0.99); }
+@media (hover: hover) and (pointer: fine) { .robot-card:not(.is-shown):hover { outline: 1px solid var(--line-2); outline-offset: -1px; } }
+.robot-card.is-shown { outline: 1.5px solid var(--text); outline-offset: -1.5px; }
+.robot-card:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+.robot-art { overflow: hidden; }
+.robot-art img { width: 100%; height: 100%; object-fit: cover; }
+.robot-glyph { display: inline-grid; color: var(--text-3); }
+.robot-glyph svg { width: 18px; height: 18px; }
+.robot-card.is-shown .robot-glyph { color: var(--ember); }
 .robot-art { flex: none; width: 112px; height: 112px; border-radius: 14px; background: var(--surface-2); color: var(--text); display: grid; place-items: center; }
 .robot-art svg { width: 88px; height: 88px; }
 .robot-card.is-planned .robot-art { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-3); }
@@ -314,3 +339,14 @@
 }
 .joy:focus, .joy:focus-visible { outline: none; }
 .robot-cards .robot-card.is-active { box-shadow: var(--elev), 0 0 0 1.5px var(--text) !important; }
+.param-note { font-size: 11.5px; margin-top: 2px; }
+.empty-card { padding: 24px 16px; }
+
+.detail-head .grow { flex: 1; }
+.detail-head .btn svg { width: 16px; height: 16px; }
+.joint-list { columns: 2; column-gap: 24px; list-style: none; margin: 0; padding: 0; font-size: var(--fs-12); }
+.joint-list li { display: flex; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); break-inside: avoid; }
+.joint-list li .faint { min-width: 2ch; text-align: right; }
+.fw-empty { font-size: var(--fs-13); color: var(--text-2); max-width: 62ch; margin-bottom: 12px; }
+.fw-board + .fw-board { margin-top: 16px; }
+.sim-grid { grid-template-columns: 1fr; }

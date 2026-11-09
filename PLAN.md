@@ -131,13 +131,15 @@ large repo clones during this build. Freeing `~/.npm` (2.4 GB cache) would unblo
 
 | Milestone | State | Evidence |
 |---|---|---|
-| M0 Contracts | ✅ | protocol + 18 vectors; Python, C++, Swift, JS all match them |
+| M0 Contracts | ✅ | protocol + 20 vectors (incl. DRIVE3 0x15, JOINTS 0x85, state 8 ACTIVE); Python reference, C++ firmware lib (native tests) and the Swift codec (byte logic mirror-checked in Python, not compiled) all match them. No JS codec: the web UI speaks JSON only |
 | M1 Digital twin | ✅ in sim | FreeCAD model (1272 g, CoM 67 mm above axle), URDF passes `check_urdf`, MJCF; 11/11 eval scenarios pass with shipped defaults, incl. ±40 g phone and 4 N push; 0 falls in 20 randomized episodes. Gazebo world spawns; ros2 packages not colcon-built yet |
-| M2 Firmware | ✅ compiles | 28 tests pass (g++ and `pio test -e native`); all 6 envs build: esp32dev, esp32dev_dc, esp32s3, esp32s3_dc, esp32c3, esp32s2 (RAM 15–20%). Not yet flashed to hardware |
-| M3 Studio | ✅ | 22 tests pass; UI verified live against the MuJoCo sim robot; Studio mission "forward 0.5 m → turn around → back" completes without falling |
+| M2 Firmware | ✅ compiles | 29 tests pass (g++ and `pio test -e native`), incl. DRIVE3 accepted as DRIVE (vx→v, vy ignored); all 6 envs build: esp32dev, esp32dev_dc, esp32s3, esp32s3_dc, esp32c3, esp32s2 (RAM 15–20%). Not yet flashed to hardware |
+| M3 Studio | ✅ | 34 tests pass (incl. 9 multi-robot API tests and 3 rover/crab MuJoCo end-to-end); UI verified live against the MuJoCo sim robot; Studio mission "forward 0.5 m → turn around → back" completes without falling |
 | M4 Flamy app | written, not compiled (needs Xcode) | 56 Swift files; needs Xcode on a Mac |
 | M5 Autonomy | partial | go-to-place / check-place in app + Studio planner; needs hardware testing |
-| M6 More robots | planned | Builder shows Rover/Crab as planned |
+| M6 More robots | sim ✅, hardware planned | Manifests + MuJoCo sims for Rover and Crab; see the rows below |
+| M6a Rover platform integration | ✅ in sim | `--robot rover` / top-bar switcher; manifest params (ids 32–37) in Tune; JOINTS relayed at 20 Hz → live side-view bogie schematic; terrain selector (flat/rough/rocks/ramp). E2E: armed → ACTIVE, 0.25 m/s for 2 s moves ~0.48 m, 12 joints relayed. Firmware: planned (pin plan in manifest only). STATE has no roll, so Live shows roll "n/a" |
+| M6b Crab platform integration | ✅ in sim | `--robot crab`; DRIVE3 strafe (stick x / A-D = vy, Q/E turn); gait selector (param 32); JOINTS → top-down leg FK diagram with stance/swing + support polygon. E2E: ACTIVE, vy 0.12 m/s for 2 s strafes ~0.17 m, 18 joints relayed. Firmware: planned |
 
 Tuned defaults (from `training/results/tuned_params.json`, now in every param table): kp_pitch 1.4066,
 kd_pitch 0.0558, kp_speed 0.0183, ki_speed 0.0014, comp_alpha 0.9938, kp_yaw 0.19 (range capped at 1:

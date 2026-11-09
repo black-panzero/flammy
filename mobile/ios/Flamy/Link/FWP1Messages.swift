@@ -12,9 +12,10 @@ extension FWP1 {
     }
 
     enum RobotStatus: UInt8, Sendable, CaseIterable {
-        case boot = 0, idle, armedWait, balancing, fallen, estop, wheelsTest, calibrating
+        /// `active` (8): armed and moving, for robots that don't balance (rover, crab).
+        case boot = 0, idle, armedWait, balancing, fallen, estop, wheelsTest, calibrating, active
         var wireName: String {
-            ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating"][Int(rawValue)]
+            ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating", "active"][Int(rawValue)]
         }
     }
 
@@ -37,7 +38,8 @@ extension FWP1 {
     enum AckStatus: UInt8, Sendable { case ok = 0, refused = 1, badPayload = 2, notOwner = 3 }
 
     static let boardNames: [UInt8: String] = [0: "ESP32", 1: "ESP32-S2", 2: "ESP32-S3", 3: "ESP32-C3", 4: "ESP32-C6", 255: "sim"]
-    static let motorNames: [UInt8: String] = [0: "stepper", 1: "dc"]
+    static let motorNames: [UInt8: String] = [0: "stepper", 1: "dc", 2: "servo_bus", 3: "dc_multi"]
+    static let maxJoints = 64
 
     /// 35-byte STATE payload (`<IhhhhhiihHBBBhhH`), in engineering units.
     struct State: Sendable, Equatable {
@@ -129,6 +131,8 @@ extension FWP1 {
         case arm(Bool)
         case mode(UInt8)
         case claim(force: Bool)
+        /// Holonomic drive (crab sidesteps). Robots that can't strafe ignore vy.
+        case drive3(vxMmS: Int16, vyMmS: Int16, wMradS: Int16, ttlMs: UInt16)
         case paramSet(id: UInt8, value: Float)
         case paramGet(id: UInt8)
         case paramSave
@@ -139,6 +143,8 @@ extension FWP1 {
         case info(Info)
         case log(level: UInt8, text: String)
         case ack(ackedType: UInt8, ackedSeq: UInt8, status: UInt8)
+        /// Joint angles in mrad, order from the robot manifest `joints:` list.
+        case joints(mrad: [Int16])
 
         var type: MessageType {
             switch self {
@@ -149,6 +155,7 @@ extension FWP1 {
             case .arm: .arm
             case .mode: .mode
             case .claim: .claim
+            case .drive3: .drive3
             case .paramSet: .paramSet
             case .paramGet: .paramGet
             case .paramSave: .paramSave
@@ -159,6 +166,7 @@ extension FWP1 {
             case .info: .info
             case .log: .log
             case .ack: .ack
+            case .joints: .joints
             }
         }
 
@@ -183,6 +191,11 @@ extension FWP1 {
             case .log(let level, let text):
                 w.u8(level); w.raw(Array(text.utf8.prefix(FWP1.maxPayload - 1)))
             case .ack(let t, let s, let st): w.u8(t); w.u8(s); w.u8(st)
+            case .drive3(let vx, let vy, let wr, let ttl): w.i16(vx); w.i16(vy); w.i16(wr); w.u16(ttl)
+            case .joints(let mrad):
+                let n = Swift.min(mrad.count, FWP1.maxJoints)
+                w.u8(UInt8(n))
+                for a in mrad.prefix(n) { w.i16(a) }
             }
             return w.bytes
         }
@@ -215,6 +228,18 @@ extension FWP1 {
                 let level = try r.u8()
                 self = .log(level: level, text: String(decoding: r.rest(), as: UTF8.self))
             case .ack: self = .ack(ackedType: try r.u8(), ackedSeq: try r.u8(), status: try r.u8())
+            case .drive3:
+                guard frame.payload.count == 8 else { throw CodecError.badPayload("drive3 size \(frame.payload.count)") }
+                self = .drive3(vxMmS: try r.i16(), vyMmS: try r.i16(), wMradS: try r.i16(), ttlMs: try r.u16())
+            case .joints:
+                let n = Int(try r.u8())
+                guard n <= FWP1.maxJoints, frame.payload.count == 1 + 2 * n else {
+                    throw CodecError.badPayload("joints size \(frame.payload.count) for \(n)")
+                }
+                var mrad: [Int16] = []
+                mrad.reserveCapacity(n)
+                for _ in 0..<n { mrad.append(try r.i16()) }
+                self = .joints(mrad: mrad)
             }
         }
     }
@@ -227,6 +252,23 @@ extension FWP1.Message {
     static func driveCommand(vMmS: Double, wMradS: Double, ttlMs: Int = 300) -> Self {
         .drive(vMmS: FWP1.clampI16(vMmS), wMradS: FWP1.clampI16(wMradS),
                ttlMs: UInt16(Swift.max(0, Swift.min(1000, ttlMs))))
+    }
+
+    /// `drive3(vx_mm_s, vy_mm_s, w_mrad_s, ttl_ms)` with Python's clamping/rounding.
+    static func drive3Command(vxMmS: Double, vyMmS: Double, wMradS: Double, ttlMs: Int = 300) -> Self {
+        .drive3(vxMmS: FWP1.clampI16(vxMmS), vyMmS: FWP1.clampI16(vyMmS), wMradS: FWP1.clampI16(wMradS),
+                ttlMs: UInt16(Swift.max(0, Swift.min(1000, ttlMs))))
+    }
+
+    /// `joints(angles_rad)`: radians → i16 mrad (half-to-even), at most 64 joints.
+    static func jointsCommand(radians: [Double]) -> Self {
+        .joints(mrad: radians.prefix(FWP1.maxJoints).map { FWP1.clampI16($0 * 1000) })
+    }
+
+    /// Joint angles in radians (as `protocol.to_dict` reports them).
+    var jointRadians: [Double]? {
+        if case .joints(let mrad) = self { return mrad.map { Double($0) / 1000 } }
+        return nil
     }
 
     static func wifi(ssid: String, password: String) -> Self {

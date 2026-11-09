@@ -30,9 +30,14 @@ MIME = {
 }
 
 
+ASSET_PREFIX = "/assets/robots/"
+ASSET_EXT = (".png", ".jpg", ".jpeg", ".webp", ".svg")
+
+
 class _Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME}
     ws_port = 8765
+    robots_dir: Optional[Path] = None
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, must-revalidate")
@@ -52,6 +57,8 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/config":
             body = json.dumps({"ws_port": self.ws_port, "ws_ui": f"/ui", "ws_phone": "/phone"}).encode()
             return self._send_bytes(body, "application/json")
+        if path.startswith(ASSET_PREFIX):
+            return self._robot_asset(path[len(ASSET_PREFIX):])
         if path in ("/", "/index.html") and not (Path(self.directory) / "index.html").exists():
             return self._send_bytes(PLACEHOLDER.replace("WSPORT", str(self.ws_port)).encode(),
                                     "text/html; charset=utf-8")
@@ -59,14 +66,29 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
     do_HEAD = do_GET
 
+    def _robot_asset(self, rel: str) -> None:
+        """/assets/robots/<id>/cad/renders/<file>: CAD renders only, never anything else in robots/."""
+        from urllib.parse import unquote
+        parts = unquote(rel).split("/")
+        ok = (self.robots_dir is not None and len(parts) == 4 and parts[1:3] == ["cad", "renders"]
+              and all(p and not p.startswith(".") and "\\" not in p for p in parts)
+              and Path(parts[3]).suffix.lower() in ASSET_EXT)
+        f = (self.robots_dir / parts[0] / "cad" / "renders" / parts[3]).resolve() if ok else None
+        if not ok or not f.is_file() or self.robots_dir.resolve() not in f.parents:
+            self.send_error(404, "not found")
+            return
+        self._send_bytes(f.read_bytes(), MIME.get(f.suffix.lower(), "application/octet-stream"))
+
     def log_message(self, fmt: str, *args) -> None:
         log.debug("http %s", fmt % args)
 
 
 class StaticServer:
-    def __init__(self, web_dir: Path, host: str = "0.0.0.0", port: int = 8080, ws_port: int = 8765) -> None:
+    def __init__(self, web_dir: Path, host: str = "0.0.0.0", port: int = 8080, ws_port: int = 8765,
+                 robots_dir: Optional[Path] = None) -> None:
         self.web_dir = Path(web_dir)
-        handler = type("Handler", (_Handler,), {"ws_port": ws_port})
+        handler = type("Handler", (_Handler,), {"ws_port": ws_port,
+                                                "robots_dir": Path(robots_dir) if robots_dir else None})
         self.httpd = http.server.ThreadingHTTPServer(
             (host, port), functools.partial(handler, directory=str(self.web_dir)))
         self.httpd.daemon_threads = True

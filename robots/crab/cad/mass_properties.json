@@ -1,0 +1,249 @@
+{
+  "units": "SI (kg, m, kg m^2); inertia about each link's CoM, axes = link axes",
+  "frame": "base_link origin = body centre (half-way up the shell), x forward (rear camera), y left, z up. Leg links are identical for all six legs (legN_coxa is rotated by leg_angles_deg[N] about z).",
+  "params": {
+    "body_d": 170.0,
+    "body_h": 55.0,
+    "wall": 2.4,
+    "rim_h": 7.0,
+    "rim_proud": 1.6,
+    "pod_x": 80.0,
+    "pod_y": 66.0,
+    "pod_h": 32.0,
+    "leg_angles_deg": [
+      30.0,
+      90.0,
+      150.0,
+      210.0,
+      270.0,
+      330.0
+    ],
+    "r_coxa": 70.0,
+    "coxa_len": 45.0,
+    "femur_dz": -16.5,
+    "femur_len": 80.0,
+    "tibia_len": 112.0,
+    "foot_r": 8.0,
+    "servo_L": 45.2,
+    "servo_W": 24.7,
+    "servo_H": 35.0,
+    "servo_shaft": 11.0,
+    "servo_mass": 55.0,
+    "horn_r": 10.0,
+    "horn_t": 3.0,
+    "phone_h": 146.7,
+    "phone_w": 71.5,
+    "phone_t": 7.65,
+    "phone_mass": 174.0,
+    "phone_tilt_deg": 15.0,
+    "hinge_z": 40.0,
+    "phone_x": -2.0,
+    "battery_mass": 150.0,
+    "pla_density": 0.00124,
+    "tpu_density": 0.00121,
+    "infill": 0.25,
+    "shell": 0.8,
+    "stretched_tip_radius": 315.0,
+    "z_coxa": -29.0
+  },
+  "links": {
+    "base_link": {
+      "mass_kg": 0.9939525215003757,
+      "com_m": [
+        0.0015888781209077991,
+        0.00029051170035489005,
+        0.006537723359376211
+      ],
+      "inertia_kg_m2": {
+        "ixx": 0.003450559709213351,
+        "iyy": 0.003139855391528472,
+        "izz": 0.0026479924415196148,
+        "ixy": 4.14805921970215e-07,
+        "ixz": -0.00016756475768708103,
+        "iyz": -1.2196992117876698e-05
+      }
+    },
+    "leg_coxa": {
+      "mass_kg": 0.06422226738707786,
+      "com_m": [
+        0.03410111773226632,
+        0.0006226963782878635,
+        -0.014966736009601593
+      ],
+      "inertia_kg_m2": {
+        "ixx": 9.978280763607926e-06,
+        "iyy": 1.774478136414505e-05,
+        "izz": 2.0450480878912413e-05,
+        "ixy": -3.887072836604468e-07,
+        "ixz": 9.184085273895253e-07,
+        "iyz": 6.1316719313171e-08
+      }
+    },
+    "leg_femur": {
+      "mass_kg": 0.07947457470085094,
+      "com_m": [
+        0.05890721917456694,
+        -8.94835279195812e-05,
+        2.915430264131709e-13
+      ],
+      "inertia_kg_m2": {
+        "ixx": 1.8240550670021055e-05,
+        "iyy": 5.5762061299388e-05,
+        "izz": 6.425240376542324e-05,
+        "ixy": -3.571056666346138e-06,
+        "ixz": 5.589604995901751e-16,
+        "iyz": -2.074037371874189e-18
+      }
+    },
+    "leg_tibia": {
+      "mass_kg": 0.025378678503341412,
+      "com_m": [
+        0.03899104436837362,
+        -0.0018924058594398793,
+        0.001473846277456795
+      ],
+      "inertia_kg_m2": {
+        "ixx": 5.242299496254883e-06,
+        "iyy": 2.6931272567537348e-05,
+        "izz": 3.0743130415776716e-05,
+        "ixy": -1.884679454525176e-06,
+        "ixz": -5.55055927738725e-07,
+        "iyz": -7.124531368824135e-08
+      }
+    }
+  },
+  "total": {
+    "mass_kg": 2.008405645047997,
+    "leg_mass_kg": 0.1690755205912702,
+    "n_legs": 6,
+    "stretched_tip_radius_m": 0.315,
+    "stretched_diameter_m": 0.63
+  },
+  "kinematics": {
+    "leg_angles_deg": [
+      30.0,
+      90.0,
+      150.0,
+      210.0,
+      270.0,
+      330.0
+    ],
+    "coxa_joint_xyz_m": [
+      0.07,
+      0.0,
+      -0.029
+    ],
+    "femur_joint_xyz_m": [
+      0.045,
+      0.0,
+      -0.0165
+    ],
+    "tibia_joint_xyz_m": [
+      0.08,
+      0.0,
+      0.0
+    ],
+    "foot_xyz_m": [
+      0.112,
+      0.0,
+      0.0
+    ],
+    "foot_radius_m": 0.008,
+    "axes": {
+      "coxa": [
+        0,
+        0,
+        1
+      ],
+      "femur": [
+        0,
+        -1,
+        0
+      ],
+      "tibia": [
+        0,
+        1,
+        0
+      ]
+    },
+    "check": {
+      "z_horn_underside_mm": -29.0,
+      "coxa_bracket_top_mm": 0.0
+    }
+  },
+  "frames": {
+    "imu_link": {
+      "xyz_m": [
+        0.0,
+        0.0,
+        0.0147
+      ],
+      "note": "MPU-6050 on the deck at the body centre"
+    },
+    "phone_link": {
+      "xyz_m": [
+        0.010167938705964706,
+        0.0,
+        0.08567467046921898
+      ],
+      "tilt_deg": 15.0,
+      "note": "phone centre; landscape, screen faces -x (rear), top tilted forward by tilt_deg"
+    },
+    "phone_rear_camera": {
+      "xyz_m": [
+        0.02227973196105483,
+        0.06414999999999998,
+        0.10991590783751258
+      ],
+      "pitch_down_deg": 15.0,
+      "note": "iPhone 13 rear wide camera; looks along +x pitched down by the tilt"
+    },
+    "hinge": {
+      "xyz_m": [
+        0.0,
+        0.0,
+        0.04
+      ],
+      "axis": [
+        0,
+        1,
+        0
+      ]
+    }
+  },
+  "parts_g": {
+    "shell_belly": 66.63,
+    "shell_lid": 71.29,
+    "rim_bumper": 13.49,
+    "power_switch": 3.0,
+    "belly_pod": 26.83,
+    "battery_3s": 150.0,
+    "coxa_servo": 330.0,
+    "deck": 25.01,
+    "esp32s3_devkit": 9.0,
+    "esp32s3_module": 2.5,
+    "bus_adapter": 8.0,
+    "buck_mp1584": 3.0,
+    "imu_mpu6050": 2.5,
+    "standoffs": 2.0,
+    "wiring_harness": 45.0,
+    "fasteners_misc": 30.0,
+    "cradle_pedestal": 8.44,
+    "tilt_knob": 4.0,
+    "phone_cradle": 19.26,
+    "iphone13": 168.0,
+    "iphone13_screen": 4.0,
+    "iphone13_cam_bump": 2.0,
+    "femur_servo": 330.0,
+    "coxa_bracket": 55.33,
+    "tibia_servo": 330.0,
+    "femur_link": 126.2,
+    "femur_idler": 18.0,
+    "femur_cap": 2.65,
+    "tibia_shank": 116.11,
+    "tibia_idler": 18.0,
+    "knee_cap": 2.36,
+    "tibia_tip": 8.22,
+    "foot_cap": 7.59
+  }
+}
