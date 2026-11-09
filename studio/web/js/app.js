@@ -2,20 +2,25 @@ import { h, replace, storage, toast } from './ui.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
 import { handle, resetTrail } from './model.js';
-import { start, send, sendEstop, retryLive, WS_URL, isDemo } from './ws.js';
-import { refreshTheme } from './frame.js';
+import { start, send, sendEstop, retryLive, WS_URL } from './ws.js';
+import { refreshTheme, reducedMotion } from './frame.js';
 import { installKeyboard } from './keyboard.js';
 import { setPreset, PRESETS, releaseAll } from './drive.js';
 import { topbar } from './components/topbar.js';
 import { createPalette } from './components/palette.js';
+import { switchDialog } from './components/switch_dialog.js';
+import { robot } from './robots.js';
+import { PAGES, PAGE_ORDER, descriptor, workspaceIds, selectWorkspace, scope, activeId } from './workspace.js';
+import { defaultsOf } from './data/workspaces.js';
+import { homeView } from './views/home.js';
+import { overviewView } from './views/overview.js';
 import { liveView } from './views/live.js';
+import { setupView } from './views/setup.js';
+import { firmwareView } from './views/firmware.js';
 import { tuneView } from './views/tune.js';
+import { trainView } from './views/train.js';
 import { missionsView } from './views/missions.js';
-import { simulateView } from './views/simulate.js';
-import { builderView } from './views/builder.js';
-import { robot, robotList, balances, isHolonomic } from './robots.js';
-import { GAITS } from './data/crab.js';
-import { TERRAINS } from './data/rover.js';
+import { hardwareView } from './views/hardware.js';
 import { logsView } from './views/logs.js';
 
 const qs = new URLSearchParams(location.search);
@@ -51,103 +56,221 @@ function cycleTheme() {
   toast(t === 'system' ? 'Theme matches the system' : `${t[0].toUpperCase() + t.slice(1)} theme`);
 }
 
-// ---------------------------------------------------------------- views
-const VIEWS = [
-  { id: 'live', name: 'Live', icon: 'live', make: liveView },
-  { id: 'tune', name: 'Tune', icon: 'tune', make: tuneView },
-  { id: 'missions', name: 'Missions', icon: 'missions', make: missionsView },
-  { id: 'simulate', name: 'Simulate & Train', icon: 'simulate', make: simulateView },
-  { id: 'builder', name: 'Builder', icon: 'builder', make: builderView },
-  { id: 'logs', name: 'Logs', icon: 'logs', make: logsView },
-];
+// ---------------------------------------------------------------- pages
+const MAKERS = { overview: overviewView, live: liveView, setup: setupView, firmware: firmwareView, tune: tuneView, train: trainView, missions: missionsView, hardware: hardwareView, logs: logsView };
+const LEGACY = { simulate: 'train', builder: 'hardware' };   // old #/simulate, #/builder links
 
 const main = h('main.main#main', { tabindex: '-1' });
-const built = {};
-const railLinks = VIEWS.map((v, i) => h('a', { href: '#/' + v.id, 'data-id': v.id }, icon(v.icon), h('span.rail-label', v.name), h('span.rail-key', String(i + 1))));
-const railFoot = h('div.rail-foot');
-const rail = h('nav.rail', { 'aria-label': 'Sections' }, railLinks, railFoot);
+const stage = h('div.stage');
+main.append(stage);
 
-let current = null;
-function go(id) {
-  if (!VIEWS.find(v => v.id === id)) id = 'live';
-  if (location.hash !== '#/' + id) { location.hash = '#/' + id; return; }
-  show(id);
-}
-function show(id) {
-  if (current === id) return;
-  for (const v of VIEWS) {
-    if (v.id === id && !built[id]) {
-      const view = v.make();
-      built[id] = h('section.view', { 'data-view': id, 'aria-label': v.name }, view.el);
-      built[id]._view = view;
-      main.append(built[id]);
-    }
-    if (built[v.id]) built[v.id].hidden = v.id !== id;
+// Each workspace keeps its own page instances (DOM, scroll, filters) for instant switching back.
+const spaces = new Map();   // id -> {el, scope, pages: {page: {el, view}}, scroll: {}}
+function space(id) {
+  if (!spaces.has(id)) {
+    const el = h('div.ws', { 'data-ws': id, hidden: true });
+    stage.append(el);
+    spaces.set(id, { el, scope: scope(id), pages: {}, scroll: {} });
   }
-  railLinks.forEach(a => { if (a.dataset.id === id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  if (current) releaseAll();
-  current = id;
-  setTitle();
-  main.scrollTop = 0;
+  return spaces.get(id);
 }
-function setTitle() {
-  if (current) document.title = `${VIEWS.find(v => v.id === current).name} · ${robot()?.name || 'Flamy'} · Perceptx Studio`;
+let home = null;
+
+// ---------------------------------------------------------------- rail
+const homeLink = h('a.rail-home', { href: '#/', 'data-id': 'home' }, icon('robots'), h('span.rail-label', 'All robots'), h('span.rail-key', '0'));
+const railLinks = PAGE_ORDER.map((p, i) => h('a', { href: '#/', 'data-id': p }, icon(PAGES[p].icon), h('span.rail-label', PAGES[p].name), h('span.rail-key', String(i + 1))));
+const railFoot = h('div.rail-foot');
+const rail = h('nav.rail', { 'aria-label': 'Sections' }, homeLink, h('hr.rail-sep'), railLinks, railFoot);
+function renderRail() {
+  const id = activeId(), pages = new Set(descriptor(id)?.pages || PAGE_ORDER);
+  railLinks.forEach(a => { a.hidden = !pages.has(a.dataset.id); a.href = `#/${id}/${a.dataset.id}`; });
 }
-store.on('robotId', setTitle);
-addEventListener('hashchange', () => show((location.hash.match(/^#\/([\w-]+)/) || [])[1] || 'live'));
+store.on('robotId', renderRail);
+store.on('descRev', renderRail);
+
+// ---------------------------------------------------------------- routing
+const parse = () => {
+  const m = location.hash.match(/^#\/([\w-]+)(?:\/([\w-]+))?/);
+  if (!m) return { home: true };
+  if (!m[2]) {
+    if (PAGES[m[1]] || LEGACY[m[1]]) return { robot: activeId(), page: LEGACY[m[1]] || m[1] };
+    return { robot: m[1], page: 'overview' };
+  }
+  return { robot: m[1], page: LEGACY[m[2]] || m[2] };
+};
+let current = null;   // {home} | {robot, page}
+let ready = false;    // wait for the first hello before honouring workspace URLs
+
+export function go(page, robotId = activeId()) {
+  const hash = page === 'home' ? '#/' : `#/${robotId}/${page}`;
+  if (location.hash !== hash) location.hash = hash; else route();
+}
+
+function setHashSilently(hash) { if (location.hash !== hash) history.replaceState(null, '', hash); }
+
+function route() {
+  if (!ready) return;
+  const r = parse();
+  if (r.home) { show({ home: true }); return; }
+  if (!workspaceIds().includes(r.robot)) { setHashSilently('#/'); show({ home: true }); return; }
+  const page = PAGES[r.page] ? r.page : 'overview';
+  if (r.robot !== activeId()) {
+    // keep showing what we have until the server says yes; the switcher shows the pending state
+    selectWorkspace(r.robot, { page });
+    if (current?.home || !current) { /* stay */ }
+    else setHashSilently(`#/${current.robot}/${current.page}`);
+    return;
+  }
+  show({ robot: r.robot, page });
+}
+
+function show(next) {
+  const prev = current;
+  const same = prev && !!prev.home === !!next.home && prev.robot === next.robot && prev.page === next.page;
+  if (same) return;
+  const crossSpace = !prev || !!prev.home !== !!next.home || prev.robot !== next.robot;
+  // remember scroll per workspace page
+  if (prev && !prev.home) space(prev.robot).scroll[prev.page] = main.scrollTop;
+  const apply = () => {
+    if (next.home) {
+      if (!home) { const v = homeView(); home = { ...v, el: h('section.view', { 'data-view': 'home', 'aria-label': 'Robots' }, v.el) }; stage.append(home.el); }
+      home.el.hidden = false; home.show?.();
+      for (const s of spaces.values()) s.el.hidden = true;
+      main.scrollTop = 0;
+    } else {
+      if (home) home.el.hidden = true;
+      const s = space(next.robot);
+      for (const [id, o] of spaces) o.el.hidden = id !== next.robot;
+      if (!s.pages[next.page]) {
+        const view = MAKERS[next.page](s.scope);
+        const el = h('section.view', { 'data-view': next.page, 'aria-label': PAGES[next.page].name }, view.el);
+        s.pages[next.page] = { el, view };
+        s.el.append(el);
+      }
+      for (const [p, o] of Object.entries(s.pages)) o.el.hidden = p !== next.page;
+      s.pages[next.page].view.show?.();
+      main.scrollTop = s.scroll[next.page] || 0;
+    }
+    homeLink.toggleAttribute('aria-current', !!next.home);
+    if (next.home) homeLink.setAttribute('aria-current', 'page');
+    railLinks.forEach(a => { if (!next.home && a.dataset.id === next.page) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    document.body.dataset.route = next.home ? 'home' : next.page;
+    setTitle(next);
+  };
+  if (prev && !prev.home) releaseAll();
+  current = next;
+  if (crossSpace && prev) crossFade(apply); else apply();
+}
+
+// A workspace switch changes rooms: the content fades through, the shell stays put.
+let fading = null;
+function crossFade(apply) {
+  fading?.cancel();
+  if (!stage.animate) { apply(); return; }
+  const rm = reducedMotion();
+  const out = stage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: 'ease-out', fill: 'forwards' });
+  fading = out;
+  out.onfinish = () => {
+    apply();
+    out.cancel();
+    fading = stage.animate(rm
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [{ opacity: 0, transform: 'translateY(6px)', filter: 'blur(2px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }],
+    { duration: 240, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+  };
+}
+
+function setTitle(r = current) {
+  if (!r) return;
+  document.title = r.home ? 'Robots · Perceptx Studio' : `${PAGES[r.page].name} · ${descriptor(r.robot)?.name || robot(r.robot)?.name || r.robot} · Perceptx Studio`;
+}
+store.on('descRev', () => setTitle());
+
+addEventListener('hashchange', route);
+
+// The active workspace changed (our switch, another tab, or a Studio restart): follow it.
+store.on('robotId', (id) => {
+  space(id).scope.resume();
+  if (!ready || !current) return;
+  if (current.home) return;
+  if (current.robot === id) return;
+  const sw = store.get('switched');
+  const page = sw?.id === id && sw.page ? sw.page : current.page;
+  setHashSilently(`#/${id}/${page}`);
+  show({ robot: id, page });
+});
+// A refused switch on first load leaves nothing on screen: show the active workspace instead.
+store.on('switching', (s) => {
+  if (!ready || current || s?.status === 'pending') return;
+  const r = parse();
+  if (!r.home && r.robot === activeId()) { route(); return; }
+  setHashSilently(`#/${activeId()}/overview`);
+  show({ robot: activeId(), page: 'overview' });
+});
+store.on('switched', (s) => {
+  if (!ready || !s?.page) return;
+  if (current?.robot === s.id && current.page !== s.page) go(s.page, s.id);
+  else if (current?.home && s.id === activeId()) go(s.page, s.id);
+});
 
 // ---------------------------------------------------------------- shell
 const palette = createPalette(commands);
-const top = topbar({ openPalette: () => palette.open(), cycleTheme });
+const top = topbar({ openPalette: () => palette.open(), cycleTheme, go });
 const bannerSlot = h('div.banner-slot');
 document.body.append(h('div.app', top.el, bannerSlot, rail, main));
+switchDialog(top.anchor);
 
 store.on('conn', (c) => {
   if (c.mode === 'demo') {
     replace(bannerSlot, h('div.banner', { role: 'status' }, icon('info'),
-      h('span', h('strong', 'Demo mode. '), c.demoReason === 'forced' ? 'Showing simulated robots in the browser.' : `No Studio server at ${WS_URL}. Showing simulated robots in the browser.`),
+      h('span', h('strong', 'Demo mode. '), c.demoReason === 'forced' ? 'Simulated robots, running in the browser.' : `No Studio server at ${WS_URL}. Simulated robots, running in the browser.`),
       h('span.grow'), h('button.btn.btn-sm', { onclick: retryLive }, 'Connect to Studio')));
   } else if (c.mode === 'reconnecting') {
     replace(bannerSlot, h('div.banner', { role: 'status' }, icon('link'), h('span', h('strong', 'Connection lost. '), `Reconnecting to ${WS_URL}…`)));
   } else replace(bannerSlot);
   replace(railFoot, h('span.rail-foot-text', c.mode === 'demo' ? 'Demo · in-browser sim' : c.mode === 'live' ? 'Studio connected' : 'Connecting…'));
 }, { now: true });
-store.on('hello', (m) => replace(railFoot, h('span.rail-foot-text', `Studio ${m.studio_version || ''}`)));
+store.on('hello', (m) => {
+  replace(railFoot, h('span.rail-foot-text', `Studio ${m.studio_version || ''}`));
+  if (!ready) { ready = true; renderRail(); route(); }
+});
+// No server and no demo yet: still show Home after a moment rather than an empty window.
+setTimeout(() => { if (!ready) { ready = true; renderRail(); route(); } }, 3500);
 
 // ---------------------------------------------------------------- commands
 function commands() {
-  const armed = !['idle', 'estop', 'boot'].includes(store.get('robot')?.state_name);
+  const id = activeId(), d = descriptor(id) || {};
+  const armed = !['idle', 'estop', 'boot', undefined].includes(store.get('robot')?.state_name);
   const rec = store.get('recording')?.active;
+  const controls = d.live?.controls || [];
   let o = 0;
   const c = (group, title, ic, run, extra = {}) => ({ group, title, icon: ic, run, order: o++, ...extra });
+  const page = current?.home ? 'overview' : current?.page || 'overview';
   return [
-    c('Robot', 'E-stop', 'octagon', () => sendEstop(), { hint: 'Space' }),
-    c('Robot', armed ? 'Disarm' : 'Arm', 'arm', () => send({ type: 'arm', on: !armed })),
-    c('Robot', rec ? 'Stop recording' : 'Record', 'record', () => send({ type: 'record', on: !rec })),
-    c('Robot', 'Connect sim', 'simulate', () => send({ type: 'connect', target: 'sim' }), { keywords: 'simulated robot mujoco' }),
-    c('Robot', 'Connect real robot', 'link', () => send({ type: 'connect', target: 'real' }), { keywords: 'udp discovery hardware' }),
-    c('Robot', 'Claim control', 'drive', () => send({ type: 'claim', force: true }), { keywords: 'owner' }),
-    ...robotList().filter(r => r.id !== store.get('robotId')).map(r => c('Robot', `Switch to ${r.name}`, 'link', () => {
-      document.querySelector(`.robot-switch button[data-id="${r.id}"]`)?.click();
-    }, { keywords: `robot select ${r.kind || ''}` })),
-    ...(balances() ? [
-      c('Robot', 'Mode: Balance', 'target', () => send({ type: 'mode', mode: 'balance' })),
-      c('Robot', 'Mode: Wheels test (on a stand)', 'drive', () => send({ type: 'mode', mode: 'wheels_test' })),
-      c('Robot', 'Calibrate IMU', 'target', () => send({ type: 'mode', mode: 'calibrate_imu' })),
+    c(d.name || 'Robot', 'E-stop', 'octagon', () => sendEstop(), { hint: 'Space' }),
+    c(d.name || 'Robot', armed ? 'Disarm' : 'Arm', 'arm', () => send({ type: 'arm', on: !armed })),
+    c(d.name || 'Robot', rec ? 'Stop recording' : 'Record', 'record', () => send({ type: 'record', on: !rec })),
+    c(d.name || 'Robot', 'Connect sim', 'simulate', () => send({ type: 'connect', target: 'sim' }), { keywords: 'simulated robot mujoco' }),
+    c(d.name || 'Robot', 'Connect real robot', 'link', () => send({ type: 'connect', target: 'real' }), { keywords: 'udp discovery hardware' }),
+    c(d.name || 'Robot', 'Claim control', 'drive', () => send({ type: 'claim', force: true }), { keywords: 'owner' }),
+    ...(controls.includes('mode') ? [
+      c(d.name || 'Robot', 'Mode: Balance', 'target', () => send({ type: 'mode', mode: 'balance' })),
+      c(d.name || 'Robot', 'Mode: Wheels test (on a stand)', 'drive', () => send({ type: 'mode', mode: 'wheels_test' })),
     ] : []),
-    ...(store.get('robotId') === 'rover' ? TERRAINS.map(([t, l]) => c('Simulate', `Terrain: ${l}`, 'wave', () => send({ type: 'sim', action: 'terrain', name: t }), { keywords: 'ground sim' })) : []),
-    ...(isHolonomic() ? GAITS.map(([g, l], i) => c('Robot', `Gait: ${l}`, 'wave', () => send({ type: 'param_set', id: 32, name: 'gait', value: i }), { keywords: 'walk legs' })) : []),
-    c('Robot', 'Save params to robot', 'flash', () => { send({ type: 'param_save' }); store.set('saved', { ...store.get('params') }); toast('Saved to robot (NVS)'); }),
-    ...VIEWS.map((v, i) => c('Go to', `Go to ${v.name}`, v.icon, () => go(v.id), { hint: String(i + 1) })),
-    ...Object.entries(PRESETS).map(([id, p]) => c('Drive', `Speed: ${p.label}`, 'drive', () => setPreset(id), { keywords: 'preset' })),
+    c(d.name || 'Robot', 'Calibrate IMU', 'target', () => send({ type: 'mode', mode: 'calibrate_imu' })),
+    ...(controls.includes('gait') ? ['Tripod', 'Ripple', 'Wave'].map((l, i) => c(d.name || 'Robot', `Gait: ${l}`, 'wave', () => send({ type: 'param_set', name: 'gait', value: i }), { keywords: 'walk legs' })) : []),
+    c(d.name || 'Robot', 'Save params to robot', 'flash', () => { send({ type: 'param_save' }); store.set('saved', { ...store.get('params') }); toast('Saved to robot (NVS)'); }),
+    ...workspaceIds().filter(w => w !== id).map(w => c('Workspaces', `Switch to ${descriptor(w)?.name || w}`, 'robots', () => go(page, w), { keywords: `robot workspace select ${descriptor(w)?.kind || ''}` })),
+    c('Workspaces', 'All robots', 'robots', () => go('home'), { keywords: 'home picker workspaces', hint: '0' }),
+    ...PAGE_ORDER.map((p, i) => c('Go to', `Go to ${PAGES[p].name}`, PAGES[p].icon, () => go(p), { hint: String(i + 1), keywords: p })),
+    ...Object.entries(PRESETS).map(([pid, p]) => c('Drive', `Speed: ${p.label}`, 'drive', () => setPreset(pid), { keywords: 'preset' })),
     c('Drive', 'Clear odometry trail', 'reset', resetTrail),
     c('Simulate', 'Start sim', 'play', () => send({ type: 'sim', action: 'start' })),
     c('Simulate', 'Reset sim', 'reset', () => send({ type: 'sim', action: 'reset' })),
     c('Simulate', 'Push sim robot (2 N)', 'push', () => send({ type: 'sim', action: 'push', force_n: 2 })),
-    c('Simulate', 'Run LQR synthesis', 'target', () => { send({ type: 'train', kind: 'lqr', config: {} }); go('simulate'); }),
-    c('Simulate', 'Run gain search', 'sparkle', () => { send({ type: 'train', kind: 'cem_gains', config: { generations: 10 } }); go('simulate'); }),
-    c('Simulate', 'Run evaluation', 'wave', () => { send({ type: 'train', kind: 'eval', config: { episodes: 20 } }); go('simulate'); }),
-    c('Missions', 'New mission…', 'missions', () => { go('missions'); setTimeout(() => built.missions?._view.focus?.(), 0); }),
+    ...(d.sim?.terrains || []).map(t => c('Simulate', `Terrain: ${t[0].toUpperCase() + t.slice(1)}`, 'wave', () => send({ type: 'sim', action: 'terrain', name: t }), { keywords: 'ground sim' })),
+    ...(d.training?.jobs || []).map(j => c('Simulate', `Run ${j.title}`, 'sparkle', () => { send({ type: 'train', kind: j.kind, config: defaultsOf(j.config) }); go('train'); }, { keywords: `train ${j.kind}` })),
+    c('Missions', 'New mission…', 'missions', () => { go('missions'); setTimeout(() => space(id).pages.missions?.view.focus?.(), 0); }),
     c('Missions', 'Abort mission', 'stop', () => send({ type: 'mission', action: 'abort' })),
     c('Studio', 'Toggle theme', 'sun', cycleTheme, { keywords: 'dark light appearance' }),
   ];
@@ -156,15 +279,9 @@ function commands() {
 installKeyboard({
   estop: () => top.fireEstop(),
   palette: () => palette.open(),
-  go,
-  canDrive: () => current === 'live' || current === 'tune',
-  views: VIEWS.map(v => v.id),
+  go: (p) => go(p),
+  canDrive: () => !current?.home && (current?.page === 'live' || current?.page === 'tune'),
+  views: ['home', ...PAGE_ORDER],
 });
 
-show((location.hash.match(/^#\/([\w-]+)/) || [])[1] || 'live');
-// ?robot=rover against a live server: ask for that robot once, after the server says who is active
-const wantRobot = qs.get('robot');
-if (wantRobot) {
-  const off = store.on('hello', (m) => { off(); if (m.active_robot && m.active_robot !== wantRobot && !isDemo()) send({ type: 'robot', action: 'select', id: wantRobot }); });
-}
 start(handle);

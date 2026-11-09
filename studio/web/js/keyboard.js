@@ -3,7 +3,7 @@
 //   ⌘K / Ctrl+K      command palette
 //   W A S D / arrows drive (Live and Tune); A/D strafe on holonomic robots
 //   Q / E            turn left / right (all robots; the crab's only turn keys)
-//   1–6              switch view
+//   0 / 1–9          All robots / workspace pages
 import { keyDown, keyUp } from './drive.js';
 
 const DRIVE_KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyQ: 'turnLeft', KeyE: 'turnRight' };
@@ -27,8 +27,9 @@ export function installKeyboard({ estop, palette, go, canDrive, views }) {
     if (e.target?.type === 'range' && e.code.startsWith('Arrow')) return; // sliders own arrows
     const dk = DRIVE_KEYS[e.code];
     if (dk && canDrive()) { e.preventDefault(); keyDown(dk); return; }
-    if (/^Digit[1-6]$/.test(e.code) && !document.querySelector('.palette-backdrop:not([hidden])')) {
-      go(views[Number(e.code.slice(5)) - 1]);
+    if (/^Digit[0-9]$/.test(e.code) && !document.querySelector('.palette-backdrop:not([hidden])')) {
+      const v = views[Number(e.code.slice(5))];
+      if (v) go(v);
     }
   });
   addEventListener('keyup', (e) => {

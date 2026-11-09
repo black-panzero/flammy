@@ -1,5 +1,5 @@
-"""SimRobot: runs a robot simulator (FlamySim from sim_core.py, or sims/<id>.py per the manifest
-`sim:` block, protocol/SIM_INTERFACE.md) in a real-time background thread and exposes it as an FWP1
+"""SimRobot: runs a robot simulator (robots/<id>/sim/<id>_sim.py, loaded by perceptx_studio.sims from the
+manifest `sim:` block, protocol/SIM_INTERFACE.md) in a real-time background thread and exposes it as an FWP1
 UDP endpoint on 127.0.0.1:4211 (src = 4), so RobotLink — or the iPhone app, or any tool — talks to the
 sim exactly like to the real robot. Robots with joints also get JOINTS frames at JOINTS_HZ.
 """
@@ -36,8 +36,8 @@ SCENARIOS: Dict[str, Tuple[bool, Optional[float]]] = {
 
 
 def default_factory() -> Any:
-    from .sim_core import FlamySim  # lazy: the sim agent owns this module
-    return FlamySim()
+    from .sims import load_sim  # lazy; robots/flamy/sim/flamy_sim.py
+    return load_sim("flamy")()
 
 
 class SimRobot:

@@ -4,8 +4,9 @@ import { store } from '../store.js';
 import { STATE_UI, PARAM_BY_NAME } from '../data/flamy.js';
 import { send, sendEstop } from '../ws.js';
 import { menu } from './menu.js';
-import { robot, robotList, robotGlyph, cells, setActive } from '../robots.js';
-import { isDemo } from '../ws.js';
+import { robotGlyph, cells } from '../robots.js';
+import { reducedMotion } from '../frame.js';
+import { cards, descriptor, activeId, kindLabel } from '../workspace.js';
 
 export function batteryPct(mv, n = 3) {
   // Li-ion, n cells in series, rough open-circuit curve
@@ -29,34 +30,63 @@ function batteryGlyph(pct, tone) {
   return s;
 }
 
-export function topbar({ openPalette, cycleTheme }) {
-  const idMeta = h('span.id-meta');
-  const idName = h('span.id-name', 'Flamy');
-  const idBtn = h('button.identity', { 'aria-haspopup': 'menu', 'aria-label': 'Robot and connection' },
-    h('span.face-mark', faceMark()), h('span.id-text', idName, idMeta));
+const STATUS = { sim: ['Sim', 'tone-ok'], online: ['Online', 'tone-ok'], offline: ['Offline', ''] };
 
-  // robot switcher: one segment per manifest, the sim swaps behind it
-  const switcher = h('div.seg.robot-switch', { role: 'radiogroup', 'aria-label': 'Active robot' });
-  function renderSwitcher() {
-    const active = store.get('robotId');
-    replace(switcher, robotList().map(r => {
-      const off = r.sim_available === false;
-      return h('button', {
-        role: 'radio', 'aria-checked': String(r.id === active), 'aria-pressed': String(r.id === active), 'data-id': r.id,
-        title: r.id === active ? `${r.name} is active` : off ? `Switch to ${r.name} (sim not ready: ${r.sim_error || 'unavailable'})` : `Switch to ${r.name}`,
-        class: off ? 'is-unready' : null,
-        onclick: () => { if (r.id !== store.get('robotId')) selectRobot(r.id); },
-      }, robotGlyph(r.id), h('span', r.name));
-    }));
+/** Glyph tile for a workspace (robot glyph on ink). */
+export function glyphTile(id, cls = '') {
+  return h('span.glyph-tile' + (cls ? '.' + cls : ''), robotGlyph(descriptor(id)?.glyph || id));
+}
+
+export function topbar({ openPalette, cycleTheme, go }) {
+  // ---- workspace switcher: current robot glyph + name; the menu lists every workspace
+  const idMeta = h('span.id-meta');
+  const idName = h('span.id-name');
+  const idTile = h('span.id-tile');
+  const idBody = h('span.id-body', idTile, h('span.id-text', idName, idMeta));
+  const idBtn = h('button.identity', { 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': 'Workspace and connection' },
+    idBody, h('span.id-chev', icon('chevronDown')));
+
+  let shownId = null;
+  function renderIdentity(animate) {
+    const id = activeId(); if (!id) return;
+    const paint = () => { replace(idTile, glyphTile(id)); setText(idName, descriptor(id)?.name || id); shownId = id; };
+    if (!animate || !idBody.animate || shownId == null) { paint(); return; }
+    // the name and glyph morph: out with a small blur, in from below
+    const rm = reducedMotion();
+    const out = idBody.animate(rm ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, filter: 'blur(0)', transform: 'none' }, { opacity: 0, filter: 'blur(3px)', transform: 'translateY(-3px)' }],
+      { duration: 110, easing: 'ease-out', fill: 'forwards' });
+    out.onfinish = () => {
+      paint(); out.cancel();
+      idBody.animate(rm ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, filter: 'blur(3px)', transform: 'translateY(3px)' }, { opacity: 1, filter: 'blur(0)', transform: 'none' }],
+        { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+    };
   }
-  function selectRobot(id) {
-    storage.set('robot', id);
-    if (!send({ type: 'robot', action: 'select', id }) || isDemo()) { setActive(id); return; }
-    // live: the server stops the sim, swaps the robot and answers with a `robot` message
-    switcher.querySelectorAll('button').forEach(b => b.classList.toggle('is-pending', b.dataset.id === id));
-  }
-  store.on('hello', renderSwitcher);
-  store.on('robotId', (id) => { renderSwitcher(); setText(idName, robot(id)?.name || id); }, { now: true });
+  store.on('robotId', (id) => renderIdentity(shownId != null && id !== shownId), { now: true });
+  store.on('descRev', () => { if (shownId === activeId()) setText(idName, descriptor(shownId)?.name || shownId); });
+  store.on('switching', (sw) => idBtn.classList.toggle('is-pending', sw?.status === 'pending'));
+
+  idBtn.addEventListener('click', () => {
+    const link = store.get('link') || {}, id = activeId(), sw = store.get('switching');
+    const page = (location.hash.match(/^#\/[\w-]+\/([\w-]+)/) || [])[1] || 'overview';
+    menu(idBtn, [
+      { label: 'Workspaces' },
+      ...cards().map(c => {
+        const [st] = STATUS[c.status] || STATUS.offline;
+        return {
+          cls: 'ws-item', iconEl: glyphTile(c.id, c.id === id ? 'is-active' : ''), text: c.name,
+          desc: c.id === id ? `${kindLabel(c.kind)} · ${st}` : sw?.to === c.id && sw.status === 'pending' ? 'Switching…' : kindLabel(c.kind),
+          checked: c.id === id, run: () => go(page === 'home' ? 'overview' : page, c.id),
+        };
+      }),
+      { icon: 'robots', text: 'All robots', desc: 'Home', run: () => go('home') },
+      '-',
+      { label: 'Connect to' },
+      { icon: 'simulate', text: 'Simulated robot', desc: 'MuJoCo, UDP on localhost', checked: link.target === 'sim', run: () => send({ type: 'connect', target: 'sim' }) },
+      { icon: 'link', text: 'Real robot', desc: 'Wi-Fi UDP, broadcast discovery', checked: link.target === 'real' && link.transport === 'udp', run: () => send({ type: 'connect', target: 'real' }) },
+      { icon: 'phone', text: 'Via phone', desc: store.get('phone')?.connected ? 'Phone owns the robot; Studio drives through it' : 'No phone connected', checked: link.transport === 'via_phone', disabled: true },
+      { icon: 'drive', text: 'Claim control', desc: 'Take drive ownership from the phone', run: () => send({ type: 'claim', force: true }) },
+    ], { origin: 'top left', cls: 'ws-menu' });
+  });
 
   const stateChip = h('span.chip', { role: 'status', 'aria-live': 'polite' }, h('span.dot'), h('span.label', '—'));
   const faultTag = h('span.tag.danger', { hidden: true });
@@ -84,8 +114,6 @@ export function topbar({ openPalette, cycleTheme }) {
 
   const el = h('header.topbar',
     idBtn,
-    switcher,
-    h('span.top-sep'),
     h('div.top-group', stateChip, faultTag),
     h('span.top-sep'),
     h('div.top-group', batt, phone),
@@ -96,19 +124,6 @@ export function topbar({ openPalette, cycleTheme }) {
     armSw,
     estop,
   );
-
-  // connection menu
-  idBtn.addEventListener('click', () => {
-    const link = store.get('link') || {};
-    menu(idBtn, [
-      { label: 'Connect to' },
-      { icon: 'simulate', text: 'Simulated robot', desc: 'MuJoCo, UDP 127.0.0.1:4211', checked: link.target === 'sim', run: () => send({ type: 'connect', target: 'sim' }) },
-      { icon: 'link', text: 'Real robot', desc: 'Wi-Fi UDP, broadcast discovery on :4210', checked: link.target === 'real' && link.transport === 'udp', run: () => send({ type: 'connect', target: 'real' }) },
-      { icon: 'phone', text: 'Via phone', desc: store.get('phone')?.connected ? 'Phone owns the robot; Studio drives through it' : 'No phone connected', checked: link.transport === 'via_phone', disabled: true },
-      '-',
-      { icon: 'drive', text: 'Claim control', desc: 'Take drive ownership from the phone', run: () => send({ type: 'claim', force: true }) },
-    ], { origin: 'top left' });
-  });
 
   // ------- live bindings
   function renderLink() {
@@ -161,5 +176,5 @@ export function topbar({ openPalette, cycleTheme }) {
   store.on('theme', (t) => replace(themeBtn, icon(t === 'dark' ? 'moon' : t === 'light' ? 'sun' : 'auto')), { now: true });
   store.on('theme', (t) => themeBtn.setAttribute('title', `Theme: ${t === 'system' ? 'match system' : t}`), { now: true });
 
-  return { el, fireEstop };
+  return { el, fireEstop, anchor: idBtn };
 }

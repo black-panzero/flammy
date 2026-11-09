@@ -31,7 +31,7 @@ Source of truth: `robots/flamy/robot.yaml`.
 | Source | What we take | Where |
 |---|---|---|
 | User's reference deck (Eric Wang, ESP32 balancer) | Modified complementary filter (accel weight by ‖a‖≈1 g), PID tuning procedure, mass placement | firmware `imu`, Studio Tune guide |
-| User's Fritzing schematic (Due + A4988 + MPU-6050 + BT) | Stepper drive topology, battery divider, sleep/enable wiring → remapped to ESP32 pins | firmware, `docs/WIRING.md` |
+| User's Fritzing schematic (Due + A4988 + MPU-6050 + BT) | Stepper drive topology, battery divider, sleep/enable wiring → remapped to ESP32 pins | firmware, `robots/flamy/docs/WIRING.md` |
 | **FastAccelStepper** (gin66, MIT) | Hardware step generation on all ESP32s; `moveByAcceleration()` built for balancing robots | firmware stepper backend |
 | **NimBLE-Arduino** (h2zero, Apache-2.0) | Lean BLE stack for ESP32/S3/C3/C6 | firmware BLE link |
 | **Intel OpenBot** (MIT) | Phone-as-brain split, phone ⇄ MCU command/telemetry pattern, drive-to-collect-data idea; TFLite → Apple Vision/Core ML | iOS Brain, Studio datasets |
@@ -77,14 +77,17 @@ Perceptx/
 │   ├── meshes/               STL per link (URDF/MJCF/Gazebo)
 │   ├── urdf/                 flamy.urdf (+ .xacro) with CAD-derived inertias
 │   ├── mjcf/                 flamy.xml + scene.xml (MuJoCo)
+│   ├── sim/                  flamy_sim.py (virtual firmware, MuJoCo)
+│   ├── training/             jobs.py, LQR synthesis, gain search, eval scripts, results
+│   ├── docs/                 ASSEMBLY.md, WIRING.md, BRINGUP.md
 │   └── firmware/             PlatformIO project, envs: esp32dev, esp32s3, esp32c3, esp32s2
 ├── studio/
 │   ├── perceptx_studio/      server, protocol, link, sim_robot (MuJoCo), trainer, recorder
 │   └── web/                  Mission Control (vanilla ES modules, zero dependencies)
-├── training/                 LQR synthesis, gain search, eval scripts, results
+├── robots/rover, crab/       same package layout (see docs/WORKSPACES.md)
 ├── ros2/                     flamy_description, flamy_bridge, flamy_gazebo (Humble + Gazebo Sim 6)
 ├── mobile/ios/Flamy/         SwiftUI app + XcodeGen project.yml
-└── docs/                     DESIGN.md, WIRING.md, ASSEMBLY.md, BRINGUP.md
+└── docs/                     DESIGN.md, WORKSPACES.md (per-robot docs moved into robots/<id>/docs/)
 ```
 
 ## 5. Milestones & acceptance
@@ -140,8 +143,10 @@ large repo clones during this build. Freeing `~/.npm` (2.4 GB cache) would unblo
 | M6 More robots | sim ✅, hardware planned | Manifests + MuJoCo sims for Rover and Crab; see the rows below |
 | M6a Rover platform integration | ✅ in sim | `--robot rover` / top-bar switcher; manifest params (ids 32–37) in Tune; JOINTS relayed at 20 Hz → live side-view bogie schematic; terrain selector (flat/rough/rocks/ramp). E2E: armed → ACTIVE, 0.25 m/s for 2 s moves ~0.48 m, 12 joints relayed. Firmware: planned (pin plan in manifest only). STATE has no roll, so Live shows roll "n/a" |
 | M6b Crab platform integration | ✅ in sim | `--robot crab`; DRIVE3 strafe (stick x / A-D = vy, Q/E turn); gait selector (param 32); JOINTS → top-down leg FK diagram with stance/swing + support polygon. E2E: ACTIVE, vy 0.12 m/s for 2 s strafes ~0.17 m, 18 joints relayed. Firmware: planned |
+| W1 Workspace core | ✅ backend | `workspace.py` (`Workspace`: WorkspaceCard / WorkspaceDescriptor from manifest + package files); `workspace` / `workspace_switch` / `setup` / `firmware` messages; switch flow (refuse while armed, confirm while a job runs, ordered teardown/restore, phone + places kept); `session.json` reopens the last workspace (`--robot` overrides); per-robot data dirs + one-time migration of old `studio/data`; `/robots/<id>/{ui,docs,cad/renders}/` whitelist. `test_workspaces` (11 tests). Web UI (Home picker, `#/<robot>/<page>`) by the frontend track |
+| W2 Robot packages | ✅ | Sims moved to `robots/<id>/sim/<id>_sim.py` (manifest `sim: {file, class, mjcf}`, loaded by path; old import paths are shims); training moved to `robots/<id>/training/` with `jobs.py` (Flamy lqr/cem_gains/eval, Rover eval/terrain_sweep, Crab eval/gait_search); per-robot `docs/{ASSEMBLY,WIRING,BRINGUP}.md` (every setup doc resolves). A fake 4th package in a temp repo shows up as a workspace with no Studio change. Re-run evals match the committed results |
 
-Tuned defaults (from `training/results/tuned_params.json`, now in every param table): kp_pitch 1.4066,
+Tuned defaults (from `robots/flamy/training/results/tuned_params.json`, now in every param table): kp_pitch 1.4066,
 kd_pitch 0.0558, kp_speed 0.0183, ki_speed 0.0014, comp_alpha 0.9938, kp_yaw 0.19 (range capped at 1:
 above ~0.8 it limit-cycles), max_speed_mm_s 900 (wheel headroom for catching pushes; apps cap commanded speed at 0.6 m/s).
 

@@ -20,8 +20,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--robot-addr", default="auto",
                     help="real robot at startup: ip[:port] | auto (broadcast discovery) | none")
     ap.add_argument("--sim", action="store_true", help="start the MuJoCo sim robot and connect to it")
-    ap.add_argument("--robot", default="flamy", metavar="ID",
-                    help="active robot: flamy | rover | crab (any robots/<id>/robot.yaml); switchable from the UI")
+    ap.add_argument("--robot", default=None, metavar="ID",
+                    help="workspace to open: any robots/<id>/robot.yaml (flamy | rover | crab ...); default: the "
+                         "one open last (data/workspaces/*/session.json), else the first; switchable from the UI")
     ap.add_argument("--web-dir", type=Path, default=STUDIO_DIR / "web")
     ap.add_argument("--data-dir", type=Path, default=STUDIO_DIR / "data")
     ap.add_argument("--robot-port", type=int, default=4210)

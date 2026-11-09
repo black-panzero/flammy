@@ -7,6 +7,11 @@ const P = {
   simulate: '<path d="M10 2.75 16.5 6.5v7L10 17.25 3.5 13.5v-7z"/><path d="M3.8 6.7 10 10.2l6.2-3.5M10 10.2v6.8"/>',
   builder: '<path d="M11.9 3.4a3.6 3.6 0 0 0-4.4 4.6L3 12.5a1.8 1.8 0 0 0 2.5 2.5L10 10.5a3.6 3.6 0 0 0 4.6-4.4l-2.3 2.3-2.2-.5-.5-2.2z"/>',
   logs: '<path d="M7 5h9.5M7 10h9.5M7 15h6"/><path d="M3.5 5h.01M3.5 10h.01M3.5 15h.01" stroke-width="2"/>',
+  overview: '<rect x="3" y="3" width="6" height="7.5" rx="1.75"/><rect x="11" y="3" width="6" height="4.5" rx="1.75"/><rect x="3" y="12.5" width="6" height="4.5" rx="1.75"/><rect x="11" y="9.5" width="6" height="7.5" rx="1.75"/>',
+  setup: '<path d="M8.5 5.5h8M8.5 10h8M8.5 14.5h8"/><path d="m3 5.5 1.25 1.25L6.5 4.5M3 10l1.25 1.25L6.5 9"/><circle cx="4.5" cy="14.5" r="1.4"/>',
+  robots: '<rect x="3" y="3" width="5.75" height="5.75" rx="1.75"/><rect x="11.25" y="3" width="5.75" height="5.75" rx="1.75"/><rect x="3" y="11.25" width="5.75" height="5.75" rx="1.75"/><path d="M14.1 11.75v4.75M11.75 14.1h4.75"/>',
+  folder: '<path d="M2.75 6a1.75 1.75 0 0 1 1.75-1.75h3.2l1.6 1.75h6.2A1.75 1.75 0 0 1 17.25 7.75v6.75a1.75 1.75 0 0 1-1.75 1.75h-11A1.75 1.75 0 0 1 2.75 14.5z"/>',
+  arrowRight: '<path d="M4 10h11.5M11 5.5l4.5 4.5-4.5 4.5"/>',
   // ui
   search: '<circle cx="9" cy="9" r="5.25"/><path d="m13 13 3.75 3.75"/>',
   command: '<path d="M7 7h6v6H7z"/><path d="M7 7V5.5A2 2 0 1 0 5 7.5h2M13 7V5.5A2 2 0 1 1 15 7.5h-2M7 13v1.5A2 2 0 1 1 5 12.5h2M13 13v1.5a2 2 0 1 0 2-2h-2"/>',

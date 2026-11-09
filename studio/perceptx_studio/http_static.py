@@ -26,18 +26,36 @@ MIME = {
     ".jpeg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon", ".wasm": "application/wasm",
     ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".stl": "model/stl",
     ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".xml": "application/xml",
-    ".map": "application/json", ".txt": "text/plain",
+    ".map": "application/json", ".txt": "text/plain", ".md": "text/markdown",
 }
+TEXT_TYPES = ("text/", "application/json", "image/svg+xml", "application/xml")
+
+
+def content_type(suffix: str) -> str:
+    ctype = MIME.get(suffix.lower(), "application/octet-stream")
+    return ctype + "; charset=utf-8" if ctype.startswith(TEXT_TYPES) else ctype
 
 
 ASSET_PREFIX = "/assets/robots/"
 ASSET_EXT = (".png", ".jpg", ".jpeg", ".webp", ".svg")
+ROBOT_PREFIX = "/robots/"
+# robot package folders served at /robots/<id>/<folder>/<file> and the file types allowed in each
+# (WORKSPACE_CONTRACT.md "HTTP"); nothing else under robots/ is reachable.
+ROBOT_SERVED = {
+    ("ui",): (".js", ".mjs", ".css", ".svg", ".json"),
+    ("docs",): (".md",) + ASSET_EXT,
+    ("cad", "renders"): ASSET_EXT,
+}
 
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME}
     ws_port = 8765
     robots_dir: Optional[Path] = None
+
+    def guess_type(self, path) -> str:  # web UI files: same MIME table, utf-8 for text
+        return content_type(Path(str(path)).suffix) if Path(str(path)).suffix.lower() in MIME \
+            else super().guess_type(path)
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, must-revalidate")
@@ -57,8 +75,10 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/config":
             body = json.dumps({"ws_port": self.ws_port, "ws_ui": f"/ui", "ws_phone": "/phone"}).encode()
             return self._send_bytes(body, "application/json")
-        if path.startswith(ASSET_PREFIX):
-            return self._robot_asset(path[len(ASSET_PREFIX):])
+        if path.startswith(ASSET_PREFIX):  # legacy alias: /assets/robots/<id>/cad/renders/<file>
+            return self._robot_file(path[len(ASSET_PREFIX):], only=("cad", "renders"))
+        if path.startswith(ROBOT_PREFIX):
+            return self._robot_file(path[len(ROBOT_PREFIX):])
         if path in ("/", "/index.html") and not (Path(self.directory) / "index.html").exists():
             return self._send_bytes(PLACEHOLDER.replace("WSPORT", str(self.ws_port)).encode(),
                                     "text/html; charset=utf-8")
@@ -66,18 +86,34 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
 
     do_HEAD = do_GET
 
-    def _robot_asset(self, rel: str) -> None:
-        """/assets/robots/<id>/cad/renders/<file>: CAD renders only, never anything else in robots/."""
+    def _robot_file(self, rel: str, only: Optional[tuple] = None) -> None:
+        """<id>/<folder...>/<file> from a robot package: whitelisted folders and extensions only, no hidden
+        segments, no traversal (checked on the decoded path and again after resolving symlinks)."""
         from urllib.parse import unquote
         parts = unquote(rel).split("/")
-        ok = (self.robots_dir is not None and len(parts) == 4 and parts[1:3] == ["cad", "renders"]
-              and all(p and not p.startswith(".") and "\\" not in p for p in parts)
-              and Path(parts[3]).suffix.lower() in ASSET_EXT)
-        f = (self.robots_dir / parts[0] / "cad" / "renders" / parts[3]).resolve() if ok else None
-        if not ok or not f.is_file() or self.robots_dir.resolve() not in f.parents:
+        f = None
+        if (self.robots_dir is not None and len(parts) >= 3
+                and all(p and p not in (".", "..") and not p.startswith(".") and "\\" not in p and "\0" not in p
+                        for p in parts)
+                and (self.robots_dir / parts[0] / "robot.yaml").is_file()):
+            for folder, exts in ROBOT_SERVED.items():
+                if only is not None and folder != only:
+                    continue
+                n = len(folder)
+                sub = parts[1:]
+                if tuple(sub[:n]) != folder or len(sub) < n + 1 or Path(sub[-1]).suffix.lower() not in exts:
+                    continue
+                if only is not None and len(sub) != n + 1:  # the alias never had subfolders
+                    continue
+                base = (self.robots_dir / parts[0]).joinpath(*folder).resolve()
+                cand = base.joinpath(*sub[n:]).resolve()
+                if base in cand.parents and cand.is_file():
+                    f = cand
+                break
+        if f is None:
             self.send_error(404, "not found")
             return
-        self._send_bytes(f.read_bytes(), MIME.get(f.suffix.lower(), "application/octet-stream"))
+        self._send_bytes(f.read_bytes(), content_type(f.suffix))
 
     def log_message(self, fmt: str, *args) -> None:
         log.debug("http %s", fmt % args)

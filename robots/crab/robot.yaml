@@ -85,7 +85,30 @@ firmware:
     esp32s3: {pio_env: crab_esp32s3, i2c_sda: 8, i2c_scl: 9, servo_uart_tx: 17, servo_uart_rx: 18, servo_baud: 1000000, vbat_adc: 1, led: 48}
   servo_ids: "leg*3 + joint + 1  (1..18)"
 
-sim:
-  module: perceptx_studio.sims.crab
+sim:                            # robot package files (paths relative to robots/crab/)
+  file: sim/crab_sim.py
   class: CrabSim
-  mjcf: robots/crab/mjcf/scene.xml
+  mjcf: mjcf/scene.xml
+
+workspace:
+  accent_glyph: crab
+  live:
+    instrument: ui/instrument.js          # top-down leg diagram
+    controls: [drive, strafe, gait]
+  setup:
+    - {id: print,  title: Print shell, coxa brackets, femurs, tibias, doc: docs/ASSEMBLY.md}
+    - {id: ids,    title: Set servo IDs 1-18 on the bus,         doc: docs/WIRING.md}
+    - {id: wire,   title: Wire the servo bus and power branches, doc: docs/WIRING.md}
+    - {id: flash,  title: Flash firmware,                        action: firmware.upload}
+    - {id: zero,   title: Zero all 18 servos (legs straight),    doc: docs/BRINGUP.md}
+    - {id: imu,    title: Calibrate the IMU,                     action: mode.calibrate_imu}
+    - {id: stand,  title: First stand-up (supported),            doc: docs/BRINGUP.md}
+    - {id: phone,  title: Mount the iPhone cradle and pair,      doc: docs/BRINGUP.md}
+  firmware: {project: firmware, envs: [crab_esp32s3], default_env: crab_esp32s3, monitor_baud: 115200}
+  training: {module: training/jobs.py}
+  tune:
+    groups:
+      - {title: Gait,   params: [gait, step_height_mm, stride_mm, body_height_mm, cycle_s]}
+      - {title: Limits, params: [max_speed_mm_s, max_turn_mrad_s, cmd_timeout_ms]}
+  missions: {skills: [go_to, check_place, come_here, follow, sidestep, patrol]}
+  sim: {scenarios: [default], terrains: [flat, rough, rocks, ramp]}

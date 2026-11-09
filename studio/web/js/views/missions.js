@@ -2,8 +2,13 @@ import { h, setText, replace, timeAgo } from '../ui.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { send } from '../ws.js';
+import { human } from './common.js';
 
-const SUGGESTIONS = ['Check if the front door is open', 'Go to the kitchen', 'Is the living room window closed?', 'Come back to the charging dock', 'Look around and tell me what you see'];
+const SKILLS = {
+  go_to: ['Go to', 'Go to the kitchen'], check_place: ['Check a place', 'Check if the front door is open'], come_here: ['Come here', 'Come back to me'],
+  follow: ['Follow', 'Follow me'], turn_around: ['Turn around', 'Turn around and look behind you'], patrol: ['Patrol', 'Patrol the hallway and come back'],
+  explore: ['Explore', 'Explore the living room'], sidestep: ['Sidestep', 'Sidestep along the sofa to the window'],
+};
 const STATUS = { queued: ['Queued', ''], running: ['Running', 'ember'], done: ['Done', 'ok'], failed: ['Failed', 'danger'], aborted: ['Aborted', ''] };
 
 function stepGlyph(status) {
@@ -20,16 +25,21 @@ function stepGlyph(status) {
   return s;
 }
 
-export function missionsView() {
+export function missionsView(ws) {
+  const id = ws.id, D = ws.desc() || {};
+  const skills = D.missions?.skills || [];
   // ---------- composer ----------
-  const input = h('input.field.ask-input', { type: 'text', placeholder: 'Ask Flamy to do something, like “Check if the front door is open”', 'aria-label': 'Mission', maxlength: 200 });
+  const input = h('input.field.ask-input', { type: 'text', placeholder: `Ask ${D.name || 'the robot'} to do something, like “${(SKILLS[skills[1]] || SKILLS.check_place)[1]}”`, 'aria-label': 'Mission', maxlength: 200 });
   const go = h('button.btn.btn-primary.btn-lg', { type: 'submit' }, 'Send');
   const route = h('span.faint');
-  store.on('phone', (p) => setText(route, p?.connected ? 'Runs on the phone brain (vision + plan)' : 'No phone: Studio planner, no camera'), { now: true });
+  store.on('phone', (p) => setText(route, p?.connected ? 'Runs on the phone brain' : 'No phone: Studio planner, no camera'), { now: true });
   const form = h('form.ask', { onsubmit: (e) => { e.preventDefault(); start(input.value); } },
     h('div.ask-row', icon('missions'), input, go),
     h('div.ask-foot',
-      h('div.chips', SUGGESTIONS.map(s => h('button.suggest', { type: 'button', onclick: () => { input.value = s; start(s); } }, s))),
+      h('div.chips', { role: 'group', 'aria-label': `${D.name} skills` }, skills.map(k => {
+        const [label, example] = SKILLS[k] || [human(k), human(k)];
+        return h('button.suggest', { type: 'button', title: `Try: “${example}”`, onclick: () => { input.value = example; input.focus(); } }, label);
+      })),
       route));
   function start(text) {
     text = text.trim(); if (!text) { input.focus(); return; }
@@ -41,12 +51,12 @@ export function missionsView() {
   const active = h('section.card.active-mission');
   // ---------- history ----------
   const history = h('div.history');
-  store.on('missions', render, { now: true });
+  ws.on('missions', (all) => render(all.filter(m => (m.robot || id) === id)), { now: true });
 
   function render(list) {
     const cur = list.find(m => m.status === 'running' || m.status === 'queued') || list[0];
     if (!cur) {
-      replace(active, h('div.empty', icon('missions'), h('strong', 'No missions yet'), h('p', 'Type a task above. Flamy plans the steps, drives there, looks, and reports back with a photo.')));
+      replace(active, h('div.empty', icon('missions'), h('strong', 'No missions yet'), h('p', `Type a task above. ${D.name} plans the steps, goes there, looks, and reports back.`)));
     } else {
       const [label, tone] = STATUS[cur.status] || [cur.status, ''];
       const isLive = cur.status === 'running';
@@ -55,7 +65,7 @@ export function missionsView() {
           isLive ? h('button.btn.btn-sm', { onclick: () => send({ type: 'mission', action: 'abort', id: cur.id }) }, icon('stop'), 'Abort') : null),
         h('div.card-body.am-body',
           h('ol.timeline', (cur.steps || []).map(st => h('li.tl-step.st-' + st.status, stepGlyph(st.status), h('span', st.label), st.status === 'running' ? h('span.faint', 'in progress') : null))),
-          cur.report ? reportCard(cur, true) : h('div.report-wait', h('span.faint', isLive ? 'The report appears here when Flamy is done.' : 'No report.'))));
+          cur.report ? reportCard(cur, true) : h('div.report-wait', h('span.faint', isLive ? `The report appears here when ${D.name} is done.` : 'No report.'))));
     }
     const past = list.filter(m => m !== cur);
     if (!past.length) replace(history, h('p.faint.history-empty', 'Finished missions and their photo evidence collect here.'));
@@ -67,7 +77,7 @@ export function missionsView() {
     const [label, tone] = STATUS[m.status] || [m.status, ''];
     const conf = r.confidence != null ? Math.round(r.confidence * 100) : null;
     return h('article' + (inline ? '.report.inline' : '.card.report'),
-      r.image_b64 ? h('img.report-img', { src: 'data:image/jpeg;base64,' + r.image_b64, alt: `Photo from mission: ${m.title}` }) : h('div.report-img.no-img', icon('camera'), h('span', 'No photo')),
+      r.image_b64 ? h('img.report-img', { src: 'data:image/jpeg;base64,' + r.image_b64, alt: `Photo from mission: ${m.title}` }) : inline ? null : h('div.report-img.no-img', icon('camera'), h('span', 'No photo')),
       h('div.report-text',
         inline ? null : h('div.report-meta', h('span.tag' + (tone ? '.' + tone : ''), label), h('span.faint', m.t ? timeAgo(m.t) : '')),
         inline ? null : h('h3', m.title),
@@ -87,7 +97,7 @@ export function missionsView() {
   } }, newName, h('button.btn', { type: 'submit' }, icon('plus'), 'Save here'));
 
   store.on('places', (places) => {
-    if (!places.length) { replace(placeList, h('li.empty', icon('pin'), h('strong', 'No places'), h('p', 'Drive Flamy somewhere and save the spot to send it there later.'))); return; }
+    if (!places.length) { replace(placeList, h('li.empty', icon('pin'), h('strong', 'No places'), h('p', 'Drive somewhere and save the spot to send any robot there later.'))); return; }
     replace(placeList, places.map(p => placeRow(p)));
   }, { now: true });
 
@@ -97,7 +107,7 @@ export function missionsView() {
       icon('pin'),
       h('div.place-main', name, h('span.faint.num', `${p.x.toFixed(2)}, ${p.y.toFixed(2)} m`)),
       h('div.place-actions',
-        h('button.btn.btn-sm.btn-quiet', { onclick: () => start(`Go to ${p.name}`), title: `Send Flamy to ${p.name}` }, 'Go'),
+        h('button.btn.btn-sm.btn-quiet', { onclick: () => start(`Go to ${p.name}`), title: `Send ${D.name} to ${p.name}` }, 'Go'),
         h('button.btn.btn-icon.btn-sm.btn-quiet', { 'aria-label': `Rename ${p.name}`, onclick: rename }, icon('pencil')),
         h('button.btn.btn-icon.btn-sm.btn-danger-quiet', { 'aria-label': `Delete ${p.name}`, onclick: () => send({ type: 'place', action: 'delete', id: p.id, name: p.name }) }, icon('trash'))));
     function rename() {
@@ -115,11 +125,11 @@ export function missionsView() {
   }
 
   const placesCard = h('section.card.places-card',
-    h('div.card-head', h('h2', 'Places'), h('span.sub', 'ARKit + odometry')),
+    h('div.card-head', h('h2', 'Places'), h('span.sub', 'Shared by all robots')),
     h('div.card-body', addForm, placeList));
 
   const root = h('div.view-inner.missions',
-    h('div.view-head', h('div.titles', h('h1', 'Missions'), h('p.muted', 'Tell Flamy what to do in plain words.'))),
+    h('div.view-head', h('div.titles', h('h1', 'Missions'), h('p.muted', `Tell ${D.name} what to do in plain words. It can use the skills below.`))),
     form,
     h('div.missions-grid',
       h('div.missions-main', active, h('h2.section-title', 'History'), history),

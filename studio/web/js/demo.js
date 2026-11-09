@@ -3,6 +3,7 @@
 // Physics: planar inverted pendulum on wheels, driven by the exact firmware control law.
 import { PARAMS, FLAMY } from './data/flamy.js';
 import { createRover, createCrab, TOYS } from './demo_toys.js';
+import { buildDescriptor, cardFrom, DEMO, JOBS, demoJobResult } from './data/workspaces.js';
 
 const G = 9.81, DT = 0.005, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 // The toy plant is stiffer than the real robot, so the speed-loop gains are scaled to keep
@@ -35,6 +36,11 @@ const LOG_LINES = {
   ],
 };
 
+const TOY_LINES = {
+  rover: [[1, 'IMU ok · MPU-6050 @0x68'], [0, 'ch lff 412 mm/s · lfr 405 mm/s'], [0, 'yaw loop err 0.02 rad/s'], [1, 'owner → studio (src 2)'], [2, 'ch rrf current high 1.4 A'], [0, 'bogie lf +6.1° rf +4.8°']],
+  crab: [[1, 'servo bus ok · 18/18 answered'], [0, 'gait tripod phase 0.42'], [0, 'leg3 femur load 0.61 N·m'], [1, 'owner → studio (src 2)'], [2, 'servo 11 temp 52 °C'], [0, 'IK solve 0.21 ms']],
+};
+
 export function createDemo(emit, { phone: withPhone = true, robot: initialRobot = 'flamy', autoArm = true, terrain = null } = {}) {
   const P = Object.fromEntries(PARAMS.map(p => [p.name, p.default]));
   const saved = { ...P };
@@ -52,7 +58,7 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
   let lastFrame = null;
 
   const nowS = () => Date.now() / 1000;
-  const log = (level, source, text, t = nowS()) => emit({ type: 'log', level, source, text, t });
+  const log = (level, source, text, t = nowS(), robot = active) => emit({ type: 'log', level, source, text, t, robot });
 
   // ---------- physics ----------
   function L() { return 0.25 + (s.phoneMass - 174) * 0.0006; }
@@ -312,7 +318,7 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
 
   function emitMission() {
     const m = mission;
-    emit({ type: 'mission', id: m.id, title: m.title, status: m.status, steps: m.steps.map(x => ({ ...x })), report: m.report });
+    emit({ type: 'mission', id: m.id, title: m.title, status: m.status, steps: m.steps.map(x => ({ ...x })), report: m.report, robot: 'flamy' });
   }
 
   function phoneStatus(brain) {
@@ -324,37 +330,56 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     drawCamera();
     const img = cam.toDataURL('image/jpeg', 0.6).split(',')[1];
     const t = nowS();
-    emit({ type: 'mission', id: 'm1', t: t - 5400, title: 'Is the kitchen light on?', status: 'done',
+    emit({ type: 'mission', robot: 'flamy', id: 'm1', t: t - 5400, title: 'Is the kitchen light on?', status: 'done',
       steps: [{ label: 'Understand request', status: 'done' }, { label: 'Go to Kitchen', status: 'done' }, { label: 'Look and take a photo', status: 'done' }, { label: 'Analyze photo', status: 'done' }, { label: 'Report', status: 'done' }],
       report: { text: 'The kitchen light is off. The room is dim and empty.', verdict: 'Off', confidence: 0.88, image_b64: img } });
-    emit({ type: 'mission', id: 'm2', t: t - 1900, title: 'Go to the charging dock', status: 'failed',
+    emit({ type: 'mission', robot: 'flamy', id: 'm2', t: t - 1900, title: 'Go to the charging dock', status: 'failed',
       steps: [{ label: 'Understand request', status: 'done' }, { label: 'Go to Charging dock', status: 'failed' }, { label: 'Report', status: 'queued' }],
       report: { text: 'Lost ARKit tracking near the hallway rug. Stopped and waited for help.', verdict: 'Stopped', confidence: 0.64 } });
-    emit({ type: 'mission', id: 'm3', t: t - 600, title: 'Check the living room window', status: 'done',
+    emit({ type: 'mission', robot: 'flamy', id: 'm3', t: t - 600, title: 'Check the living room window', status: 'done',
       steps: [{ label: 'Understand request', status: 'done' }, { label: 'Go to Living room window', status: 'done' }, { label: 'Look and take a photo', status: 'done' }, { label: 'Analyze photo', status: 'done' }, { label: 'Report', status: 'done' }],
       report: { text: 'The window is closed and latched.', verdict: 'Closed', confidence: 0.94, image_b64: img } });
   }
 
   // ---------- training jobs ----------
+  const history = { flamy: DEMO.flamy.trainHistory.map(j => ({ ...j })), rover: DEMO.rover.trainHistory.map(j => ({ ...j })), crab: DEMO.crab.trainHistory.map(j => ({ ...j })) };
+  const running = {};   // robot -> job id
   function runJob(kind, config = {}) {
+    const robot = active;
+    if (!(JOBS[robot] || []).some(j => j.kind === kind)) { log(3, 'studio', `train: ${manifest(robot).name} has no job "${kind}"`); return; }
     const id = 'j' + (++jobSeq);
-    const total = kind === 'cem_gains' ? 40 : kind === 'eval' ? 20 : 12;
+    const total = kind === 'cem_gains' || kind === 'gait_search' ? 40 : kind === 'eval' ? 20 : kind === 'terrain_sweep' ? 30 : 12;
     let i = 0;
-    const base = { type: 'train', job_id: id, kind, config, t: nowS() };
+    const base = { type: 'train', job_id: id, kind, config, t: nowS(), robot };
+    running[robot] = id;
     emit({ ...base, status: 'running', progress: 0, metrics: {} });
     log(1, 'studio', `train ${kind} started (${id})`);
     const iv = setInterval(() => {
       i++;
       const p = i / total;
-      const metrics = kind === 'cem_gains'
-        ? { generation: Math.ceil(i / 4), best_cost: +(3.2 * Math.exp(-p * 2.4) + 0.41 + Math.random() * 0.03).toFixed(3), population: 32 }
-        : kind === 'eval' ? { episodes: i, falls: i > 14 ? 1 : 0 } : { iteration: i, riccati_residual: +(Math.exp(-i) * 10).toExponential(2) };
+      const metrics = kind === 'cem_gains' || kind === 'gait_search'
+        ? { generation: Math.ceil(i / 5), best_score: +(0.25 + 0.45 * (1 - Math.exp(-p * 2.6)) + Math.random() * 0.02).toFixed(3) }
+        : kind === 'eval' ? { episode: Math.ceil(p * (config.episodes || 20)) }
+        : kind === 'terrain_sweep' ? { terrain: ['flat', 'rough', 'rocks', 'step', 'ramp'][Math.min(4, Math.floor(p * 5))] }
+        : { iteration: i, riccati_residual: +(Math.exp(-i) * 10).toExponential(2) };
       if (i < total) { emit({ ...base, status: 'running', progress: +p.toFixed(3), metrics }); return; }
       clearInterval(iv);
-      emit({ ...base, status: 'done', progress: 1, metrics, result: jobResult(kind) });
+      if (running[robot] !== id) return;
+      delete running[robot];
+      const result = robot === 'flamy' ? jobResult(kind) : demoJobResult(robot, kind, config);
+      history[robot].push({ job_id: id, kind, status: 'done', t: base.t, config, result });
+      emit({ ...base, status: 'done', progress: 1, metrics, result });
       log(1, 'studio', `train ${kind} done (${id})`);
     }, kind === 'lqr' ? 220 : 250);
+    jobTimers[id] = iv;
     timers.push(iv);
+  }
+  const jobTimers = {};
+  function stopJob(robot) {
+    const id = running[robot]; if (!id) return;
+    clearInterval(jobTimers[id]); delete running[robot];
+    emit({ type: 'train', job_id: id, status: 'aborted', robot });
+    log(2, 'studio', `train ${id} stopped (workspace switched)`);
   }
 
   function jobResult(kind) {
@@ -369,14 +394,6 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       score: 0.412, push_recovery_n: 3.4, settle_s: 0.62,
     };
     return { settle_s: +(0.7 + Math.random() * 0.1).toFixed(2), max_tilt_deg: +(9 + Math.random()).toFixed(1), push_recovery_n: 2.8, track_rmse_mm_s: 21.4, falls: 1, episodes: 20 };
-  }
-
-  function seedJobs() {
-    const t = nowS();
-    emit({ type: 'train', job_id: 'j1', kind: 'lqr', status: 'done', progress: 1, t: t - 7200, config: { phone_mass_g: 174 }, metrics: { iteration: 12 }, result: jobResult('lqr') });
-    emit({ type: 'train', job_id: 'j2', kind: 'eval', status: 'done', progress: 1, t: t - 6900, config: { episodes: 20, gains: 'defaults' }, metrics: { episodes: 20, falls: 2 },
-      result: { settle_s: 0.81, max_tilt_deg: 11.2, push_recovery_n: 2.2, track_rmse_mm_s: 27.9, falls: 2, episodes: 20 } });
-    emit({ type: 'train', job_id: 'j3', kind: 'cem_gains', status: 'done', progress: 1, t: t - 3600, config: { generations: 10, population: 32 }, metrics: { generation: 10, best_cost: 0.412 }, result: jobResult('cem_gains') });
   }
 
   // ---------- conversation loop ----------
@@ -431,15 +448,63 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
         if (m.action === 'push') { log(1, 'studio', `push ${Number(m.force_n ?? 2).toFixed(1)} N · 0.2 s`); return true; }
         return false;
       case 'mission':
-        if (m.action === 'start') emit({ type: 'mission', id: 'm' + (++missionSeq), title: m.text, status: 'failed', steps: [],
-          report: { text: `Missions run on Flamy's brain; ${manifest(active).name} has no mission skills yet.`, verdict: 'Not supported', confidence: 1 } });
+        if (m.action === 'start' && m.text) toyMission(m.text);
         return true;
       default: return false;
     }
   }
 
+  // a scripted mission for the toys: the same step / report messages, no camera photo
+  function toyMission(text) {
+    const robot = active, id = 'm' + (++missionSeq);
+    const place = places.find(p => text.toLowerCase().includes(p.name.toLowerCase())) || places[0];
+    const verb = robot === 'crab' && /side|strafe/.test(text.toLowerCase()) ? 'Sidestep to' : 'Go to';
+    const steps = [{ label: 'Understand request', status: 'done' }, { label: `${verb} ${place.name}`, status: 'running' }, { label: 'Report', status: 'queued' }];
+    const out = (status, report) => emit({ type: 'mission', id, title: text, status, steps: steps.map(x => ({ ...x })), report, robot });
+    out('running', null);
+    later(2600, () => { steps[1].status = 'done'; steps[2].status = 'running'; out('running', null); });
+    later(3600, () => { steps[2].status = 'done'; out('done', { text: `${manifest(robot).name} reached ${place.name}.`, verdict: 'Arrived', confidence: 0.9 }); });
+  }
+
+  // ---------- workspaces ----------
+  const setup = Object.fromEntries(['flamy', 'rover', 'crab'].map(id => [id, { ...DEMO[id].setupDone }]));
+  const lastSession = Object.fromEntries(['flamy', 'rover', 'crab'].map(id => [id, DEMO[id].lastSession]));
+  function descriptorFor(id) {
+    const m = { ...manifest(id), params_schema: schemaOf(id), sim_available: true, sim_error: null };
+    return buildDescriptor(m, { status: id === active ? (s.simRunning ? 'sim' : 'offline') : 'offline', setupDone: setup[id], trainHistory: history[id], missionHistory: DEMO[id].missionHistory, lastAddr: DEMO[id].lastAddr });
+  }
+  const cardsMsg = () => ['flamy', 'rover', 'crab'].map(id => cardFrom(descriptorFor(id), { status: id === active ? 'sim' : 'offline', lastSession: lastSession[id] }));
+  function emitWorkspace() { emit({ type: 'workspace', ...descriptorFor(active) }); }
+  function emitSetup(id = active) {
+    const d = descriptorFor(id);
+    emit({ type: 'setup', robot: id, steps: d.setup.steps, progress: d.setup.progress });
+  }
+  function isArmed() {
+    if (toy) return toy.state === 'active';
+    return ['balancing', 'armed_wait', 'wheels_test'].includes(s.state);
+  }
+  function selectWorkspace(id, confirm) {
+    const from = active;
+    if (!manifest(id)) { log(3, 'studio', `unknown workspace "${id}"`); return; }
+    if (id === active) { emitWorkspace(); emit({ type: 'workspace_switch', status: 'ok', from, to: id }); return; }
+    if (isArmed()) { emit({ type: 'workspace_switch', status: 'refused', from, to: id, reason: `Disarm ${manifest(active).name} first` }); return; }
+    if (running[active] && !confirm) { emit({ type: 'workspace_switch', status: 'confirm', from, to: id, reason: 'Training job running; switching stops it' }); return; }
+    stopJob(active);
+    lastSession[from] = new Date().toISOString();
+    selectRobot(id);
+    lastSession[id] = new Date().toISOString();
+    emitWorkspace(); emitSetup();
+    emit({ type: 'workspace_switch', status: 'ok', from, to: id });
+  }
+
   function handle(m) {
-    if (m.type === 'robot') { selectRobot(m.id); return; }
+    if (m.type === 'robot') { selectRobot(m.id); emitWorkspace(); return; }
+    if (m.type === 'workspace') { if (m.action === 'select') selectWorkspace(m.id, !!m.confirm); return; }
+    if (m.type === 'setup') {
+      if (m.action === 'set' && m.step) { if (m.done) setup[active][m.step] = new Date().toISOString(); else delete setup[active][m.step]; emitSetup(); }
+      return;
+    }
+    if (m.type === 'train') { runJob(m.kind, m.config); return; }
     if (toy && toyHandle(m)) return;
     switch (m.type) {
       case 'drive':
@@ -484,7 +549,7 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       case 'record':
         if (m.on && !recording) {
           const d = new Date();
-          recording = { file: `flamy_${d.toISOString().slice(0, 10)}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.jsonl`, start: Date.now() };
+          recording = { file: `${active}_${d.toISOString().slice(0, 10)}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.jsonl`, start: Date.now() };
           emit({ type: 'recording', active: true, file: recording.file, duration_s: 0 });
           log(1, 'studio', `recording → recordings/${recording.file}`);
         } else if (!m.on && recording) {
@@ -548,17 +613,20 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       const src = srcs[i % srcs.length === 0 ? 0 : Math.floor(Math.random() * srcs.length)];
       const [lv, text] = LOG_LINES[src][Math.floor(Math.random() * LOG_LINES[src].length)];
       const level = lv === 3 && Math.random() < 0.7 ? 2 : lv;
-      log(level, src, text, t0 + i * 0.92);
+      log(level, src, text, t0 + i * 0.92, 'flamy');
     }
   }
 
   function start() {
+    if (initialRobot && initialRobot !== 'flamy' && manifest(initialRobot)) {
+      active = initialRobot; toy = toys[active] ||= active === 'rover' ? createRover() : createCrab();
+    }
     emit({ type: 'hello', studio_version: '0.1.0-demo', robots: [FLAMY, TOYS.rover, TOYS.crab].map(r => ({ ...r, sim_available: true, sim_error: null })),
-      active_robot: 'flamy', params_schema: schemaOf('flamy') });
+      active_robot: active, active_workspace: active, workspaces: cardsMsg(), params_schema: schemaOf(active) });
     emitRobot();
+    emitWorkspace(); emitSetup();
     emit({ type: 'info', proto: 1, board: 'sim', motor: 'stepper', caps: 0x1F, fw: 'sim-0.1.0', name: 'Flamy' });
-    for (const p of PARAMS) emit({ type: 'param', id: p.id, name: p.name, value: P[p.name] });
-    emit({ type: 'param_saved' });
+    emitParams();
     emitLink(); emitSim();
     emit({ type: 'phone', ...phoneStatus('idle'), connected: withPhone });
     emit({ type: 'places', places: places.map(p => ({ ...p })) });
@@ -568,7 +636,7 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       { file: 'flamy_2026-11-07_2230.jsonl', duration_s: 421, t: nowS() - 86400, size_kb: 5034 },
     ] });
     emit({ type: 'recording', active: false, file: null, duration_s: 0 });
-    seedLogs(); seedMissions(); seedJobs();
+    seedLogs(); seedMissions();
 
     // physics: integrate in real time, 200 Hz
     let last = performance.now(), acc = 0;
@@ -591,7 +659,8 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     every(700, () => {
       const srcs = withPhone ? ['robot', 'studio', 'phone'] : ['robot', 'studio'];
       const src = srcs[Math.floor(Math.random() * srcs.length)];
-      const [lv, text] = LOG_LINES[src][Math.floor(Math.random() * LOG_LINES[src].length)];
+      const lines = toy && src === 'robot' ? TOY_LINES[active] : LOG_LINES[src];
+      const [lv, text] = lines[Math.floor(Math.random() * lines.length)];
       if (lv < 3) log(lv, src, text);
     });
     if (withPhone) {
@@ -608,8 +677,8 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
   }
 
   function startWith() {
-    if (initialRobot && initialRobot !== 'flamy' && manifest(initialRobot)) {
-      selectRobot(initialRobot);
+    if (toy) {
+      emit(toy.jointsMsg());
       if (terrain && toy.terrain) { toy.setTerrain(terrain); emitSim(); }
       if (autoArm) { toy.handle({ type: 'arm', on: true }); demoDrive(); }
     }

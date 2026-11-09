@@ -13,10 +13,12 @@
 
   Kinematic tree (all suspension passive):
     base_link -> 4 x <side>_<front|rear>_bogie_link        revolute, joint names = manifest `joints:`
-              -> 2 x <bogie>_<front|rear>_pair_link       revolute (tandem: pitch, axis -y; + = nose up)
-              -> 2 x <side>_wheel_<1..8>                  continuous (1 = frontmost), N20 gearmotor each
+              -> 2 x <bogie>_<front|rear>_pair_link       revolute: DUAL-wheel carrier, passive ROLL,
+                                                          axis +x on both sides, + = left tyre up
+              -> 2 x <side>_wheel_<1..8>                  continuous, N20 gearmotor each; position p = 1..4
+                                                          front to rear, wheel 2p-1 = OUTER tyre, 2p = INNER
   Meshes: STL in METRES in each link frame (base_link, bogie_left/right, pair_left/right, wheel_left/right).
-  Collision: primitives only (box body, capsule-ish cylinders for legs, cylinder tyres).
+  Collision: primitives only (box body, cylinders for legs, a cylinder for each carrier's motor block, cylinder tyres).
 
   phone_camera_link = iPhone 13 rear wide camera; it faces FORWARD (+x), pitched down by the cradle tilt.
   Optical frames follow REP-103 camera conventions (z forward, x right, y down).
@@ -45,9 +47,9 @@
   </joint>
   <link name="base_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="0.0248675 0.000256803 0.053162"/>
-      <mass value="0.928727"/>
-      <inertia ixx="0.00807985" ixy="4.81401e-05" ixz="-0.00543055" iyy="0.0205351" iyz="2.15357e-05" izz="0.0168997"/>
+      <origin rpy="0 0 0" xyz="0.0212355 0.000230218 0.0465838"/>
+      <mass value="1.03597"/>
+      <inertia ixx="0.010013" ixy="4.72738e-05" ixz="-0.00544511" iyy="0.0224604" iyz="1.99667e-05" izz="0.0203974"/>
     </inertial>
     <visual>
       <geometry>
@@ -70,9 +72,9 @@
   </link>
   <link name="left_front_bogie_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="1.5744e-18 0.000413496 -0.0234573"/>
-      <mass value="0.0270785"/>
-      <inertia ixx="1.25318e-05" ixy="-7.10543e-23" ixz="3.18323e-21" iyy="5.99273e-05" iyz="-3.25176e-08" izz="4.85671e-05"/>
+      <origin rpy="0 0 0" xyz="-2.17389e-18 -0.000282262 -0.0179227"/>
+      <mass value="0.0261482"/>
+      <inertia ixx="1.0884e-05" ixy="1.42109e-22" ixz="1.81899e-21" iyy="4.79545e-05" iyz="1.32281e-07" izz="3.76355e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -81,31 +83,31 @@
       <material name="ember"/>
     </visual>
     <collision name="front_leg">
-      <origin rpy="0 0.9318823417910095 0" xyz="0.035 0 -0.026"/>
+      <origin rpy="0 0.8596416150490296 0" xyz="0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
     <collision name="rear_leg">
-      <origin rpy="0 2.2097103117987835 0" xyz="-0.035 0 -0.026"/>
+      <origin rpy="0 2.2819510385407638 0" xyz="-0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_front_bogie" type="revolute">
     <parent link="base_link"/>
     <child link="left_front_bogie_link"/>
-    <origin rpy="0 0 0" xyz="0.138 0.106 0"/>
+    <origin rpy="0 0 0" xyz="0.13 0.142 0"/>
     <axis xyz="0 -1 0"/>
     <limit effort="0" lower="-0.610865" upper="0.610865" velocity="10"/>
     <dynamics damping="0.02" friction="0.002"/>
   </joint>
   <link name="left_front_bogie_front_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 -9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -114,25 +116,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_front_bogie_front_pair" type="revolute">
     <parent link="left_front_bogie_link"/>
     <child link="left_front_bogie_front_pair_link"/>
-    <origin rpy="0 0 0" xyz="0.07 0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="left_wheel_1">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -143,14 +146,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_1_joint" type="continuous">
     <parent link="left_front_bogie_front_pair_link"/>
     <child link="left_wheel_1"/>
-    <origin rpy="0 0 0" xyz="0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -158,9 +161,9 @@
   </joint>
   <link name="left_wheel_2">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -171,14 +174,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_2_joint" type="continuous">
     <parent link="left_front_bogie_front_pair_link"/>
     <child link="left_wheel_2"/>
-    <origin rpy="0 0 0" xyz="-0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -186,9 +189,9 @@
   </joint>
   <link name="left_front_bogie_rear_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 -9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -197,25 +200,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_front_bogie_rear_pair" type="revolute">
     <parent link="left_front_bogie_link"/>
     <child link="left_front_bogie_rear_pair_link"/>
-    <origin rpy="0 0 0" xyz="-0.07 0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="-0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="left_wheel_3">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -226,14 +230,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_3_joint" type="continuous">
     <parent link="left_front_bogie_rear_pair_link"/>
     <child link="left_wheel_3"/>
-    <origin rpy="0 0 0" xyz="0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -241,9 +245,9 @@
   </joint>
   <link name="left_wheel_4">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -254,14 +258,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_4_joint" type="continuous">
     <parent link="left_front_bogie_rear_pair_link"/>
     <child link="left_wheel_4"/>
-    <origin rpy="0 0 0" xyz="-0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -269,9 +273,9 @@
   </joint>
   <link name="left_rear_bogie_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="1.5744e-18 0.000413496 -0.0234573"/>
-      <mass value="0.0270785"/>
-      <inertia ixx="1.25318e-05" ixy="-7.10543e-23" ixz="3.18323e-21" iyy="5.99273e-05" iyz="-3.25176e-08" izz="4.85671e-05"/>
+      <origin rpy="0 0 0" xyz="-2.17389e-18 -0.000282262 -0.0179227"/>
+      <mass value="0.0261482"/>
+      <inertia ixx="1.0884e-05" ixy="1.42109e-22" ixz="1.81899e-21" iyy="4.79545e-05" iyz="1.32281e-07" izz="3.76355e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -280,31 +284,31 @@
       <material name="ember"/>
     </visual>
     <collision name="front_leg">
-      <origin rpy="0 0.9318823417910095 0" xyz="0.035 0 -0.026"/>
+      <origin rpy="0 0.8596416150490296 0" xyz="0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
     <collision name="rear_leg">
-      <origin rpy="0 2.2097103117987835 0" xyz="-0.035 0 -0.026"/>
+      <origin rpy="0 2.2819510385407638 0" xyz="-0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_rear_bogie" type="revolute">
     <parent link="base_link"/>
     <child link="left_rear_bogie_link"/>
-    <origin rpy="0 0 0" xyz="-0.138 0.106 0"/>
+    <origin rpy="0 0 0" xyz="-0.13 0.142 0"/>
     <axis xyz="0 -1 0"/>
     <limit effort="0" lower="-0.610865" upper="0.610865" velocity="10"/>
     <dynamics damping="0.02" friction="0.002"/>
   </joint>
   <link name="left_rear_bogie_front_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 -9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -313,25 +317,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_rear_bogie_front_pair" type="revolute">
     <parent link="left_rear_bogie_link"/>
     <child link="left_rear_bogie_front_pair_link"/>
-    <origin rpy="0 0 0" xyz="0.07 0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="left_wheel_5">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -342,14 +347,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_5_joint" type="continuous">
     <parent link="left_rear_bogie_front_pair_link"/>
     <child link="left_wheel_5"/>
-    <origin rpy="0 0 0" xyz="0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -357,9 +362,9 @@
   </joint>
   <link name="left_wheel_6">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -370,14 +375,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_6_joint" type="continuous">
     <parent link="left_rear_bogie_front_pair_link"/>
     <child link="left_wheel_6"/>
-    <origin rpy="0 0 0" xyz="-0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -385,9 +390,9 @@
   </joint>
   <link name="left_rear_bogie_rear_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 -9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -396,25 +401,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_rear_bogie_rear_pair" type="revolute">
     <parent link="left_rear_bogie_link"/>
     <child link="left_rear_bogie_rear_pair_link"/>
-    <origin rpy="0 0 0" xyz="-0.07 0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="-0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="left_wheel_7">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -425,14 +431,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_7_joint" type="continuous">
     <parent link="left_rear_bogie_rear_pair_link"/>
     <child link="left_wheel_7"/>
-    <origin rpy="0 0 0" xyz="0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -440,9 +446,9 @@
   </joint>
   <link name="left_wheel_8">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="-1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -453,14 +459,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="left_wheel_8_joint" type="continuous">
     <parent link="left_rear_bogie_rear_pair_link"/>
     <child link="left_wheel_8"/>
-    <origin rpy="0 0 0" xyz="-0.031 0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -468,9 +474,9 @@
   </joint>
   <link name="right_front_bogie_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="1.5744e-18 -0.000413496 -0.0234573"/>
-      <mass value="0.0270785"/>
-      <inertia ixx="1.25318e-05" ixy="7.10543e-23" ixz="3.18323e-21" iyy="5.99273e-05" iyz="3.25176e-08" izz="4.85671e-05"/>
+      <origin rpy="0 0 0" xyz="-2.17389e-18 0.000282262 -0.0179227"/>
+      <mass value="0.0261482"/>
+      <inertia ixx="1.0884e-05" ixy="-1.42109e-22" ixz="1.81899e-21" iyy="4.79545e-05" iyz="-1.32281e-07" izz="3.76355e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -479,31 +485,31 @@
       <material name="ember"/>
     </visual>
     <collision name="front_leg">
-      <origin rpy="0 0.9318823417910095 0" xyz="0.035 0 -0.026"/>
+      <origin rpy="0 0.8596416150490296 0" xyz="0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
     <collision name="rear_leg">
-      <origin rpy="0 2.2097103117987835 0" xyz="-0.035 0 -0.026"/>
+      <origin rpy="0 2.2819510385407638 0" xyz="-0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_front_bogie" type="revolute">
     <parent link="base_link"/>
     <child link="right_front_bogie_link"/>
-    <origin rpy="0 0 0" xyz="0.138 -0.106 0"/>
+    <origin rpy="0 0 0" xyz="0.13 -0.142 0"/>
     <axis xyz="0 -1 0"/>
     <limit effort="0" lower="-0.610865" upper="0.610865" velocity="10"/>
     <dynamics damping="0.02" friction="0.002"/>
   </joint>
   <link name="right_front_bogie_front_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 -0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="-3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="-3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="-1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="-7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -512,25 +518,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 -0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_front_bogie_front_pair" type="revolute">
     <parent link="right_front_bogie_link"/>
     <child link="right_front_bogie_front_pair_link"/>
-    <origin rpy="0 0 0" xyz="0.07 -0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="right_wheel_1">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -541,14 +548,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_1_joint" type="continuous">
     <parent link="right_front_bogie_front_pair_link"/>
     <child link="right_wheel_1"/>
-    <origin rpy="0 0 0" xyz="0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -556,9 +563,9 @@
   </joint>
   <link name="right_wheel_2">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -569,14 +576,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_2_joint" type="continuous">
     <parent link="right_front_bogie_front_pair_link"/>
     <child link="right_wheel_2"/>
-    <origin rpy="0 0 0" xyz="-0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -584,9 +591,9 @@
   </joint>
   <link name="right_front_bogie_rear_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 -0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="-3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="-3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="-1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="-7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -595,25 +602,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 -0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_front_bogie_rear_pair" type="revolute">
     <parent link="right_front_bogie_link"/>
     <child link="right_front_bogie_rear_pair_link"/>
-    <origin rpy="0 0 0" xyz="-0.07 -0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="-0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="right_wheel_3">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -624,14 +632,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_3_joint" type="continuous">
     <parent link="right_front_bogie_rear_pair_link"/>
     <child link="right_wheel_3"/>
-    <origin rpy="0 0 0" xyz="0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -639,9 +647,9 @@
   </joint>
   <link name="right_wheel_4">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -652,14 +660,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_4_joint" type="continuous">
     <parent link="right_front_bogie_rear_pair_link"/>
     <child link="right_wheel_4"/>
-    <origin rpy="0 0 0" xyz="-0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -667,9 +675,9 @@
   </joint>
   <link name="right_rear_bogie_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="1.5744e-18 -0.000413496 -0.0234573"/>
-      <mass value="0.0270785"/>
-      <inertia ixx="1.25318e-05" ixy="7.10543e-23" ixz="3.18323e-21" iyy="5.99273e-05" iyz="3.25176e-08" izz="4.85671e-05"/>
+      <origin rpy="0 0 0" xyz="-2.17389e-18 0.000282262 -0.0179227"/>
+      <mass value="0.0261482"/>
+      <inertia ixx="1.0884e-05" ixy="-1.42109e-22" ixz="1.81899e-21" iyy="4.79545e-05" iyz="-1.32281e-07" izz="3.76355e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -678,31 +686,31 @@
       <material name="ember"/>
     </visual>
     <collision name="front_leg">
-      <origin rpy="0 0.9318823417910095 0" xyz="0.035 0 -0.026"/>
+      <origin rpy="0 0.8596416150490296 0" xyz="0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
     <collision name="rear_leg">
-      <origin rpy="0 2.2097103117987835 0" xyz="-0.035 0 -0.026"/>
+      <origin rpy="0 2.2819510385407638 0" xyz="-0.0325 0 -0.028"/>
       <geometry>
-        <cylinder length="0.08720091742636657" radius="0.006"/>
+        <cylinder length="0.0857962703152066" radius="0.006"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_rear_bogie" type="revolute">
     <parent link="base_link"/>
     <child link="right_rear_bogie_link"/>
-    <origin rpy="0 0 0" xyz="-0.138 -0.106 0"/>
+    <origin rpy="0 0 0" xyz="-0.13 -0.142 0"/>
     <axis xyz="0 -1 0"/>
     <limit effort="0" lower="-0.610865" upper="0.610865" velocity="10"/>
     <dynamics damping="0.02" friction="0.002"/>
   </joint>
   <link name="right_rear_bogie_front_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 -0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="-3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="-3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="-1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="-7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -711,25 +719,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 -0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_rear_bogie_front_pair" type="revolute">
     <parent link="right_rear_bogie_link"/>
     <child link="right_rear_bogie_front_pair_link"/>
-    <origin rpy="0 0 0" xyz="0.07 -0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="right_wheel_5">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -740,14 +749,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_5_joint" type="continuous">
     <parent link="right_rear_bogie_front_pair_link"/>
     <child link="right_wheel_5"/>
-    <origin rpy="0 0 0" xyz="0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -755,9 +764,9 @@
   </joint>
   <link name="right_wheel_6">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -768,14 +777,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_6_joint" type="continuous">
     <parent link="right_rear_bogie_front_pair_link"/>
     <child link="right_wheel_6"/>
-    <origin rpy="0 0 0" xyz="-0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -783,9 +792,9 @@
   </joint>
   <link name="right_rear_bogie_rear_pair_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-8.77336e-19 -0.000415147 -0.00374218"/>
-      <mass value="0.0323955"/>
-      <inertia ixx="2.03974e-06" ixy="-3.41061e-22" ixz="-1.06581e-22" iyy="2.89315e-05" iyz="-3.46743e-09" izz="3.01373e-05"/>
+      <origin rpy="0 0 0" xyz="2.84957e-18 9.06893e-18 -2.3473e-05"/>
+      <mass value="0.0296747"/>
+      <inertia ixx="1.24777e-05" ixy="-1.5972e-21" ixz="-2.31648e-23" iyy="8.87526e-07" iyz="-7.97695e-23" izz="1.28144e-05"/>
     </inertial>
     <visual>
       <geometry>
@@ -794,25 +803,26 @@
       <material name="beam_grey"/>
     </visual>
     <collision>
-      <origin rpy="0 0 0" xyz="0 -0.004 -0.012"/>
+      <!-- motor block between the two tyres, along y -->
+      <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <box size="0.05 0.024 0.014"/>
+        <cylinder length="0.045" radius="0.0065"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_rear_bogie_rear_pair" type="revolute">
     <parent link="right_rear_bogie_link"/>
     <child link="right_rear_bogie_rear_pair_link"/>
-    <origin rpy="0 0 0" xyz="-0.07 -0.01 -0.052"/>
-    <axis xyz="0 -1 0"/>
-    <limit effort="0" lower="-0.558505" upper="0.558505" velocity="10"/>
+    <origin rpy="0 0 0" xyz="-0.065 0 -0.056"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="0" lower="-0.349066" upper="0.349066" velocity="10"/>
     <dynamics damping="0.006" friction="0.001"/>
   </joint>
   <link name="right_wheel_7">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -823,14 +833,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_7_joint" type="continuous">
     <parent link="right_rear_bogie_rear_pair_link"/>
     <child link="right_wheel_7"/>
-    <origin rpy="0 0 0" xyz="0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 -0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>
@@ -838,9 +848,9 @@
   </joint>
   <link name="right_wheel_8">
     <inertial>
-      <origin rpy="0 0 0" xyz="-2.15429e-10 -0.00033589 1.33668e-12"/>
-      <mass value="0.0274757"/>
-      <inertia ixx="7.12496e-06" ixy="1.98816e-15" ixz="3.10104e-14" iyy="1.24864e-05" iyz="-1.23351e-17" izz="7.12496e-06"/>
+      <origin rpy="0 0 0" xyz="6.47992e-11 -1.31396e-05 1.52118e-13"/>
+      <mass value="0.0296814"/>
+      <inertia ixx="7.87302e-06" ixy="-2.52729e-17" ixz="-9.81049e-15" iyy="1.38474e-05" iyz="-5.89864e-20" izz="7.87302e-06"/>
     </inertial>
     <visual>
       <geometry>
@@ -851,14 +861,14 @@
     <collision>
       <origin rpy="1.5707963267948966 0 0" xyz="0 0 0"/>
       <geometry>
-        <cylinder length="0.02" radius="0.028"/>
+        <cylinder length="0.022" radius="0.028"/>
       </geometry>
     </collision>
   </link>
   <joint name="right_wheel_8_joint" type="continuous">
     <parent link="right_rear_bogie_rear_pair_link"/>
     <child link="right_wheel_8"/>
-    <origin rpy="0 0 0" xyz="-0.031 -0.024 -0.004"/>
+    <origin rpy="0 0 0" xyz="0 0.035 0"/>
     <axis xyz="0 1 0"/>
     <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
     <limit effort="0.3" velocity="14.0"/>

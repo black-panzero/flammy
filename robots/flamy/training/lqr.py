@@ -1,6 +1,6 @@
 """LQR synthesis for Flamy from the MuJoCo model, mapped onto the cascaded FWP1 param table.
 
-    python3 training/lqr.py [--phone-g 174] [--json]
+    python3 robots/flamy/training/lqr.py [--phone-g 174] [--json]
 
 1. Settle the MJCF robot upright on the floor (pose held), linearise one physics step with
    mujoco.mjd_transitionFD, and compose 5 steps -> the 200 Hz control period (ZOH).
@@ -23,8 +23,10 @@ import numpy as np
 import mujoco
 from scipy import linalg, optimize
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MJCF = os.path.join(ROOT, "robots", "flamy", "mjcf", "scene.xml")
+HERE = os.path.dirname(os.path.abspath(__file__))
+PKG = os.path.dirname(HERE)                               # robots/flamy
+MJCF = os.path.join(PKG, "mjcf", "scene.xml")
+RESULTS = os.path.join(HERE, "results")
 CTRL_DT = 0.005
 WHEEL_R = 0.045
 
@@ -176,8 +178,8 @@ def main():
     print("structured K [th, thd, v_w, z] =", np.round(out["K_structured"], 4), " max|eig| = %.4f" % out["closed_loop_max_abs_eig"])
     print("closed-loop poles (1/s):", ", ".join(f"{p.real:.1f}{p.imag:+.1f}j" for p in out["closed_loop_poles_s"]))
     print("mapped params:", out["params"])
-    os.makedirs(os.path.join(ROOT, "training", "results"), exist_ok=True)
-    with open(os.path.join(ROOT, "training", "results", "lqr.json"), "w") as f:
+    os.makedirs(RESULTS, exist_ok=True)
+    with open(os.path.join(RESULTS, "lqr.json"), "w") as f:
         json.dump(dict(out, closed_loop_poles_s=[str(p) for p in out["closed_loop_poles_s"]]), f, indent=2)
 
 

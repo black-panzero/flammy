@@ -335,13 +335,3 @@ input[type="range"].range {
 .err-overlay { position: fixed; left: 16px; bottom: 16px; z-index: 90; max-width: 520px; padding: 10px 12px; border-radius: 10px; background: var(--danger); color: #fff; font: 12px/1.4 var(--mono); white-space: pre-wrap; }
 .seg button { white-space: nowrap; }
 @media (max-width: 1279px) { .seg button { padding: 0 9px; } }
-
-/* ---------------------------------------------------------------- robot switcher (top bar) */
-.robot-switch { flex: none; }
-.robot-switch button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px; font-size: var(--fs-13); }
-.robot-switch svg { width: 18px; height: 18px; flex: none; color: var(--text-3); transition: color 140ms ease; }
-.robot-switch button[aria-checked="true"] svg { color: var(--ember); }
-.robot-switch button:active:not([aria-checked="true"]) { transform: scale(0.97); }
-.robot-switch button.is-unready span::after { content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 6px; vertical-align: 2px; border-radius: 50%; background: var(--text-3); }
-.robot-switch button.is-pending { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
-@media (max-width: 1180px) { .robot-switch span { display: none; } .robot-switch button { padding: 0 8px; } }

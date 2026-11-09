@@ -4,18 +4,21 @@ import { store } from '../store.js';
 import { tele, rxHz, resetTrail } from '../model.js';
 import { onFrame } from '../frame.js';
 import { send } from '../ws.js';
-import { pitchInstrument, odometryView, wheelBars } from '../components/instruments.js';
+import { odometryView, wheelBars } from '../components/instruments.js';
+import { instrumentHost } from '../plugins.js';
 import { cameraView } from '../components/camera.js';
 import { joystick } from '../components/joystick.js';
 import { PRESETS, setPreset, setJoy, presetFor } from '../drive.js';
-import { roverSchematic, crabDiagram } from '../components/robot_instruments.js';
-import { robot, isHolonomic } from '../robots.js';
-import { TERRAINS } from '../data/rover.js';
-import { GAITS } from '../data/crab.js';
+import { human } from './common.js';
+
+const GAITS = [['tripod', 'Tripod'], ['ripple', 'Ripple'], ['wave', 'Wave']];
 
 const OWNERS = { 0: 'none', 1: 'phone', 2: 'studio', 3: 'robot', 4: 'sim', 5: 'gamepad' };
 
-export function liveView() {
+export function liveView(ws) {
+  const id = ws.id, D = ws.desc();
+  const holo = !!D.holonomic || (D.live?.controls || []).includes('strafe');
+  const controls = new Set(D.live?.controls || ['drive']);
   // ---------- camera ----------
   const camCanvas = h('canvas.cam-canvas', { 'aria-label': 'Phone rear camera with detections', role: 'img' });
   const camMeta = h('span.sub.num', '');
@@ -40,40 +43,14 @@ export function liveView() {
   }, { now: true });
   store.on('emote', (e) => setText(emote, e.name));
 
-  // ---------- instruments ----------
-  const pitchNum = h('span.big-num.num', '+0.00°');
-  const pitchSub = h('span.inst-sub.num');
-  const pitchCanvas = h('canvas.inst-canvas', { role: 'img', 'aria-label': 'Side view: Flamy tilting with measured pitch' });
-  const pitchTile = h('section.card.inst.inst-pitch',
-    h('div.inst-head', h('div', h('h2', 'Pitch'), pitchSub), pitchNum),
-    h('div.inst-body', pitchCanvas));
-  pitchInstrument(pitchCanvas);
-
-  pitchTile.classList.add('inst-primary');
-  pitchTile.dataset.robot = 'flamy';
-
-  // rover: suspension side view + attitude
-  const rvPitch = h('span.num', '+0.0°'), rvRoll = h('span.num', '—');
-  const rvCanvas = h('canvas.inst-canvas', { role: 'img', 'aria-label': 'Side view: rover body, both inverted-V bogies and the wheel pairs, articulated from the joint angles' });
-  const rvSub = h('span.inst-sub', 'Bogies and wheel pairs, live from joints');
-  const roverTile = h('section.card.inst.inst-primary', { 'data-robot': 'rover' },
-    h('div.inst-head', h('div', h('h2', 'Suspension'), rvSub),
-      h('div.attitude', { 'aria-label': 'Attitude' },
-        h('div', h('span.faint', 'Pitch'), rvPitch),
-        h('div', { title: 'FWP1 STATE carries pitch only. Roll appears when the telemetry includes it.' }, h('span.faint', 'Roll'), rvRoll))),
-    h('div.inst-body', rvCanvas));
-  roverSchematic(rvCanvas);
-
-  // crab: top-down legs
-  const cbGait = h('span.inst-sub', 'Six legs, top view');
-  const cbDown = h('span.big-num.num', '6');
-  const cbCanvas = h('canvas.inst-canvas', { role: 'img', 'aria-label': 'Top view: crab body and six legs from the joint angles; planted feet filled, lifted legs in orange' });
-  const crabTile = h('section.card.inst.inst-primary', { 'data-robot': 'crab' },
-    h('div.inst-head', h('div', h('h2', 'Legs'), cbGait),
-      h('div.feet-down', h('span.faint', 'feet down'), cbDown)),
-    h('div.inst-body', cbCanvas),
-    h('div.leg-legend', h('span', h('i.lg-stance'), 'planted'), h('span', h('i.lg-swing'), 'swinging'), h('span', h('i.lg-poly'), 'support polygon')));
-  crabDiagram(cbCanvas, { onLegs: (legs) => setText(cbDown, String(legs.filter(l => l.stance).length)) });
+  // ---------- instrument plugin (robots/<id>/ui/instrument.js) ----------
+  const instEl = h('div.inst-plugin');
+  const instTile = h('section.card.inst.inst-primary', instEl);
+  let host = null;
+  const mountInstrument = () => { host?.destroy(); host = instrumentHost(instEl, ws.desc()); };
+  mountInstrument();
+  let instUrl = D.live?.instrument_url;
+  ws.on('descRev', () => { const u = ws.desc()?.live?.instrument_url; if (u !== instUrl) { instUrl = u; mountInstrument(); } });
 
   const odoSub = h('span.inst-sub.num');
   const odoCanvas = h('canvas.inst-canvas', { role: 'img', 'aria-label': 'Top-down odometry trail' });
@@ -92,7 +69,7 @@ export function liveView() {
   wheelBars(wheelCanvas);
 
   const wheelTitle = wheelTile.querySelector('h2');
-  const instruments = h('div.live-instr', pitchTile, roverTile, crabTile, odoTile, wheelTile);
+  const instruments = h('div.live-instr', instTile, odoTile, wheelTile);
 
   // ---------- drive ----------
   const srcTag = h('span.tag', 'Idle');
@@ -104,7 +81,7 @@ export function liveView() {
   const presetNote = h('span.faint.num');
   const renderPresetNote = () => { const p = presetFor(); setText(presetNote, `${p.v.toFixed(2)} m/s · ${p.w.toFixed(1)} rad/s`); };
   store.on('preset', renderPresetNote, { now: true });
-  store.on('robotId', renderPresetNote);
+
   const armHint = h('div.drive-hint', icon('info'), h('span', 'Not armed. Arm in the top bar to drive.'));
   const gpTag = h('span.tag', { hidden: true }, 'Gamepad');
   store.on('gamepad', (g) => { gpTag.hidden = !g?.connected; });
@@ -112,15 +89,15 @@ export function liveView() {
   const modeSeg = h('div.seg.seg-fill', { role: 'group', 'aria-label': 'Mode' },
     [['balance', 'Balance'], ['wheels_test', 'Wheels test'], ['calibrate_imu', 'Calibrate']].map(([m, l]) =>
       h('button', { 'data-mode': m, 'aria-pressed': 'false', onclick: () => send({ type: 'mode', mode: m }) }, l)));
+  const terrains = D.sim?.terrains || [];
   const terrainSeg = h('div.seg.seg-fill', { role: 'group', 'aria-label': 'Terrain (simulation)' },
-    TERRAINS.map(([t, l]) => h('button', { 'data-terrain': t, 'aria-pressed': String(t === 'flat'), onclick: () => send({ type: 'sim', action: 'terrain', name: t }) }, l)));
-  store.on('sim', (m) => terrainSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.terrain === (m?.terrain || 'flat')))), { now: true });
+    terrains.map(t => h('button', { 'data-terrain': t, 'aria-pressed': String(t === 'flat'), onclick: () => send({ type: 'sim', action: 'terrain', name: t }) }, human(t))));
+  ws.on('sim', (m) => terrainSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.terrain === (m?.terrain || 'flat')))), { now: true });
   const gaitSeg = h('div.seg.seg-fill', { role: 'group', 'aria-label': 'Gait' },
     GAITS.map(([g, l], i) => h('button', { 'data-gait': String(i), 'aria-pressed': String(i === 0), onclick: () => send({ type: 'param_set', id: 32, name: 'gait', value: i }) }, l)));
-  store.on('params', (ps) => {
+  ws.on('params', (ps) => {
     const g = Math.round(ps?.gait ?? 0);
     gaitSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.gait) === g)));
-    if (store.get('robotId') === 'crab') setText(cbGait, `${GAITS[g]?.[1] || 'Tripod'} gait · top view`);
   }, { now: true });
   const modeLabel = h('span', 'Mode');
   const modeRow = h('div.field-row', h('div.row-label', modeLabel), modeSeg, terrainSeg, gaitSeg);
@@ -138,21 +115,21 @@ export function liveView() {
       modeRow,
       keysHint));
 
-  store.on('drive', (d) => {
+  ws.on('drive', (d) => {
     setText(vOut, sfmt(d.v, 2));
-    setText(wOut, isHolonomic() ? sfmt(d.vy || 0, 2) : sfmt(d.w, 2));
+    setText(wOut, holo ? sfmt(d.vy || 0, 2) : sfmt(d.w, 2));
     setText(srcTag, d.source ? d.source[0].toUpperCase() + d.source.slice(1) : 'Idle');
     srcTag.className = 'tag' + (d.source ? ' ember' : '');
     if (d.source && d.source !== 'joystick') joy.showInput(d.x || 0, d.y || 0);
     else if (!d.source) joy.showInput(0, 0);
   });
-  store.on('robot', (s) => {
+  ws.on('robot', (s) => {
     const canDrive = s.state_name === 'balancing' || s.state_name === 'wheels_test' || s.state_name === 'active';
-    const name = robot()?.name || 'the robot';
+    const name = ws.desc()?.name || 'the robot';
     armHint.hidden = canDrive;
     if (!canDrive) setText(armHint.querySelector('span'), s.state_name === 'estop' ? 'E-stopped. Arm to resume.'
-      : s.state_name === 'fallen' ? (store.get('robotId') === 'flamy' ? 'Fallen. Stand Flamy upright; it re-arms itself.' : `${name} tipped over. Reset the sim or set it upright.`)
-      : s.state_name === 'armed_wait' ? 'Hold Flamy upright to start balancing.' : 'Not armed. Arm in the top bar to drive.');
+      : s.state_name === 'fallen' ? (controls.has('mode') ? `Fallen. Stand ${name} upright; it re-arms itself.` : `${name} tipped over. Reset the sim or set it upright.`)
+      : s.state_name === 'armed_wait' ? `Hold ${name} upright to start balancing.` : 'Not armed. Arm in the top bar to drive.');
     joy.classList.toggle('is-off', !canDrive);
     const mode = s.state_name === 'wheels_test' ? 'wheels_test' : s.state_name === 'calibrating' ? 'calibrate_imu' : (s.state_name === 'balancing' || s.state_name === 'armed_wait') ? 'balance' : '';
     modeSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
@@ -172,16 +149,9 @@ export function liveView() {
 
   let lastV = -1;
   onFrame(() => {
-    if (tele.version === lastV || !root.isConnected || root.hidden) return;
+    if (tele.version === lastV || !ws.active() || root.offsetParent === null) return;
     lastV = tele.version;
     const s = tele.latest; if (!s) return;
-    setText(pitchNum, sfmt(s.pitch_deg, 2) + '°');
-    setText(rvPitch, sfmt(s.pitch_deg, 1) + '°');
-    setText(rvRoll, Number.isFinite(s.roll_deg) ? sfmt(s.roll_deg, 1) + '°' : 'n/a');
-    const tilt = store.get('params')?.max_tilt_deg ?? 8, fall = store.get('params')?.fall_angle_deg ?? 40;
-    const ap = Math.abs(s.pitch_deg);
-    pitchNum.dataset.tone = ap > fall * 0.75 ? 'danger' : ap > tilt ? 'warn' : '';
-    setText(pitchSub, `target ${sfmt(s._target, 2)}°${tele.targetEstimated ? ' est.' : ''}`);
     setText(odoSub, `x ${sfmt(s.x_mm / 1000, 2)}  y ${sfmt(s.y_mm / 1000, 2)} m`);
     setText(wl, sfmt(s.v_left, 0).padStart(5, ' ')); setText(wr, sfmt(s.v_right, 0).padStart(5, ' '));
     setText(T.rate, sfmt(s.pitch_rate_dps, 1)); setText(T.yaw, sfmt(s.yaw_rate_dps, 1));
@@ -197,22 +167,19 @@ export function liveView() {
   const right = h('div.live-side', driveCard, teleCard);
   const root = h('div.view-inner.live', left, right);
 
-  // ---------- per robot ----------
-  function applyRobot(id) {
-    const holo = isHolonomic();
-    root.dataset.robot = id;
-    for (const t of [pitchTile, roverTile, crabTile]) t.hidden = t.dataset.robot !== (['rover', 'crab'].includes(id) ? id : 'flamy');
-    modeSeg.hidden = id !== 'flamy'; terrainSeg.hidden = id !== 'rover'; gaitSeg.hidden = id !== 'crab';
-    modeRow.hidden = !['flamy', 'rover', 'crab'].includes(id);
-    setText(modeLabel, id === 'rover' ? 'Terrain' : id === 'crab' ? 'Gait' : 'Mode');
-    setText(wheelTitle, id === 'crab' ? 'Sides' : 'Wheels');
-    setText(linearLabel, holo ? 'Forward' : 'Linear'); setText(turnLabel, holo ? 'Strafe' : 'Turn'); setText(turnUnit, holo ? 'm/s' : 'rad/s');
-    replace(keysHint, holo
-      ? [h('span.kbd', 'W'), h('span.kbd', 'S'), h('span', 'walk'), h('span.kbd', 'A'), h('span.kbd', 'D'), h('span', 'strafe'), h('span.kbd', 'Q'), h('span.kbd', 'E'), h('span', 'turn')]
-      : [h('span.kbd', 'W'), h('span.kbd', 'A'), h('span.kbd', 'S'), h('span.kbd', 'D'), h('span', 'or arrows, gamepad left stick, B to stop')]);
-    joy.setAttribute('aria-label', holo ? 'Joystick: up walks forward, sideways strafes' : 'Joystick: up drives forward, sideways turns');
-  }
-  store.on('robotId', applyRobot);
+  // ---------- per robot (from the descriptor's live.controls) ----------
+  root.dataset.robot = id;
+  modeSeg.hidden = !controls.has('mode');
+  terrainSeg.hidden = !controls.has('terrain') || !terrains.length;
+  gaitSeg.hidden = !controls.has('gait');
+  modeRow.hidden = modeSeg.hidden && terrainSeg.hidden && gaitSeg.hidden;
+  setText(modeLabel, !terrainSeg.hidden ? 'Terrain' : !gaitSeg.hidden ? 'Gait' : 'Mode');
+  setText(wheelTitle, holo ? 'Sides' : 'Wheels');
+  setText(linearLabel, holo ? 'Forward' : 'Linear'); setText(turnLabel, holo ? 'Strafe' : 'Turn'); setText(turnUnit, holo ? 'm/s' : 'rad/s');
+  replace(keysHint, holo
+    ? [h('span.kbd', 'W'), h('span.kbd', 'S'), h('span', 'walk'), h('span.kbd', 'A'), h('span.kbd', 'D'), h('span', 'strafe'), h('span.kbd', 'Q'), h('span.kbd', 'E'), h('span', 'turn')]
+    : [h('span.kbd', 'W'), h('span.kbd', 'A'), h('span.kbd', 'S'), h('span.kbd', 'D'), h('span', 'or arrows, gamepad left stick, B to stop')]);
+  joy.setAttribute('aria-label', holo ? 'Joystick: up walks forward, sideways strafes' : 'Joystick: up drives forward, sideways turns');
 
   store.on('phone', (p) => {
     const has = !!p?.connected;
@@ -220,6 +187,5 @@ export function liveView() {
     camCard.hidden = !has; speech.hidden = !has;
   }, { now: true });
 
-  applyRobot(store.get('robotId'));
-  return { el: root, title: 'Live' };
+  return { el: root, title: 'Live', destroy: () => host?.destroy() };
 }

@@ -2,6 +2,7 @@
 import { store, bus } from './store.js';
 import { PARAM_BY_NAME, STATES } from './data/flamy.js';
 import { paramsFor, paramById, paramByName, activeId } from './robots.js';
+import { setDescriptor, patchDescriptor, onSwitchMessage, descriptor } from './workspace.js';
 
 export class Ring {
   constructor(n) { this.n = n; this.a = new Float32Array(n); this.i = 0; this.len = 0; }
@@ -49,13 +50,29 @@ function resetParams() {
   store.set('saved', { ...defaults });
 }
 resetParams();
-// A different robot: its own param table, and nothing of the previous robot's telemetry.
-store.on('robotId', () => {
-  resetParams();
-  for (const k of ['t', 'pitch', 'target', 'v', 'cmd_v', 'loop_us', 'yaw', 'cmd_w']) tele[k].clear();
-  resetTrail();
-  tele.latest = null; tele.joints = null; tele.version++; tele.jointsVersion++;
+
+// Each workspace keeps its own telemetry buffers, trail and params in memory, so switching back is
+// instant and its charts pick up where they were. Rings are swapped in place (views hold references).
+const RINGS = ['t', 'pitch', 'target', 'v', 'cmd_v', 'loop_us', 'yaw', 'cmd_w'];
+const stash = {};
+let stashedFor = store.get('robotId');
+store.on('robotId', (id) => {
+  if (id === stashedFor) return;
+  stash[stashedFor] = {
+    rings: Object.fromEntries(RINGS.map(k => [k, { a: tele[k].a.slice(), i: tele[k].i, len: tele[k].len }])),
+    trailX: tele.trailX.slice(), trailY: tele.trailY.slice(), latest: tele.latest, joints: tele.joints,
+    params: store.get('params'), saved: store.get('saved'), robot: store.get('robot'),
+  };
+  stashedFor = id;
+  const st = stash[id];
+  for (const k of RINGS) { if (st) { tele[k].a.set(st.rings[k].a); tele[k].i = st.rings[k].i; tele[k].len = st.rings[k].len; } else tele[k].clear(); }
+  tele.trailX.length = 0; tele.trailY.length = 0;
+  if (st) { tele.trailX.push(...st.trailX); tele.trailY.push(...st.trailY); }
+  tele.latest = st?.latest || null; tele.joints = st?.joints || null;
+  tele.version++; tele.jointsVersion++;
   lastRobotKey = '';
+  if (st?.params) { store.set('params', st.params); store.set('saved', st.saved); } else resetParams();
+  if (st?.robot) store.set('robot', st.robot);
 });
 store.set('missions', []);
 store.set('places', []);
@@ -72,8 +89,8 @@ export function handle(msg) {
   const type = String(msg.type).toLowerCase();
   switch (type) {
     case 'hello': {
+      if (msg.active_workspace || msg.active_robot) store.set('robotId', msg.active_workspace || msg.active_robot);
       store.set('hello', msg);
-      if (msg.active_robot) store.set('robotId', msg.active_robot);
       if (Array.isArray(msg.params_schema) && (msg.active_robot || 'flamy') === 'flamy') {
         // server defaults win over our mirror
         for (const s of msg.params_schema) {
@@ -92,6 +109,26 @@ export function handle(msg) {
         if (missing.length) store.set('params', { ...p, ...Object.fromEntries(missing.map(r => [r.name, r.default])) });
       }
       break;
+    case 'workspace':
+      if (msg.id) {
+        const d = { ...msg }; delete d.type;
+        setDescriptor(d);
+        mergeHistory(d);
+        store.set('robotId', d.id);
+      }
+      break;
+    case 'workspace_switch': onSwitchMessage(msg); break;
+    case 'setup': {
+      const id = msg.robot || activeId();
+      patchDescriptor(id, { setup: { steps: msg.steps || [], progress: msg.progress ?? 0 } });
+      break;
+    }
+    case 'firmware': {
+      const id = msg.robot || activeId(), cur = descriptor(id)?.firmware || {};
+      const f = { ...msg }; delete f.type; delete f.robot;
+      patchDescriptor(id, { firmware: { ...cur, ...f } });
+      break;
+    }
     case 'joints':
       if (msg.robot && msg.robot !== activeId()) break;
       tele.joints = { names: msg.names || [], angles_rad: msg.angles_rad || [], t: now() };
@@ -110,7 +147,7 @@ export function handle(msg) {
     }
     case 'param_saved': store.set('saved', { ...store.get('params') }); break;
     case 'log':
-      pushLog({ t: msg.t || Date.now() / 1000, level: normLevel(msg.level), source: msg.source || 'studio', text: String(msg.text ?? '') });
+      pushLog({ t: msg.t || Date.now() / 1000, level: normLevel(msg.level), source: msg.source || 'studio', text: String(msg.text ?? ''), robot: msg.robot || activeId() });
       break;
     case 'phone': store.set('phone', msg); break;
     case 'phone_frame': store.set('frame', msg); break;
@@ -126,7 +163,7 @@ export function handle(msg) {
     case 'mission': {
       const list = store.get('missions').slice();
       const i = list.findIndex(m => m.id === msg.id);
-      const m = { ...(i >= 0 ? list[i] : { t: Date.now() / 1000 }), ...msg };
+      const m = { ...(i >= 0 ? list[i] : { t: Date.now() / 1000, robot: msg.robot || activeId() }), ...msg };
       if (i >= 0) list[i] = m; else list.unshift(m);
       store.set('missions', list);
       break;
@@ -142,7 +179,11 @@ export function handle(msg) {
       break;
     }
     case 'recordings': store.set('recordings', msg.recordings || []); break;
-    case 'train': store.set('train', { ...store.get('train'), [msg.job_id]: { ...(store.get('train')[msg.job_id] || {}), ...msg } }); break;
+    case 'train': {
+      const prev = store.get('train')[msg.job_id];
+      store.set('train', { ...store.get('train'), [msg.job_id]: { robot: msg.robot || prev?.robot || activeId(), t: Date.now() / 1000, ...(prev || {}), ...msg } });
+      break;
+    }
     case 'sim': store.set('sim', msg); break;
     default: break;
   }
@@ -175,6 +216,23 @@ function onState(s) {
   tele.latest = s; tele.version++;
   const key = `${s.state_name}|${s.faults}|${s.owner}|${Math.round((s.vbat_mv || 0) / 50)}`;
   if (key !== lastRobotKey) { lastRobotKey = key; store.set('robot', s); }
+}
+
+// A descriptor carries the robot's recent training runs and missions: fold them into the live lists.
+function mergeHistory(d) {
+  const jobs = d.training?.history || [];
+  if (jobs.length) {
+    const cur = { ...store.get('train') };
+    for (const j of jobs) { const id = j.job_id || j.id; if (id && !cur[id]) cur[id] = { ...j, job_id: id, robot: d.id, status: j.status || 'done', progress: 1 }; }
+    store.set('train', cur);
+  }
+  const ms = d.missions?.history || [];
+  if (ms.length) {
+    const list = store.get('missions').slice(), have = new Set(list.map(m => m.id));
+    for (const m of ms) if (m.id && !have.has(m.id)) list.push({ ...m, robot: m.robot || d.id });
+    list.sort((a, b) => (b.t || 0) - (a.t || 0));
+    store.set('missions', list);
+  }
 }
 
 export function resetTrail() { tele.trailX.length = 0; tele.trailY.length = 0; }

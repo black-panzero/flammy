@@ -3,7 +3,7 @@
 Same pure-numpy software rasterizer as Flamy (z-buffer, smooth normals with crease split, key-light
 shadow map with PCF, fill/rim light, warm seamless backdrop, faint silhouette lines). The legs are
 posed by forward kinematics from mass_properties.json, using the same leg IK and gait engine as the
-simulator (studio/perceptx_studio/sims/crab.py), so every pose shown is one the robot really commands.
+simulator (robots/crab/sim/crab_sim.py), so every pose shown is one the robot really commands.
 
     freecadcmd robots/crab/cad/build_crab.py     # first: writes build/parts/*.stl (scratch)
     python3 robots/crab/cad/render.py            # all views -> cad/renders/crab_*.png

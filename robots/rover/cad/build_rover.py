@@ -183,8 +183,28 @@ shell = cut(shell, tools)
 add("body_shell", "base", shell, C["body"], note="printed PLA tub, 2 mm walls, rounded")
 
 # outer pivot pads (raised discs on the side walls) + flanged bearings + pins
+BY = P["bogie_y"]
 for sx in (-1, 1):
     for sy in (-1, 1):
+        if not TANDEM:
+            # dual: the bogie plane sits over the dual gap (y = track/2), so each bogie turns on a printed
+            # OUTRIGGER boss from the side wall; an M8 shoulder bolt runs through it into a nut in the tub
+            y_end = BY - 7.4                              # outrigger face, against the bogie bearing
+            L_o = y_end - HW
+            org = Part.makeCone(15.0, 10.5, L_o, V(sx * bx, sy * HW, 0), V(0, sy, 0))
+            org = org.fuse(rbox(sx * bx - 24, sx * bx + 24, min(sy * HW, sy * (HW + 3.0)), max(sy * HW, sy * (HW + 3.0)),
+                                -10, 10, 8.0, "y"))
+            ribs = [box(sx * bx - 1.6, sx * bx + 1.6, min(sy * HW, sy * (HW + L_o * 0.75)), max(sy * HW, sy * (HW + L_o * 0.75)),
+                        -14.0, -6.0)]
+            org = fuse([org] + ribs).cut(cyl(4.1, L_o + 10, (sx * bx, sy * (HW - 5), 0), (0, sy, 0)))
+            add(f"outrigger_{'f' if sx > 0 else 'r'}{'l' if sy > 0 else 'r'}", "base", soften(org, 0.8), C["body2"],
+                note="printed bogie outrigger boss, 45 mm, M8 bolt through")
+            bolt = cyl(4.0, BY + 6.0 - (HW - 4), (sx * bx, sy * (HW - 4), 0), (0, sy, 0)).fuse(
+                cyl(6.5, 4.0, (sx * bx, sy * (BY + 6.4), 0), (0, sy, 0)))
+            bolt = bolt.cut(cyl(2.4, 3, (sx * bx, sy * (BY + 8.6), 0), (0, sy, 0)))
+            add(f"bogie_bolt_{'f' if sx > 0 else 'r'}{'l' if sy > 0 else 'r'}", "base", bolt, C["motor_cap"], mass=24.0,
+                material="steel", note="M8 x 60 shoulder bolt + nut (bogie pivot)")
+            continue
         pad = cyl(14.0, 3.0, (sx * bx, sy * HW, 0), (0, sy, 0))
         pad = pad.fuse(rbox(sx * bx - 22, sx * bx + 22, min(sy * HW, sy * (HW + 1.5)), max(sy * HW, sy * (HW + 1.5)),
                             -9, 9, 8.0, "y"))
@@ -323,9 +343,23 @@ add("fasteners_misc", "base", Part.makeSphere(4.0, V(0, 0, zf + 10)), C["metal"]
 LS = P["leg_span"] / 2
 AH = P["apex_h"]
 dyb = P["beam_y"] - P["bogie_y"]             # pair plate offset from the bogie plane
+HP = P["pair_pivot_h"]
+GAP = P["dual_gap"]
+DO = G.dual_offset()                           # tyre centre off the carrier centre (dual)
+CAP_Y = DO - P["wheel_w"] / 2 - 18.5           # N20 end-cap face, off the carrier centre (dual)
+TAB_T = 5.0                                    # leg-end lug thickness (y) that runs between the two end caps
+DROP = 16.0                                    # leg main web stops this far above the roll pin
 legs = []
-for sx in (-1, 1):
-    legs.append(xz_plate([(0, 0, 12.0), (sx * LS, -AH, 8.5)], -5.0, 5.0, 40))
+if TANDEM:
+    for sx in (-1, 1):
+        legs.append(xz_plate([(0, 0, 12.0), (sx * LS, -AH, 8.5)], -5.0, 5.0, 40))
+else:
+    # dual: the main web ends DROP above the pin; a thin lug drops into the slot between the two N20 end
+    # caps and ends in a boss along x that carries the roll pin (on the axle line when pair_pivot_h = 0)
+    for sx in (-1, 1):
+        legs.append(xz_plate([(0, 0, 12.0), (sx * LS, -AH + DROP, 7.0)], -5.0, 5.0, 40))
+        legs.append(xz_plate([(sx * LS, -AH + DROP, 4.5), (sx * LS, -AH, 4.5)], -TAB_T / 2, TAB_T / 2, 32))
+        legs.append(cyl(4.5, 12.0, (sx * LS - 6.0, 0, -AH), (1, 0, 0)))
 hub = cyl(13.0, 12.0, (0, -6, 0), (0, 1, 0))
 bogie = fuse(legs + [hub])
 # lightening slots in the legs, bores
@@ -334,17 +368,30 @@ for sx in (-1, 1):
     a = (sx * LS * 0.30, -AH * 0.30); b = (sx * LS * 0.72, -AH * 0.72)
     tools.append(slot_xz(a, b, 3.2, -6, 6))
 tools += [cyl(8.0, 20, (0, -10, 0), (0, 1, 0))]
-tools += [cyl(2.0, 20, (sx * LS, -10, -AH), (0, 1, 0)) for sx in (-1, 1)]
+if TANDEM:
+    tools += [cyl(2.0, 20, (sx * LS, -10, -AH), (0, 1, 0)) for sx in (-1, 1)]
+else:
+    tools += [cyl(1.45, 20, (sx * LS - 10, 0, -AH), (1, 0, 0)) for sx in (-1, 1)]
 bogie = cut(bogie, tools)
 bogie = soften(bogie, 0.8)
 add("bogie_frame", "bogie", bogie, C["ember"], note="printed PLA inverted-V bogie, ember")
-add("bogie_bearing", "bogie", cyl(9.5, 1.4, (0, 6, 0), (0, 1, 0)).fuse(cyl(8.0, 5, (0, -6, 0), (0, 1, 0))).cut(
-    cyl(4.0, 10, (0, -8, 0), (0, 1, 0))), C["metal"], mass=0.0, render_only=True)
-add("bogie_bolt", "bogie", cyl(6.5, 3.2, (0, 7.4, 0), (0, 1, 0)).fuse(cyl(4.0, 20, (0, -12, 0), (0, 1, 0))),
-    C["motor_cap"], mass=6.0, material="steel", note="M8 shoulder bolt + nut")
-for sx in (-1, 1):
-    pin = cyl(2.0, 5.0 + dyb + 4.0, (sx * LS, -5.5, -AH), (0, 1, 0)).fuse(cyl(4.2, 1.6, (sx * LS, -6.6, -AH), (0, 1, 0)))
-    add(f"pair_pin_{'f' if sx > 0 else 'r'}", "bogie", pin, C["metal"], mass=1.5, material="steel", note="M4 pivot pin")
+if TANDEM:
+    add("bogie_bearing", "bogie", cyl(9.5, 1.4, (0, 6, 0), (0, 1, 0)).fuse(cyl(8.0, 5, (0, -6, 0), (0, 1, 0))).cut(
+        cyl(4.0, 10, (0, -8, 0), (0, 1, 0))), C["metal"], mass=0.0, render_only=True)
+    add("bogie_bolt", "bogie", cyl(6.5, 3.2, (0, 7.4, 0), (0, 1, 0)).fuse(cyl(4.0, 20, (0, -12, 0), (0, 1, 0))),
+        C["motor_cap"], mass=6.0, material="steel", note="M8 shoulder bolt + nut")
+    for sx in (-1, 1):
+        pin = cyl(2.0, 5.0 + dyb + 4.0, (sx * LS, -5.5, -AH), (0, 1, 0)).fuse(cyl(4.2, 1.6, (sx * LS, -6.6, -AH), (0, 1, 0)))
+        add(f"pair_pin_{'f' if sx > 0 else 'r'}", "bogie", pin, C["metal"], mass=1.5, material="steel", note="M4 pivot pin")
+else:
+    # F688ZZ flanged bearing pressed into the hub (outer race turns with the bogie; bolt is in base_link)
+    add("bogie_bearing", "bogie", cyl(9.0, 1.2, (0, -7.2, 0), (0, 1, 0)).fuse(cyl(8.0, 5, (0, -6, 0), (0, 1, 0))).fuse(
+        cyl(8.0, 5, (0, 1, 0), (0, 1, 0))).cut(cyl(4.0, 20, (0, -10, 0), (0, 1, 0))), C["metal"], mass=8.0,
+        material="steel", note="2 x F688ZZ flanged bearing 8x16x5")
+    for sx in (-1, 1):
+        pin = cyl(1.5, 21.0, (sx * LS - 10.5, 0, -AH), (1, 0, 0))
+        add(f"roll_pin_{'f' if sx > 0 else 'r'}", "bogie", pin, C["metal"], mass=1.2, material="steel",
+            note="3 mm x 21 steel roll pin, pressed into the leg boss")
 
 # =========================================================================== PAIR BEAM (left, link frame at its pivot)
 HP = P["pair_pivot_h"]
@@ -378,13 +425,51 @@ if TANDEM:
         add(f"n20_{i}_motor", "pair", mot, C["metal"], mass=7.0, material="steel", note="N20 6 V gearmotor")
         add(f"n20_{i}_cap", "pair", capb.fuse(tabs), C["motor_cap"], mass=1.0, material="PA")
         add(f"n20_{i}_shaft", "pair", cyl(1.5, 9.0, (xw, y0, -HP), (0, 1, 0)), C["metal"], mass=0.0, render_only=True)
-else:   # dual: one beam across two wheels on a common axis, rolls about x
-    beam = rbox(-9, 9, -3, 3, -HP - 8, 9, 4.0, "y")
-    beam = fuse([beam, rbox(-8, 8, -3, wy + offs[0][1] - 12, -HP - 7, -HP + 7, 3.0, "y")])
-    add("pair_beam", "pair", soften(beam, 0.6), C["body2"], note="dual layout beam")
-    for i in range(2):
-        add(f"n20_{i}_motor", "pair", box(-6, 6, -22 + 30 * i, 2 + 30 * i, -HP - 5, -HP + 5), C["metal"], mass=12.0,
-            material="steel")
+else:   # dual: lorry-style twin wheels; the carrier sits in the gap between the tyres and rolls about x
+    # left link frame at the roll pin; +y = outboard.  N20 0: OUTER tyre (+y), N20 1: INNER tyre (-y).
+    yf = DO - P["wheel_w"] / 2                      # tyre inner face (|y|)
+    zc = -HP                                        # axle line
+    sleeves, bridges = [], []
+    for sg in (1, -1):
+        y0, y1 = sorted((sg * (CAP_Y + 4.5), sg * (yf - 1.0)))
+        sl = rbox(-7.5, 7.5, y0, y1, zc - 6.6, zc + 6.6, 3.0, "y")
+        sl = sl.cut(box(-6.1, 6.1, y0 - 1, y1 + 1, zc - 5.1, zc + 5.1))
+        sl = sl.cut(box(-3.0, 3.0, y0 + 3, y1 - 3, zc + 4, zc + 8))           # clamp-screw slot / lightening
+        sleeves.append(sl)
+    yb = yf - 1.0
+    for sx in (-1, 1):
+        x0, x1 = sorted((sx * 7.0, sx * 9.6))
+        br = rbox(x0, x1, -yb, yb, zc - 6.6, zc + 6.6, 2.5, "x")
+        if HP > 5.0:   # pin above the block: the bridges grow a lug up to it
+            br = br.fuse(xz_plate([(0.5 * (x0 + x1), zc, 1.3), (0.5 * (x0 + x1), 0, 1.3)], -6, 6))
+        bridges.append(br)
+    car = fuse(sleeves + bridges)
+    car = car.cut(cyl(2.65, 30, (-15, 0, 0), (1, 0, 0)))                      # roll-pin bushing bores
+    car = soften(car, 0.5)
+    add("dual_carrier", "pair", car, C["body2"], note="printed dual-wheel carrier: 2 N20 sleeves + 2 bridges")
+    for sx in (-1, 1):
+        xi = 7.0 if sx > 0 else -9.6                     # bushing body fills the bridge bore
+        xf = 9.6 if sx > 0 else -10.2                    # flange on the outside face
+        bu = cyl(2.6, 2.6, (xi, 0, 0), (1, 0, 0)).fuse(cyl(3.4, 0.6, (xf, 0, 0), (1, 0, 0)))
+        bu = bu.cut(cyl(1.5, 30, (-15, 0, 0), (1, 0, 0)))
+        add(f"roll_bushing_{'f' if sx > 0 else 'r'}", "pair", bu, C["brass"], mass=0.5, material="brass",
+            note="3x5x3 flanged oilite bushing")
+    for i, sg in enumerate((1, -1)):
+        yA = sg * (yf + 0.5)                              # gearbox starts just inside the hub cup
+        g0, g1 = sorted((yA, yA + sg * 9.0))                 # gearbox, inside the hub cup
+        m0, m1 = sorted((yA, yA - sg * 15.0))                # motor can, in the sleeve
+        c0, c1 = sorted((yA - sg * 15.0, yA - sg * 19.0))    # end cap, in the centre slot
+        gb = box(-6, 6, g0, g1, zc - 5, zc + 5)
+        mot = box(-6, 6, m0, m1, zc - 5, zc + 5)
+        mot = mot.makeFillet(2.5, edges_parallel(mot, "y"))
+        capb = box(-5.5, 5.5, c0, c1, zc - 4.5, zc + 4.5)
+        ye = yA - sg * 19.0
+        tabs = fuse([box(d - 0.8, d + 0.8, min(ye, ye - sg * 1.5), max(ye, ye - sg * 1.5), zc + 1.0, zc + 3.0) for d in (-3.0, 3.0)])
+        add(f"n20_{i}_gearbox", "pair", gb, C["brass"], mass=4.0, material="brass")
+        add(f"n20_{i}_motor", "pair", mot, C["metal"], mass=7.0, material="steel", note="N20 6 V 100 rpm gearmotor")
+        add(f"n20_{i}_cap", "pair", capb.fuse(tabs), C["motor_cap"], mass=1.0, material="PA")
+        add(f"n20_{i}_shaft", "pair", cyl(1.5, 3.5, (0, yA + sg * 9.0 - (3.5 if sg < 0 else 0), zc), (0, 1, 0)), C["metal"],
+            mass=0.0, render_only=True)
 
 # =========================================================================== WHEEL (left, link frame at the axle centre)
 WW = P["wheel_w"]
@@ -411,16 +496,34 @@ for k in range(NL):
 tyre = tyre.fuse(lugs).removeSplitter()
 tyre = tyre.common(cyl(R, WW, (0, -WW / 2, 0), (0, 1, 0)))
 add("tyre", "wheel", tyre, C["tire"], material="TPU", note="TPU 95A chevron tread")
-HW_ = 16.0
-hub = cyl(r_h, HW_, (0, -HW_ / 2, 0), (0, 1, 0))
-hub = hub.cut(cyl(r_h - 2.5, HW_ - 5.0, (0, -HW_ / 2 + 2.5, 0), (0, 1, 0)).cut(cyl(6.0, HW_, (0, -HW_ / 2, 0), (0, 1, 0))))
-for k in range(6):
-    a = 2 * math.pi * k / 6 + math.pi / 6
-    hub = hub.cut(cyl(3.6, HW_ + 2, (12.0 * math.cos(a), -HW_ / 2 - 1, 12.0 * math.sin(a)), (0, 1, 0)))
-hub = hub.cut(cyl(1.55, HW_ + 2, (0, -HW_ / 2 - 1, 0), (0, 1, 0)))
-add("hub", "wheel", hub, C["ember"], note="printed PLA hub, ember")
-add("hubcap", "wheel", cyl(5.0, 2.0, (0, HW_ / 2, 0), (0, 1, 0)).fuse(cyl(3.0, 1.0, (0, HW_ / 2 + 2, 0), (0, 1, 0))),
-    C["motor_cap"], mass=1.0, material="steel", note="M2 screw + cap")
+if TANDEM:
+    HW_ = 16.0
+    hub = cyl(r_h, HW_, (0, -HW_ / 2, 0), (0, 1, 0))
+    hub = hub.cut(cyl(r_h - 2.5, HW_ - 5.0, (0, -HW_ / 2 + 2.5, 0), (0, 1, 0)).cut(cyl(6.0, HW_, (0, -HW_ / 2, 0), (0, 1, 0))))
+    for k in range(6):
+        a = 2 * math.pi * k / 6 + math.pi / 6
+        hub = hub.cut(cyl(3.6, HW_ + 2, (12.0 * math.cos(a), -HW_ / 2 - 1, 12.0 * math.sin(a)), (0, 1, 0)))
+    hub = hub.cut(cyl(1.55, HW_ + 2, (0, -HW_ / 2 - 1, 0), (0, 1, 0)))
+    add("hub", "wheel", hub, C["ember"], note="printed PLA hub, ember")
+    add("hubcap", "wheel", cyl(5.0, 2.0, (0, HW_ / 2, 0), (0, 1, 0)).fuse(cyl(3.0, 1.0, (0, HW_ / 2 + 2, 0), (0, 1, 0))),
+        C["motor_cap"], mass=1.0, material="steel", note="M2 screw + cap")
+else:
+    # symmetric hub: a 9.2 mm deep cup each side (the N20 gearbox sits in the motor-side cup), a 2 mm web with
+    # a 3 mm D-bore in the middle, 6 lightening holes in the rim.  Symmetric, so the same wheel mesh is the
+    # outer and the inner tyre of every dual set.
+    HW_ = WW - 2.0
+    hub = cyl(r_h, HW_, (0, -HW_ / 2, 0), (0, 1, 0))
+    for sg in (1, -1):
+        hub = hub.cut(cyl(9.2, HW_ / 2 - 1.0 + 0.5, (0, sg * 1.0, 0), (0, sg, 0)))
+        hub = hub.cut(cyl(r_h - 2.2, HW_ / 2 - 2.6 + 0.5, (0, sg * 2.6, 0), (0, sg, 0)).cut(
+            cyl(11.4, HW_, (0, -HW_ / 2, 0), (0, 1, 0))))
+    for k in range(6):
+        a = 2 * math.pi * k / 6 + math.pi / 6
+        hub = hub.cut(cyl(2.6, HW_ + 2, (15.4 * math.cos(a), -HW_ / 2 - 1, 15.4 * math.sin(a)), (0, 1, 0)))
+    hub = hub.cut(cyl(1.55, HW_ + 2, (0, -HW_ / 2 - 1, 0), (0, 1, 0)))
+    add("hub", "wheel", soften(hub, 0.4), C["ember"], note="printed PLA hub, ember, symmetric cups")
+    add("shaft_clip", "wheel", cyl(2.6, 0.6, (0, 1.0, 0), (0, 1, 0)), C["metal"], mass=0.3, material="steel",
+        note="3 mm e-clip / M2 grub screw on the D-shaft")
 
 
 # =========================================================================== mass properties
@@ -506,7 +609,9 @@ for p in PARTS:
 sys.path.insert(0, HERE)
 from export_models import assemble_mp  # noqa: E402  (pure numpy; expands the 4 types onto 29 links)
 mp = assemble_mp(types, frames, breakdown, source="cad")
-mp["bom_counts"] = dict(n20=16, tyres=16, bogies=4, pair_beams=8, flanged_bearings=4, bushings=8)
+mp["bom_counts"] = (dict(n20=16, tyres=16, bogies=4, pair_beams=8, flanged_bearings=4, bushings=8) if TANDEM else
+                    dict(n20=16, tyres=16, bogies=4, dual_carriers=8, flanged_bearings=8, roll_bushings=16, roll_pins=8,
+                         m8_shoulder_bolts=4))
 os.makedirs(os.path.join(BUILD, "parts"), exist_ok=True)
 os.makedirs(os.path.join(ROBOT, "meshes"), exist_ok=True)
 with open(os.path.join(HERE, "mass_properties.json"), "w") as f:

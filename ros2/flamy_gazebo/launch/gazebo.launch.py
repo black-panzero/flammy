@@ -2,7 +2,7 @@
 ros2 launch flamy_gazebo gazebo.launch.py [world:=flamy_world.sdf] [headless:=false]
 Balancing is not done by Gazebo: run flamy_bridge (or your node) to close the loop on /flamy/imu ->
 /wheel_velocity_controller/commands with the firmware law (protocol/PROTOCOL.md). MuJoCo
-(studio/perceptx_studio/sim_core.py) is the primary, tuned simulator."""
+(robots/flamy/sim/flamy_sim.py) is the primary, tuned simulator."""
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription

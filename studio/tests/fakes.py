@@ -1,4 +1,4 @@
-"""Test doubles: a kinematic stand-in for sim_core.FlamySim (no physics, same interface)."""
+"""Test doubles: kinematic stand-ins for FlamySim and the rover/crab sims (no physics, same interface)."""
 from __future__ import annotations
 
 import math

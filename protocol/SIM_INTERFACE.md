@@ -1,6 +1,6 @@
 # Robot simulation interface (all robots)
 
-Studio loads a robot's simulator from its manifest `sim:` block (`module`, `class`, `mjcf`) and wraps it
+Studio loads a robot's simulator from its manifest `sim:` block (`file`, `class`, `mjcf`, paths relative to `robots/<id>/`) and wraps it
 in the same FWP1 UDP endpoint (127.0.0.1:4211 or `--sim-host`). Every sim class implements:
 
 ```python
@@ -21,4 +21,6 @@ class XxxSim:
 
 Rules: ESTOP from any source latches until ARM; DRIVE/DRIVE3 only from the owner; TTL ≤ 1000 ms ramps to 0;
 FALLEN when |roll| or |pitch| exceeds the robot's fall angle. INFO `motor`: rover 3 (dc_multi), crab 2 (servo_bus), board 255.
-Sims for new robots live in `studio/perceptx_studio/sims/<id>.py`; Flamy keeps `perceptx_studio.sim_core`.
+Sims live in their robot package, `robots/<id>/sim/<id>_sim.py`, imported by file path with `studio/` on sys.path
+(`from perceptx_studio import protocol`). `perceptx_studio.sim_core` and `perceptx_studio.sims.rover|crab` are
+one-release re-export shims.

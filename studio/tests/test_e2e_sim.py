@@ -1,5 +1,5 @@
-"""End-to-end: `python3 -m perceptx_studio --sim` with the real MuJoCo sim_core, driven over /ui.
-Skipped when sim_core.py (owned by the simulation agent) is not present."""
+"""End-to-end: `python3 -m perceptx_studio --sim --robot flamy` with the real MuJoCo FlamySim
+(robots/flamy/sim/flamy_sim.py), driven over /ui. Skipped when the sim or mujoco is not present."""
 import asyncio
 import importlib.util
 import json
@@ -16,7 +16,7 @@ from pathlib import Path
 from websockets.asyncio.client import connect
 
 STUDIO = Path(__file__).resolve().parents[1]
-HAVE_SIM = (STUDIO / "perceptx_studio" / "sim_core.py").is_file() and importlib.util.find_spec("mujoco")
+HAVE_SIM = (STUDIO.parent / "robots" / "flamy" / "sim" / "flamy_sim.py").is_file() and importlib.util.find_spec("mujoco")
 
 
 def free_port(kind=socket.SOCK_STREAM) -> int:
@@ -27,13 +27,13 @@ def free_port(kind=socket.SOCK_STREAM) -> int:
     return p
 
 
-@unittest.skipUnless(HAVE_SIM, "sim_core.py / mujoco not available")
+@unittest.skipUnless(HAVE_SIM, "flamy_sim.py / mujoco not available")
 class EndToEndSim(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.ws_port = free_port()
         self.proc = subprocess.Popen(
-            [sys.executable, "-m", "perceptx_studio", "--sim", "--host", "127.0.0.1",
+            [sys.executable, "-m", "perceptx_studio", "--sim", "--robot", "flamy", "--host", "127.0.0.1",
              "--http-port", str(free_port()), "--ws-port", str(self.ws_port),
              "--sim-port", str(free_port(socket.SOCK_DGRAM)), "--data-dir", self.tmp.name],
             cwd=STUDIO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

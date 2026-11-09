@@ -8,13 +8,19 @@ from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "studio"))
-from perceptx_studio.sim_core import FlamySim, S_BALANCING  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+PKG = os.path.dirname(HERE)                               # robots/flamy
+ROOT = os.path.dirname(os.path.dirname(PKG))              # repo root
+if os.path.join(ROOT, "studio") not in sys.path:
+    sys.path.insert(0, os.path.join(ROOT, "studio"))
 from perceptx_studio import protocol as P  # noqa: E402
+from perceptx_studio.sims import import_package_file  # noqa: E402
+
+_sim = import_package_file("flamy", "sim/flamy_sim.py")   # robots/flamy/sim/flamy_sim.py, by path
+FlamySim, S_BALANCING = _sim.FlamySim, _sim.S_BALANCING
 
 SRC = P.SRC_STUDIO
-FLAT_MJCF = os.path.join(ROOT, "robots", "flamy", "mjcf", "flat.xml")   # empty floor, no obstacles
+FLAT_MJCF = os.path.join(PKG, "mjcf", "flat.xml")   # empty floor, no obstacles
 DT = 0.01  # outer loop (client side) period
 
 

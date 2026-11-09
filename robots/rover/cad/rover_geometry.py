@@ -7,36 +7,42 @@ Frame (REP-103): base_link origin on the centreline at the bogie-pivot height, x
 camera side), y left, z up.  Millimetres here; exporters convert to metres.
 
 Suspension (per side): a FRONT and a REAR inverted-V bogie pivot on the body side at their apex.
-Each V leg ends in a pivoting wheel-pair beam:
-  pair_layout = "tandem": 2 wheels fore-aft on the beam, beam pitches about y (default)
-  pair_layout = "dual":   2 wheels side by side on one beam, beam rolls about x
-All suspension joints are passive.  Joint sign: + = nose up (axis -y for pitch joints).
+Each V leg ends in a pivoting wheel carrier:
+  pair_layout = "dual":   (default, the evaluated design) a lorry-style DUAL wheel set: 2 tyres side by
+                          side on one axle line, outer + inner, each with its own N20 in a carrier block
+                          that sits in the gap between the tyres and ROLLS about x on the leg-end pin.
+                          The bogie leg comes down into that gap, so carrier centre = leg plane = track/2.
+  pair_layout = "tandem": (legacy, not evaluated) 2 wheels fore-aft on a beam that pitches about y.
+All suspension joints are passive.  Bogie joints: axis -y, + = nose up.  Dual carrier (pair) joints:
+axis +x on both sides, + = right-hand about +x (the tyre at larger y, i.e. the left tyre, goes up).
 """
 import math
 import os
 
 P = dict(
-    pair_layout=os.environ.get("ROVER_PAIR_LAYOUT", "tandem"),   # tandem | dual
+    pair_layout=os.environ.get("ROVER_PAIR_LAYOUT", "dual"),     # dual | tandem (legacy)
     # wheels
-    wheel_d=56.0, wheel_w=20.0,
-    track=float(os.environ.get("ROVER_TRACK", 280.0)),          # left-right wheel centre distance
-    # tandem pair beam
-    pair_pitch=62.0,                 # wheel centre spacing on one beam (tandem)
-    dual_gap=4.0,                    # tyre-to-tyre gap (dual)
-    pair_pivot_h=4.0,                # beam pivot above the wheel axles (low: no wheelie under traction)
+    wheel_d=56.0, wheel_w=22.0,
+    track=float(os.environ.get("ROVER_TRACK", 284.0)),          # left-right distance of the dual-set centres
+    # dual carrier: tyre inner faces dual_gap apart.  The gap holds the two N20s back to back (gearbox sunk
+    # into the hub cup, motor + end cap 18.5 mm proud of the tyre face, cap ends 5.5 mm off the centre) and,
+    # in the 11 mm slot between the two end caps, the leg-end lug with the roll pin ON the axle line.
+    dual_gap=48.0,
+    pair_pivot_h=0.0,                # carrier roll pin above the axle line: 0 = on it (max roll stability)
+    pair_pitch=62.0,                 # wheel centre spacing on one beam (tandem only)
     # inverted-V bogie
-    leg_span=140.0,                  # distance between the two pair pivots of one V
-    apex_h=52.0,                     # V apex (body pivot) above the pair pivots
-    bogie_spacing=276.0,             # front apex x - rear apex x
+    leg_span=130.0,                  # distance between the two carrier pivots of one V
+    apex_h=56.0,                     # V apex (body pivot) above the carrier pivots (apex stays 84 mm up)
+    bogie_spacing=260.0,             # front apex x - rear apex x
     # body (base frame z = 0 at the bogie pivots)
     body_l=380.0, body_w=180.0, body_h=70.0,
     body_z0=-14.0,                   # body underside (base frame): pivots sit low on the body side
     wall=2.0, corner_r=26.0,
-    # lateral planes (|y|, mm)
-    bogie_y=106.0,                   # bogie hub / legs mid-plane
-    beam_y=116.0,                    # pair beam plate mid-plane
+    # lateral planes (|y|, mm); dual: bogie legs run in the plane of the carrier centre (= track/2)
+    bogie_y=142.0,                   # bogie hub / legs mid-plane (on a printed outrigger from the body side)
+    beam_y=142.0,                    # carrier pivot plane (= track / 2: inner tyre face 96 mm off centre)
     # joint limits (deg)
-    bogie_range=35.0, pair_range=32.0,
+    bogie_range=35.0, pair_range=32.0, pair_roll_range=20.0,
     # phone mast
     mast_x=150.0, mast_h=62.0, phone_tilt=12.0,
     phone_h=146.7, phone_w=71.5, phone_t=7.65, phone_mass=174.0,
@@ -45,6 +51,9 @@ P = dict(
     n20_mass=12.0, battery_mass=95.0,
     n20_rotor_reflected=2.0e-5,      # kg m^2: N20 rotor ~0.8 g cm^2 x (ratio 50)^2, seen at the wheel
 )
+if P["pair_layout"] == "tandem" and not os.environ.get("ROVER_GEOM"):   # legacy tandem numbers
+    P.update(wheel_w=20.0, track=float(os.environ.get("ROVER_TRACK", 280.0)), pair_pivot_h=4.0, apex_h=52.0,
+             leg_span=140.0, bogie_spacing=276.0, bogie_y=106.0, beam_y=116.0)
 
 if os.environ.get("ROVER_GEOM"):            # JSON overrides for design sweeps
     import json as _json
@@ -63,11 +72,24 @@ def apex_ground_z():
     return wheel_r() + P["pair_pivot_h"] + P["apex_h"]
 
 
+def dual():
+    return P["pair_layout"] != "tandem"
+
+
+def pair_range_deg():
+    return P["pair_roll_range"] if dual() else P["pair_range"]
+
+
+def dual_offset():
+    """Lateral distance of each tyre centre from the carrier centre (dual)."""
+    return (P["wheel_w"] + P["dual_gap"]) / 2.0
+
+
 def wheel_offsets():
     """Wheel centres relative to the pair pivot, (dx, dy_outboard, dz), first = front / outer."""
     hp = P["pair_pivot_h"]
     if P["pair_layout"] == "dual":
-        o = (P["wheel_w"] + P["dual_gap"]) / 2.0
+        o = dual_offset()
         return [(0.0, o, -hp), (0.0, -o, -hp)]
     return [(P["pair_pitch"] / 2.0, 0.0, -hp), (-P["pair_pitch"] / 2.0, 0.0, -hp)]
 
@@ -80,7 +102,7 @@ def tree():
     out = [dict(name="base_link", parent=None, joint=None, jtype=None, xyz=(0, 0, 0), abs=(0, 0, 0),
                 axis=None, range=None, kind="base", side=0)]
     yw = P["track"] / 2.0
-    pair_axis = (0, -1, 0) if P["pair_layout"] == "tandem" else (1, 0, 0)
+    pair_axis = (1, 0, 0) if dual() else (0, -1, 0)    # dual: roll, same axis both sides
     wheel_idx = {}
     for sname, s in SIDES:
         k = 0
@@ -95,7 +117,7 @@ def tree():
                 pxyz = (pf * P["leg_span"] / 2.0, s * (P["beam_y"] - P["bogie_y"]), -P["apex_h"])
                 pabs = tuple(babs[i] + pxyz[i] for i in range(3))
                 out.append(dict(name=pair + "_link", parent=bogie + "_link", joint=pair, jtype="revolute", xyz=pxyz,
-                                abs=pabs, axis=pair_axis, range=math.radians(P["pair_range"]), kind="pair", side=s))
+                                abs=pabs, axis=pair_axis, range=math.radians(pair_range_deg()), kind="pair", side=s))
                 for (dx, dyo, dz) in wheel_offsets():
                     k += 1
                     wl = f"{sname}_wheel_{k}"
@@ -117,4 +139,8 @@ if __name__ == "__main__":
     for n in tree():
         print(f"{n['name']:40s} {str(n['joint']):36s} abs=({n['abs'][0]:7.1f},{n['abs'][1]:7.1f},{n['abs'][2]:7.1f})")
     print("apex height above ground", apex_ground_z())
+    xs = sorted({round(n["abs"][0], 1) for n in tree() if n["kind"] == "wheel"})
+    ys = sorted({round(n["abs"][1], 1) for n in tree() if n["kind"] == "wheel" and n["side"] > 0})
+    print("wheel x positions", xs, " left wheel y", ys, " length", max(xs) - min(xs) + P["wheel_d"],
+          " width", 2 * max(ys) + P["wheel_w"])
     print(joint_order())

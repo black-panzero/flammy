@@ -9,10 +9,12 @@
 
   Kinematic tree (all suspension passive):
     base_link -> 4 x <side>_<front|rear>_bogie_link        revolute, joint names = manifest `joints:`
-              -> 2 x <bogie>_<front|rear>_pair_link       revolute (tandem: pitch, axis -y; + = nose up)
-              -> 2 x <side>_wheel_<1..8>                  continuous (1 = frontmost), N20 gearmotor each
+              -> 2 x <bogie>_<front|rear>_pair_link       revolute: DUAL-wheel carrier, passive ROLL,
+                                                          axis +x on both sides, + = left tyre up
+              -> 2 x <side>_wheel_<1..8>                  continuous, N20 gearmotor each; position p = 1..4
+                                                          front to rear, wheel 2p-1 = OUTER tyre, 2p = INNER
   Meshes: STL in METRES in each link frame (base_link, bogie_left/right, pair_left/right, wheel_left/right).
-  Collision: primitives only (box body, capsule-ish cylinders for legs, cylinder tyres).
+  Collision: primitives only (box body, cylinders for legs, a cylinder for each carrier's motor block, cylinder tyres).
 
   phone_camera_link = iPhone 13 rear wide camera; it faces FORWARD (+x), pitched down by the cradle tilt.
   Optical frames follow REP-103 camera conventions (z forward, x right, y down).
@@ -57,7 +59,7 @@
     </collision>
   </link>
 
-  <!-- one wheel on a pair beam: k = wheel number 1..8 on that side (1 = front) -->
+  <!-- one tyre of a dual set: k = wheel number 1..8 on that side (odd = outer, even = inner) -->
   <xacro:macro name="wheel" params="side reflect k dx dy parent">
     <link name="${side}_wheel_${k}">
       <inertial>
@@ -99,8 +101,9 @@
         <material name="beam_grey"/>
       </visual>
       <collision>
-        <origin xyz="0 ${reflect * 0.004} -0.012" rpy="0 0 0"/>
-        <geometry><box size="0.05 0.024 0.014"/></geometry>
+        <!-- motor block between the two tyres, along y -->
+        <origin xyz="0 0 ${-pair_pivot_h}" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${pair_block_r}" length="${pair_block_len}"/></geometry>
       </collision>
     </link>
     <joint name="${bogie}_${fb}_pair" type="revolute">

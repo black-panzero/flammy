@@ -83,11 +83,13 @@ export const preferredRobot = () => storage.get('robot', 'flamy');
 const GLYPH = {
   // two-wheeled balancer: tall body on one wheel, seen from the side
   flamy: '<rect x="8" y="2.75" width="4" height="9" rx="1.5"/><circle cx="10" cy="14.5" r="3"/><path d="M3 17.75h14"/>',
-  // body over two inverted-V bogies, wheel pairs on the ground
+  // body over two inverted-V bogies, a dual wheel (two tyres side by side, one axle) at each leg end
   rover: '<rect x="3.5" y="4.5" width="13" height="4" rx="1.5"/><path d="M6.5 8.5 4 13.5M6.5 8.5 9 13.5M13.5 8.5 11 13.5M13.5 8.5 16 13.5"/><circle cx="4" cy="15" r="1.5"/><circle cx="9" cy="15" r="1.5"/><circle cx="11" cy="15" r="1.5"/><circle cx="16" cy="15" r="1.5"/>',
   // round body, six radial legs, seen from above
   crab: '<circle cx="10" cy="10" r="3.25"/><path d="M12.8 8.4 16 6.2l1.2 1.4M12.8 11.6 16 13.8l1.2-1.4M7.2 8.4 4 6.2 2.8 7.6M7.2 11.6 4 13.8l-1.2-1.4M10 6.75V3.5l1.6-.9M10 13.25v3.25l-1.6.9"/>',
 };
+
+GLYPH.balancer = GLYPH.flamy; GLYPH.hexapod = GLYPH.crab; GLYPH.bogie = GLYPH.rover;
 
 export function robotGlyph(id, cls = '') {
   const NS = 'http://www.w3.org/2000/svg';

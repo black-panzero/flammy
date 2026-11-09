@@ -1,12 +1,12 @@
 """Evaluate a param set on the acceptance scenarios and save plots.
 
-    python3 training/eval.py                     # tuned_params.json (falls back to protocol defaults)
-    python3 training/eval.py --defaults          # protocol.py defaults
-    python3 training/eval.py --params '{"kp_pitch": 1.2}'
+    python3 robots/flamy/training/eval.py                     # tuned_params.json (falls back to protocol defaults)
+    python3 robots/flamy/training/eval.py --defaults          # protocol.py defaults
+    python3 robots/flamy/training/eval.py --params '{"kp_pitch": 1.2}'
 
 Scenarios (nominal robot unless noted): stand still 30 s, push 2 N 0.2 s, track 0.3 m/s, turn 1 rad/s,
 and stand + push + track with the phone at 134 g and 214 g (+-40 g). Prints a table, writes
-training/results/eval.json and eval_*.png.
+robots/flamy/training/results/eval.json and eval_*.png.
 """
 from __future__ import annotations
 

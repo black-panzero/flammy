@@ -72,7 +72,7 @@ femur -1.40..1.75, tibia -0.60..2.40 rad; STS3215 effort 1.9 N m, velocity 4.7 r
 ## Firmware plan (planned, not built)
 
 `robots/crab/firmware` (PlatformIO env `crab_esp32s3`). It is a port of the virtual firmware in
-`studio/perceptx_studio/sims/crab.py`, which is written with no MuJoCo calls so it can be ported line by line:
+`robots/crab/sim/crab_sim.py`, which is written with no MuJoCo calls so it can be ported line by line:
 
 1. `lib/fwp1`: shared with Flamy (DRIVE3, JOINTS, the crab param table ids 32-39 from `robot.yaml`).
 2. `lib/crab_kin`: `CrabKinematics`, analytic 3-DOF IK / FK per leg.
@@ -92,10 +92,10 @@ femur -1.40..1.75, tibia -0.60..2.40 rad; STS3215 effort 1.9 N m, velocity 4.7 r
 | `cad/export_models.py` | -> `urdf/crab.urdf.xacro` (+ properties, flattened `crab.urdf`, `check_urdf` clean), `mjcf/crab.xml`, `mjcf/scene.xml`, and the `physical` / `mass_properties` sections of `robot.yaml` |
 | `cad/render.py` | numpy software renderer with shadows (FreeCAD can't render headless) -> `cad/renders/` and `~/Pictures/Screenshots/crab_*.png` |
 | `mjcf/scene.xml` | robot + 6 x 6 m height-field floor (`set_terrain`: flat / rough / rocks / ramp), `sit` and `stand` keyframes |
-| `../../studio/perceptx_studio/sims/crab.py` | `CrabSim` (SIM_INTERFACE.md), plus the kinematics, gait and supervisor |
-| `../../training/crab_eval.py` | gait x scenario evaluation -> `sim_results.md` / `.png`. `--selftest` runs the protocol checks |
+| `sim/crab_sim.py` | `CrabSim` (SIM_INTERFACE.md), plus the kinematics, gait and supervisor |
+| `training/crab_eval.py` (+ `training/jobs.py`: Studio jobs `eval`, `gait_search`) | gait x scenario evaluation -> `sim_results.md` / `.png`. `--selftest` runs the protocol checks |
 
-Regenerate everything: `freecadcmd robots/crab/cad/build_crab.py && python3 robots/crab/cad/export_models.py && python3 robots/crab/cad/render.py && python3 training/crab_eval.py`.
+Regenerate everything: `freecadcmd robots/crab/cad/build_crab.py && python3 robots/crab/cad/export_models.py && python3 robots/crab/cad/render.py && python3 robots/crab/training/crab_eval.py`.
 
 ## Simulation status
 

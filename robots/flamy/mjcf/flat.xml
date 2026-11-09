@@ -1,4 +1,4 @@
-<!-- Flamy on an empty floor: used by training/ (eval, gain search) so long runs never meet obstacles. -->
+<!-- Flamy on an empty floor: used by robots/flamy/training/ (eval, gain search) so long runs never meet obstacles. -->
 <mujoco model="flamy_flat">
   <include file="flamy.xml"/>
   <worldbody>

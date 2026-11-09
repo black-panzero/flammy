@@ -1,128 +1,13 @@
-// Live instruments: side-view pitch instrument (Flamy's silhouette), top-down odometry, wheel bars.
+// Shared live instruments: top-down odometry and wheel bars. Robot-specific drawings are plugins
+// (robots/<id>/ui/instrument.js).
 import { onFrame, fitCanvas, token } from '../frame.js';
 import { tele } from '../model.js';
 import { store } from '../store.js';
-import { FLAMY } from '../data/flamy.js';
 
 const D2R = Math.PI / 180;
 const param = (n, d) => { const p = store.get('params'); return p && n in p ? p[n] : d; };
 
 function themeKey() { return document.documentElement.dataset.themeResolved || ''; }
-
-// ---------------------------------------------------------------- pitch instrument
-export function pitchInstrument(canvas, { compact = false } = {}) {
-  let shown = 0, lastT = performance.now(), wheelAngle = 0, lastV = -1, lastW = 0, lastTheme = '';
-  const off = onFrame((t) => {
-    if (!canvas.isConnected || canvas.offsetParent === null) return;
-    const s = tele.latest;
-    const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
-    const r = canvas.getBoundingClientRect();
-    if (s && tele.version === lastV && r.width === lastW && themeKey() === lastTheme && Math.abs(shown - s.pitch_deg) < 0.01) return;
-    lastV = tele.version; lastW = r.width; lastTheme = themeKey();
-    const f = fitCanvas(canvas); if (!f) return;
-    const { ctx, w, h } = f;
-    ctx.clearRect(0, 0, w, h);
-    const pitch = s ? s.pitch_deg : 0;
-    // display smoothing at the frame rate: telemetry is 30 Hz, the screen 60–120 Hz
-    shown += (pitch - shown) * Math.min(1, dt * 22);
-    const v = s ? ((s.v_left + s.v_right) / 2) / 1000 : 0;
-    const wheelR = (FLAMY.physical.wheel_diameter / 2) / 1000;
-    wheelAngle += (v / wheelR) * dt;
-
-    let groundY = h - (compact ? 22 : 34);
-    // px per metre: fit the protractor (r = 0.38 m around the axle) plus its labels in both axes
-    const scale = Math.max(40, Math.min((groundY - 30) / 0.425, (w / 2 - 44) / 0.33));
-    // centre the composition vertically when the tile is tall
-    groundY = Math.min(groundY, h / 2 + (0.425 * scale + 22) / 2 + 12);
-    const ax = w / 2, ay = groundY - FLAMY.physical.axle_height / 1000 * scale;
-    const ink = token('--text'), line = token('--line-2'), faint = token('--text-3');
-
-    // ground
-    ctx.strokeStyle = line; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(16, groundY + 0.5); ctx.lineTo(w - 16, groundY + 0.5); ctx.stroke();
-    // ground hatches move with the wheel so travel reads at a glance
-    ctx.strokeStyle = token('--line');
-    const hatch = 18, phase = ((wheelAngle * wheelR * scale) % hatch + hatch) % hatch;
-    for (let x = 16 - phase; x < w - 16; x += hatch) {
-      if (x < 16) continue;
-      ctx.beginPath(); ctx.moveTo(x, groundY + 4); ctx.lineTo(x - 5, groundY + 10); ctx.stroke();
-    }
-
-    // protractor arc around the axle
-    const R = 0.38 * scale;
-    const fall = param('fall_angle_deg', 40), tilt = param('max_tilt_deg', 8);
-    ctx.lineWidth = 1;
-    // max-lean band
-    ctx.strokeStyle = token('--surface-3'); ctx.lineWidth = 6;
-    ctx.beginPath(); ctx.arc(ax, ay, R, -Math.PI / 2 - tilt * D2R, -Math.PI / 2 + tilt * D2R); ctx.stroke();
-    ctx.lineWidth = 1; ctx.strokeStyle = line;
-    ctx.beginPath(); ctx.arc(ax, ay, R, -Math.PI / 2 - 60 * D2R, -Math.PI / 2 + 60 * D2R); ctx.stroke();
-    ctx.font = `10px ${token('--mono')}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    for (let a = -60; a <= 60; a += 5) {
-      const ang = -Math.PI / 2 + a * D2R, major = a % 10 === 0;
-      const r0 = R - (major ? 7 : 4);
-      ctx.strokeStyle = major ? token('--text-3') : line;
-      ctx.beginPath(); ctx.moveTo(ax + Math.cos(ang) * r0, ay + Math.sin(ang) * r0); ctx.lineTo(ax + Math.cos(ang) * R, ay + Math.sin(ang) * R); ctx.stroke();
-      if (major && a % 20 === 0 && !compact) {
-        ctx.fillStyle = faint;
-        if (a !== 0) ctx.fillText(Math.abs(a) + '°', ax + Math.cos(ang) * (R + 14), ay + Math.sin(ang) * (R + 14));
-      }
-    }
-    // fall limits
-    ctx.strokeStyle = token('--danger'); ctx.lineWidth = 1.5;
-    for (const sg of [-1, 1]) {
-      const ang = -Math.PI / 2 + sg * fall * D2R;
-      ctx.beginPath(); ctx.moveTo(ax + Math.cos(ang) * (R - 10), ay + Math.sin(ang) * (R - 10)); ctx.lineTo(ax + Math.cos(ang) * (R + 4), ay + Math.sin(ang) * (R + 4)); ctx.stroke();
-    }
-    // target marker
-    if (s) {
-      const ang = -Math.PI / 2 + (s._target || 0) * D2R;
-      ctx.fillStyle = token('--ember');
-      ctx.save(); ctx.translate(ax + Math.cos(ang) * (R + 3), ay + Math.sin(ang) * (R + 3)); ctx.rotate(ang + Math.PI / 2);
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-4.5, -7); ctx.lineTo(4.5, -7); ctx.closePath(); ctx.fill(); ctx.restore();
-    }
-
-    // Flamy, side view, facing right. + pitch = top forward = clockwise on screen.
-    const mm = scale / 1000;
-    ctx.save();
-    ctx.translate(ax, ay); ctx.rotate(shown * D2R);
-    const P = FLAMY.physical;
-    // body (electronics + battery tower)
-    const bodyW = P.body_depth * mm, bodyTop = 182 * mm;
-    ctx.fillStyle = ink;
-    ctx.beginPath(); ctx.roundRect(-bodyW / 2, -bodyTop, bodyW, bodyTop + 14 * mm, 9 * mm); ctx.fill();
-    // battery seam
-    ctx.strokeStyle = token('--bg'); ctx.globalAlpha = 0.18; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(-bodyW / 2 + 6 * mm, -110 * mm); ctx.lineTo(bodyW / 2 - 6 * mm, -110 * mm); ctx.stroke();
-    ctx.globalAlpha = 1;
-    // phone mount + phone (portrait, seen edge-on)
-    ctx.fillStyle = ink;
-    ctx.fillRect(-14 * mm, -196 * mm, 28 * mm, 16 * mm);
-    const phH = 146.7 * mm, phT = 9 * mm;
-    ctx.beginPath(); ctx.roundRect(-phT / 2, -P.phone_mount_height * mm - phH / 2, phT, phH, 3 * mm); ctx.fill();
-    // the face side (front, +x): a warm sliver, Flamy's eyes are on this side
-    ctx.fillStyle = token('--ember');
-    ctx.fillRect(phT / 2 - 1.2, -P.phone_mount_height * mm - 22 * mm, 1.6, 30 * mm);
-    ctx.restore();
-    // wheel (drawn unrotated by pitch: it stays on the ground)
-    const wr = P.wheel_diameter / 2 * mm;
-    ctx.fillStyle = token('--surface'); ctx.strokeStyle = ink; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(ax, ay, wr - 1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 3; i++) {
-      const a = wheelAngle + i * (Math.PI * 2 / 3);
-      ctx.beginPath(); ctx.moveTo(ax + Math.cos(a) * wr * 0.28, ay + Math.sin(a) * wr * 0.28); ctx.lineTo(ax + Math.cos(a) * wr * 0.78, ay + Math.sin(a) * wr * 0.78); ctx.stroke();
-    }
-    ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(ax, ay, wr * 0.18, 0, Math.PI * 2); ctx.fill();
-
-    if (!compact) {
-      ctx.fillStyle = faint; ctx.font = `11px ${token('--font')}`; ctx.textAlign = 'right';
-      ctx.fillText('front →', w - 16, groundY + 18);
-      ctx.textAlign = 'left'; ctx.fillText('fall ' + fall.toFixed(0) + '°', 16, groundY + 18);
-    }
-  });
-  return off;
-}
 
 // ---------------------------------------------------------------- odometry (top down)
 export function odometryView(canvas) {

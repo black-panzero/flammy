@@ -15,7 +15,7 @@ log = logging.getLogger("studio.registry")
 ASSET_DIRS = ("cad", "meshes", "urdf", "mjcf", "firmware")
 RENDER_EXT = (".png", ".jpg", ".jpeg", ".webp", ".svg")
 ASSET_PREFIX = "/assets/robots"
-ORDER = ("flamy", "rover", "crab")  # Studio's robot switcher order; others follow alphabetically
+ORDER = ("flamy", "rover", "crab")  # preferred switcher order of the bundled robots; any other package follows alphabetically
 
 
 def _jsonable(x: Any) -> Any:
@@ -58,8 +58,9 @@ def load_robots(robots_dir: Path) -> List[Dict[str, Any]]:
 
 
 def params_schema(robot: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """Param schema of a robot: protocol.PARAMS for Flamy (or no robot), else the manifest `params:`."""
-    if robot is None or robot.get("id", "flamy") == "flamy" or not robot.get("params"):
+    """Param schema of a robot: its manifest `params:` (ids 32+), else the FWP1 core table protocol.PARAMS
+    (ids 1-25, Flamy's firmware table) for a manifest without `params:` (or no robot)."""
+    if robot is None or not robot.get("params"):
         return [{"id": pid, "name": n, "default": d, "min": lo, "max": hi}
                 for pid, (n, d, lo, hi) in sorted(protocol.PARAMS.items())]
     out: List[Dict[str, Any]] = []

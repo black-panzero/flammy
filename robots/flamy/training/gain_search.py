@@ -1,13 +1,13 @@
 """Cross-entropy search over the FWP1 balance params in MuJoCo with domain randomisation.
 
-    python3 training/gain_search.py [--iters 6] [--pop 16] [--episodes 3] [--workers N]
+    python3 robots/flamy/training/gain_search.py [--iters 6] [--pop 16] [--episodes 3] [--workers N]
 
 Randomised per episode (FlamySim.reset(randomize=True)): phone mass +-40 g, CoM height +-15 mm,
 CoM x +-3 mm, rotor lag 1-6 ms, extra latency 0-6 ms, pull-out torque 0.30-0.45 N m, IMU noise x0.5-2, gyro bias
 +-0.3 deg/s, tire friction 0.5-1.2, initial tilt +-2 deg.
 Score (lower is better) per episode: falls, standing pitch std, 3 N push excursion + settle time,
 0.3 m/s tracking error, a_cmd jitter (stepper-friendliness).  See scenarios.search_episode.
-Writes training/results/cem_result.json and tuned_params.json ({name: value}).
+Writes robots/flamy/training/results/cem_result.json and tuned_params.json ({name: value}).
 """
 from __future__ import annotations
 

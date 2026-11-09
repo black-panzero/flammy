@@ -60,7 +60,7 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         tmp = Path(self.tmp.name)
         (tmp / "repo").mkdir()
-        os.symlink(REPO_ROOT / "robots", tmp / "repo" / "robots")  # robots yes, training/ absent
+        os.symlink(REPO_ROOT / "robots", tmp / "repo" / "robots")
         web = tmp / "web"
         (web / "js").mkdir(parents=True)
         (web / "index.html").write_text("<!doctype html><title>t</title>")
@@ -155,7 +155,7 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         pid = pl["places"][0]["id"]
         await self.ui.send(type="place", action="rename", id=pid, new_name="Front door")
         await self.ui.wait(lambda m: m["type"] == "places" and m["places"] and m["places"][0]["name"] == "Front door")
-        self.assertIn("Front door", (Path(self.cfg.data_dir) / "places.json").read_text())
+        self.assertIn("Front door", (Path(self.cfg.data_dir) / "shared" / "places.json").read_text())
         await self.ui.send(type="mission", action="start", text="go to the front door then turn around")
         done = await self.ui.wait(lambda m: m["type"] == "mission" and m["status"] in ("done", "failed"), 20)
         self.assertEqual(done["status"], "done", done)
@@ -177,10 +177,11 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         await self.ui.send(type="mission", action="abort")
         await self.ui.wait(lambda m: m["type"] == "mission" and m["status"] == "aborted")
 
-    async def test_train_unavailable(self) -> None:
-        await self.ui.send(type="train", kind="lqr", config={})
+    async def test_train_unknown_kind(self) -> None:
+        await self.ui.send(type="train", kind="gait_search", config={})  # a crab job: not Flamy's
         m = await self.ui.wait(lambda m: m["type"] == "train")
-        self.assertEqual(m["status"], "unavailable")
+        self.assertEqual((m["status"], m["robot"]), ("failed", "flamy"))
+        self.assertIn("unknown kind", m["result"]["error"])
 
     async def test_phone_relay_and_via_phone_routing(self) -> None:
         phone = Client(await connect(self.url + "/phone"))
@@ -234,21 +235,33 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(body)["ws_port"], self.studio.ws_port)
 
 
+FAKE_JOBS = (
+    "import os\n"
+    "def _run(kind):\n"
+    "    def run(config, progress_cb):\n"
+    "        for i in range(5):\n"
+    "            print('noise on stdout')\n"
+    "            progress_cb((i + 1) / 5, {'cost': 10 - i})\n"
+    "        if kind == 'eval':\n"
+    "            raise RuntimeError('boom')\n"
+    "        return {'gains': {'kp_pitch': 0.3}, 'n': config.get('n'), 'm': config.get('m'), 'cwd': os.getcwd()}\n"
+    "    return run\n"
+    "JOBS = {'lqr': {'title': 'L', 'description': 'd', 'config': {'n': 1, 'm': 2}, 'run': _run('lqr')},\n"
+    "        'eval': {'title': 'E', 'config': {}, 'run': _run('eval')}}\n")
+
+
 class TrainerTest(unittest.IsolatedAsyncioTestCase):
-    async def test_job_with_fake_training_api(self) -> None:
+    async def test_job_with_fake_jobs_py(self) -> None:
+        from perceptx_studio.workspace import Workspace
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            (root / "training").mkdir()
-            (root / "training" / "api.py").write_text(
-                "def run_job(kind, config, progress_cb):\n"
-                "    for i in range(5):\n"
-                "        print('noise on stdout')\n"
-                "        progress_cb((i + 1) / 5, {'cost': 10 - i})\n"
-                "    if kind == 'eval':\n"
-                "        raise RuntimeError('boom')\n"
-                "    return {'gains': {'kp_pitch': 0.3}, 'n': config.get('n')}\n")
+            pkg = root / "robots" / "toy"
+            (pkg / "training").mkdir(parents=True)
+            (pkg / "training" / "jobs.py").write_text(FAKE_JOBS)
+            ws = Workspace({"id": "toy", "name": "Toy"}, root, root / "data")
+            self.assertEqual([j["kind"] for j in ws.job_list()], ["lqr", "eval"])
             msgs = []
-            tr = Trainer(root, root / "data", msgs.append)
+            tr = Trainer(msgs.append, ws)
             tr.start("lqr", {"n": 3})
             tr.start("eval", {})
             tr.start("nope", {})
@@ -258,12 +271,17 @@ class TrainerTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.05)
             final = {m["kind"]: m for m in msgs if m["status"] in ("done", "failed")}
             self.assertEqual(final["lqr"]["status"], "done")
-            self.assertEqual(final["lqr"]["result"]["n"], 3)
-            self.assertTrue(Path(final["lqr"]["result"]["file"]).is_file())
+            self.assertEqual((final["lqr"]["result"]["n"], final["lqr"]["result"]["m"]), (3, 2))  # defaults merged
+            self.assertEqual(Path(final["lqr"]["result"]["cwd"]).resolve(), pkg.resolve())
+            f = Path(final["lqr"]["result"]["file"])
+            self.assertTrue(f.is_file())
+            self.assertEqual(f.parent, root / "data" / "workspaces" / "toy" / "train")
             self.assertEqual(final["eval"]["status"], "failed")
             self.assertIn("boom", final["eval"]["result"]["error"])
             self.assertEqual(final["nope"]["status"], "failed")
             self.assertTrue(any(m["status"] == "running" and m["progress"] > 0 for m in msgs))
+            hist = ws.training_history()
+            self.assertEqual({h["kind"]: h["status"] for h in hist}, {"lqr": "done", "eval": "failed"})
 
 
 if __name__ == "__main__":

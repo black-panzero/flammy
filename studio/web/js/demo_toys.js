@@ -1,7 +1,8 @@
 // Demo-mode toy models for the rover and the crab: kinematic, but with the real joint conventions,
 // so the Live diagrams, Tune and drive paths behave as they will against the MuJoCo sims.
 //   Rover: skid steer over a height field; every wheel stays on the ground, bogie and pair angles
-//          follow from the wheel contact heights (+ = nose up).
+//          follow from the wheel contact heights (bogies + = nose up; the `*_pair` joints are the roll of
+//          the dual wheel carriers, + = left tyre up).
 //   Crab:  holonomic body velocity, tripod / ripple / wave gait, foot trajectories through the leg IK
 //          (coxa yaw, femur + lifts, tibia + folds down).
 import { ROVER, ROVER_GEOM } from './data/rover.js';
@@ -98,9 +99,10 @@ export function createRover() {
       for (const f of [1, -1]) {
         const bx = f * G.bogie_spacing / 2, pairs = [];
         for (const p of [1, -1]) {
-          const px = bx + p * G.leg_span / 2;
-          const z1 = at(px + G.pair_pitch / 2, y), z2 = at(px - G.pair_pitch / 2, y);
-          pairs.push({ z: (z1 + z2) / 2, pitch: Math.atan2(z1 - z2, G.pair_pitch) });
+          // dual carrier: two tyres side by side (lorry style) at y ± o; it rolls about x to keep both down
+          const px = bx + p * G.leg_span / 2, o = (G.wheel_w + G.dual_gap) / 2;
+          const zl = at(px, y + o), zr = at(px, y - o);
+          pairs.push({ z: (zl + zr) / 2, roll: Math.atan2(zl - zr, 2 * o) });   // + = left tyre up
         }
         bog.push({ z: (pairs[0].z + pairs[1].z) / 2, pitch: Math.atan2(pairs[0].z - pairs[1].z, G.leg_span), pairs });
       }
@@ -112,7 +114,7 @@ export function createRover() {
     const pitch = Math.atan2(zFront - zRear, G.bogie_spacing), roll = Math.atan2(zLeft - zRight, G.track); // + = left side up
     const j = [];
     for (const side of sides) for (const b of side) j.push(b.pitch - pitch);
-    for (const side of sides) for (const b of side) for (const p of b.pairs) j.push(p.pitch - b.pitch);
+    for (const side of sides) for (const b of side) for (const p of b.pairs) j.push(p.roll - roll);   // pair = roll pivot, relative to the bogie (which only pitches)
     const prev = this.th;
     this.th = pitch; this.roll = roll; this.joints = j.map(a => +a.toFixed(3));
     this.pitchRate = -(pitch - prev) * R2D * 200;

@@ -1,17 +1,19 @@
 # Perceptx Studio
 
-The laptop half of Perceptx: mission control, builder, simulation, training and logs for Flamy.
+The laptop half of Perceptx: one **workspace** per robot (Flamy, Rover, Crab, or any `robots/<id>/` package):
+live view, setup, firmware, tuning, simulation, training, missions and logs. See [docs/WORKSPACES.md](../docs/WORKSPACES.md).
 Python 3.10 stdlib + `websockets` 16, `numpy`, `pyyaml`, `mujoco` 3.17. No build step.
 
 ```bash
 cd studio
-python3 -m perceptx_studio --sim          # MuJoCo sim robot, open http://localhost:8080
+python3 -m perceptx_studio --sim          # MuJoCo sim of the last workspace, open http://localhost:8080
+python3 -m perceptx_studio --sim --robot crab   # open the Crab workspace (overrides the last session)
 python3 -m perceptx_studio                # real robot, broadcast discovery on UDP 4210
 python3 -m perceptx_studio --robot-addr 192.168.4.1
 ```
 
 Options: `--http-port 8080 --ws-port 8765 --robot-addr <ip[:port]|auto|none> --sim --web-dir web
---data-dir data --sim-port 4211 --robot-port 4210 --host 0.0.0.0 -v`. Ctrl-C shuts down cleanly.
+--robot <id> --data-dir data --sim-port 4211 --robot-port 4210 --host 0.0.0.0 -v`. Ctrl-C shuts down cleanly.
 
 ## Modules (`perceptx_studio/`)
 
@@ -21,11 +23,13 @@ Options: `--http-port 8080 --ws-port 8765 --robot-addr <ip[:port]|auto|none> --s
 | `server.py` | `Studio` hub: WebSocket `/ui` + `/phone` ([STUDIO_API.md](../protocol/STUDIO_API.md)), command routing (UDP direct or `via_phone`), STATE throttling to 30 Hz |
 | `http_static.py` | static web UI server (no-cache, ES-module MIME types, placeholder page, `/api/config`) |
 | `link.py` | `RobotLink`: FWP1 over UDP, discovery, 5 Hz heartbeat, DRIVE re-send with 300 ms TTL while the UI holds, RTT, param cache, ESTOP ×3 |
-| `sim_robot.py` | `SimRobot`: runs `sim_core.FlamySim` in real time in a thread, served as an FWP1 endpoint on `127.0.0.1:4211` (src 4) |
+| `workspace.py` | `Workspace`: one per robot package; WorkspaceCard / WorkspaceDescriptor, setup progress, firmware info, JOBS listing, per-robot data dir (`data/workspaces/<id>/`), legacy data migration |
+| `sims/__init__.py` | loads a robot's sim by file path from its manifest `sim: {file, class, mjcf}` (`sim_core.py`, `sims/rover.py`, `sims/crab.py` are deprecated re-export shims) |
+| `sim_robot.py` | `SimRobot`: runs the active robot's sim in real time in a thread, served as an FWP1 endpoint on `127.0.0.1:4211` (src 4) |
 | `phone.py` | `PhoneLink`: the connected iPhone app |
-| `recorder.py` | STATE + commands → `data/recordings/<timestamp>.jsonl` |
-| `trainer.py`, `train_worker.py` | `training/api.py:run_job` in a subprocess, progress streamed, results in `data/train/` |
-| `missions.py` | places (`data/places.json`) + a small Studio-side planner used when no phone is connected |
+| `recorder.py` | STATE + commands → `data/workspaces/<id>/recordings/<timestamp>.jsonl` |
+| `trainer.py`, `train_worker.py` | the active workspace's `robots/<id>/training/jobs.py` JOBS in a subprocess, progress streamed, results in `data/workspaces/<id>/train/` |
+| `missions.py` | places (`data/shared/places.json`, shared by all robots) + a small Studio-side planner used when no phone is connected |
 | `registry.py` | `robots/*/robot.yaml` manifests + FWP1 params schema |
 | `logs.py` | ring buffer of the last 2000 log lines (sent to every new UI client) |
 | `protocol.py` | FWP1 reference implementation (source of truth) |
@@ -40,5 +44,6 @@ cd studio && python3 -m unittest discover -s tests -t . -v
 ```
 
 `test_protocol` (vectors), `test_link` (fake UDP robot: TTL, ESTOP ×3, discovery, RTT), `test_server`
-(WS API against an in-process server with a kinematic fake sim), `test_e2e_sim` (real MuJoCo sim via
-`--sim`; skipped when `sim_core.py` is absent).
+(WS API against an in-process server with a kinematic fake sim), `test_multi_robot`, `test_workspaces`
+(descriptors, switch flow, setup, data layout + migration, HTTP whitelist, session restore, a fake 4th robot),
+`test_e2e_sim` / `test_e2e_multi` (real MuJoCo sims via `--sim`).

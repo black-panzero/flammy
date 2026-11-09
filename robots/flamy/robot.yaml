@@ -52,7 +52,35 @@ firmware:
   vbat_divider: {r_top_k: 30, r_bottom_k: 10}   # ratio 4.0, 12.6 V -> 3.15 V
   control_hz: 200
 
-sim:
-  module: perceptx_studio.sim_core
+sim:                            # robot package files (paths relative to robots/flamy/)
+  file: sim/flamy_sim.py
   class: FlamySim
-  mjcf: robots/flamy/mjcf/scene.xml
+  mjcf: mjcf/scene.xml
+
+workspace:
+  accent_glyph: balancer
+  live:
+    instrument: ui/instrument.js          # pitch instrument
+    controls: [drive, mode]               # mode = balance / wheels test / calibrate
+  setup:
+    - {id: print,     title: Print and assemble the body,   doc: docs/ASSEMBLY.md}
+    - {id: wire,      title: Wire ESP32, drivers and MPU-6050, doc: docs/WIRING.md}
+    - {id: vref,      title: Set A4988 current limit (VREF), doc: docs/WIRING.md}
+    - {id: flash,     title: Flash firmware,                action: firmware.upload}
+    - {id: imu,       title: Calibrate the IMU (robot still), action: mode.calibrate_imu}
+    - {id: wheels,    title: Wheels test on a stand,        action: mode.wheels_test}
+    - {id: com,       title: Measure the real centre of mass, doc: docs/ASSEMBLY.md}
+    - {id: balance,   title: First balance (hand ready),    doc: docs/BRINGUP.md}
+    - {id: phone,     title: Dock the iPhone and pair,      doc: docs/BRINGUP.md}
+  firmware: {project: firmware, envs: [esp32dev, esp32dev_dc, esp32s3, esp32s3_dc, esp32c3, esp32s2], default_env: esp32s3, monitor_baud: 115200}
+  training: {module: training/jobs.py}
+  tune:
+    groups:
+      - {title: Balance,    params: [kp_pitch, ki_pitch, kd_pitch, pitch_trim_deg]}
+      - {title: Speed loop, params: [kp_speed, ki_speed, max_tilt_deg]}
+      - {title: Turning,    params: [k_yaw, kp_yaw, max_turn_mrad_s]}
+      - {title: Limits,     params: [fall_angle_deg, max_speed_mm_s, max_accel_mm_s2, cmd_timeout_ms]}
+      - {title: Filters,    params: [comp_alpha]}
+      - {title: Hardware,   params: [wheel_diameter_mm, track_mm, steps_per_rev, vbat_scale, vbat_low_mv, telem_hz, invert_left, invert_right, kp_motor_dc, deadband_dc]}
+  missions: {skills: [go_to, check_place, come_here, follow, turn_around, patrol]}
+  sim: {scenarios: [flat_floor, randomized, heavy_phone, light_phone], terrains: []}

@@ -25,42 +25,50 @@ cd studio && python3 -m perceptx_studio --sim
 Needs Python 3.10 with `websockets`, `numpy`, `pyyaml` and `mujoco`. For a real robot, leave out
 `--sim` (broadcast discovery) or pass `--robot-addr <ip>`. More in [studio/README.md](studio/README.md).
 
-## Multi-robot quickstart (Flamy, Rover, Crab)
+## Workspaces quickstart (Flamy, Rover, Crab)
 
-Every robot is a manifest (`robots/<id>/robot.yaml`) with a `sim:` block; Studio loads its simulator,
-param table (ids 32+ for new robots) and joint list from there.
+Picking a robot in Studio switches the whole **workspace**: live view, setup checklist, firmware, tuning,
+simulation, training, missions, logs and data are that robot's. The phone brain and the places map are
+shared. Each robot is a self-contained package; adding a folder adds a workspace, with no Studio edit
+([docs/WORKSPACES.md](docs/WORKSPACES.md), contract in [protocol/WORKSPACE_CONTRACT.md](protocol/WORKSPACE_CONTRACT.md)).
 
 ```bash
 cd studio
+python3 -m perceptx_studio --sim                 # reopens the workspace you used last (flamy the first time)
 python3 -m perceptx_studio --sim --robot rover   # 16-wheel double-bogie rover, skid steer
 python3 -m perceptx_studio --sim --robot crab    # radial hexapod, walks sideways
-# open http://localhost:8080, Arm in the top bar, drive with W A S D (crab: A/D strafe, Q/E turn)
+# open http://localhost:8080 — Home lists a card per robot; #/crab/live, #/rover/train ... are bookmarkable
 ```
 
-- Switch robots live from the top bar (Flamy / Rover / Crab): Studio stops the sim, loads the other
-  robot and reconnects. A robot whose sim isn't written yet shows "sim unavailable" instead of failing.
-- Live adapts: Flamy's pitch instrument, the rover's articulated bogie schematic with a terrain
-  selector, the crab's top-down leg diagram with a gait selector. Tune lists the active robot's params.
-- No server? Open `studio/web/index.html` through any static server with `?demo=1&robot=crab`
-  (or `rover`, plus `&terrain=rocks`): in-browser toy models drive every screen.
-- Tests: `cd studio && python3 -m unittest discover -s tests -t .` (the rover/crab end-to-end tests
-  skip themselves until those sims exist).
+- **Switching** (Home, the top-bar switcher or a `#/<robot>/<page>` URL) is refused while the robot is
+  armed, asks for confirmation while a training job runs, then stops the sim / link / recorder of the old
+  robot and restores the new one (sim if you were on sim, else its last hardware address).
+- **Per-robot data**: `studio/data/workspaces/<id>/{recordings,train,params,missions,setup.json,link.json,session.json}`;
+  shared: `studio/data/shared/{places.json,datasets,phone}`. An old `studio/data/` is migrated on first start.
+- **Train**: each robot's `training/jobs.py` lists its jobs: Flamy `lqr`, `cem_gains`, `eval`; Rover `eval`,
+  `terrain_sweep`; Crab `eval`, `gait_search` (~1.5 min CEM over step height, stride and cycle time).
+- **Robot package** (`robots/<id>/`): `robot.yaml` (manifest + `workspace:` block), `sim/<id>_sim.py`,
+  `training/jobs.py`, `docs/{ASSEMBLY,WIRING,BRINGUP}.md`, `ui/instrument.js`, `firmware/`, `cad/`, `mjcf/`, `urdf/`.
+  A package whose sim isn't written yet still opens; its sim shows "unavailable".
+- No server? Open `studio/web/index.html` through any static server with `?demo=1&robot=crab`.
+- Tests: `cd studio && python3 -m unittest discover -s tests -t .`
 
 ## Repo map
 
 ```
 PLAN.md                  build plan and milestones
 protocol/                FWP1 spec + test vectors, Studio WebSocket API
-robots/flamy/            robot.yaml manifest, CAD (FreeCAD), meshes, URDF/MJCF/Gazebo, ESP32 firmware
-robots/rover, crab/      manifests, CAD, MJCF (firmware planned)
-studio/perceptx_studio/  Studio server: UDP robot link, sim robot, phone link, recorder, trainer, missions
-                         sims/ loads each robot's simulator from its manifest
+robots/<id>/              robot packages: robot.yaml, cad/, meshes/, urdf/, mjcf/, sim/, training/, docs/, ui/, firmware/
+robots/flamy/            balancer; ESP32 firmware, Gazebo world, LQR/CEM training
+robots/rover, crab/      rover and hexapod (firmware planned)
+studio/perceptx_studio/  Studio server: workspaces, UDP robot link, sim robot, phone link, recorder, trainer, missions
+                         sims/ loads each robot's simulator from its package
 studio/web/              Mission Control web UI (vanilla ES modules)
 studio/tests/            unittest suite for the Studio server
-training/                LQR synthesis, gain search, evaluation (MuJoCo)
+training/                moved into robots/<id>/training/ (README points there)
 mobile/ios/Flamy/        the iPhone app (SwiftUI)
 ros2/                    ROS 2 Humble description, bridge, Gazebo
-docs/                    design language, wiring, assembly, bring-up
+docs/                    design language, workspaces plan (per-robot docs live in robots/<id>/docs/)
 ```
 
 Some of these folders are still being filled in; [PLAN.md](PLAN.md) shows what is done.

@@ -74,7 +74,7 @@ async function startDemo(reason) {
   if (sock) { try { sock.onclose = null; sock.close(); } catch {} sock = null; }
   const mod = await import('./demo.js');
   const { preferredRobot } = await import('./robots.js');
-  demo = mod.createDemo((msg) => onMessage(msg), { phone: qs.get('phone') !== '0', robot: qs.get('robot') || preferredRobot(), terrain: qs.get('terrain') });
+  demo = mod.createDemo((msg) => onMessage(msg), { phone: qs.get('phone') !== '0', robot: qs.get('robot') || (location.hash.match(/^#\/(\w+)\/\w/) || [])[1] || preferredRobot(), terrain: qs.get('terrain') });
   setConn({ mode: 'demo', demoReason: reason });
   demo.start();
 }

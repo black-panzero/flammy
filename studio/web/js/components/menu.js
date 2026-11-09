@@ -6,15 +6,17 @@ let open = null;
 
 export function closeMenu() { if (open) { open.close(); } }
 
-export function menu(anchor, items, { origin = 'top left', align = 'left' } = {}) {
+export function menu(anchor, items, opts = {}) {
+  const { origin = 'top left', align = 'left' } = opts;
   if (open) { const same = open.anchor === anchor; open.close(); if (same) return; }
   const el = h('div.menu', { role: 'menu' });
   for (const it of items) {
     if (it === '-') { el.append(h('hr')); continue; }
     if (!it.text) { el.append(h('div.menu-label', it.label)); continue; }
-    const b = h('button.item', { role: 'menuitem', disabled: it.disabled, onclick: () => { close(); it.run?.(); } },
-      it.icon ? icon(it.icon) : null,
-      h('span', it.text, it.desc ? h('span.desc', it.desc) : null),
+    const b = h('button.item' + (it.cls ? '.' + it.cls : ''), { role: it.checked != null ? 'menuitemradio' : 'menuitem', 'aria-checked': it.checked != null ? String(!!it.checked) : null, disabled: it.disabled, onclick: () => { close(); it.run?.(); } },
+      it.iconEl || (it.icon ? icon(it.icon) : null),
+      h('span.item-text', it.text, it.desc ? h('span.desc', it.desc) : null),
+      it.meta || null,
       it.checked ? h('span.check', icon('check')) : null);
     el.append(b);
   }
@@ -23,6 +25,7 @@ export function menu(anchor, items, { origin = 'top left', align = 'left' } = {}
   el.style.top = (r.bottom + 6) + 'px';
   if (align === 'right') { el.style.right = (innerWidth - r.right) + 'px'; el.style.setProperty('--origin', 'top right'); }
   else { el.style.left = Math.max(8, r.left + (anchor.classList.contains('identity') ? 10 : 0)) + 'px'; el.style.setProperty('--origin', origin); }
+  if (opts.cls) el.classList.add(opts.cls);
   anchor.setAttribute('aria-expanded', 'true');
   const btns = () => [...el.querySelectorAll('button.item:not(:disabled)')];
   btns()[0]?.focus();

@@ -160,6 +160,13 @@ class RobotLink:
         else:
             self.send(P.DRIVE, P.drive(self._drive[0], self._drive[1], DRIVE_TTL_MS))
 
+    def stop_drive(self) -> None:
+        """Stop re-sending the last UI drive command and send one zero setpoint (workspace switch)."""
+        self._last_ui_drive = 0.0
+        if self._drive != (0.0, 0.0) or self._vy:
+            self._drive, self._vy = (0.0, 0.0), (0.0 if self._vy is not None else None)
+            self._send_drive()
+
     def estop(self) -> None:
         self._last_ui_drive = 0.0  # stop any drive re-sends
         loop = asyncio.get_running_loop()
