@@ -26,7 +26,7 @@ MIME = {
     ".jpeg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon", ".wasm": "application/wasm",
     ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".stl": "model/stl",
     ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".xml": "application/xml",
-    ".map": "application/json", ".txt": "text/plain", ".md": "text/markdown",
+    ".map": "application/json", ".txt": "text/plain", ".md": "text/markdown", ".urdf": "application/xml",
 }
 TEXT_TYPES = ("text/", "application/json", "image/svg+xml", "application/xml")
 
@@ -45,6 +45,8 @@ ROBOT_SERVED = {
     ("ui",): (".js", ".mjs", ".css", ".svg", ".json"),
     ("docs",): (".md",) + ASSET_EXT,
     ("cad", "renders"): ASSET_EXT,
+    ("urdf",): (".urdf",),          # the flat (xacro-expanded) URDF and the STL meshes it names: the
+    ("meshes",): (".stl",),         # Overview's live CAD view (never .xacro, never the FreeCAD sources)
 }
 
 

@@ -52,6 +52,7 @@ const P = {
   scale: '<path d="M10 3.5v13M5.5 16.5h9M4 6.5h12"/><path d="M4 6.5 2 11a2.2 2.2 0 0 0 4 0zM16 6.5 14 11a2.2 2.2 0 0 0 4 0z"/>',
   mic: '<rect x="7.5" y="2.75" width="5" height="9" rx="2.5"/><path d="M4.75 9.5a5.25 5.25 0 0 0 10.5 0M10 14.75v2.5"/>',
   door: '<path d="M5 17V3.5h10V17M3 17h14"/><path d="M12 10h.01" stroke-width="2"/>',
+  orbit: '<ellipse cx="10" cy="10" rx="7.25" ry="3.25"/><path d="M10 2.75v14.5" opacity=".55"/><path d="m15.2 5.6 1.9.9-.6 2"/>',
   drive: '<circle cx="10" cy="10" r="6.75"/><circle cx="10" cy="10" r="2.25"/><path d="M10 3.25v4.5"/>',
 };
 

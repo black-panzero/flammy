@@ -5,7 +5,9 @@ Studio = `python3 -m perceptx_studio [--sim] [--robot <id>]` (`--robot` override
 - WebSocket: `ws://<laptop>:8765/ui` (Mission Control browser) and `ws://<laptop>:8765/phone` (iPhone app, optional)
 - `GET /api/config` → `{ws_port, ws_ui, ws_phone}` (the web UI uses it to find the WebSocket port)
 - `GET /robots/<id>/ui/<file>` (`.js/.mjs/.css/.svg/.json`), `GET /robots/<id>/docs/<file>` (`.md` + images),
-  `GET /robots/<id>/cad/renders/<img>` (`.png/.jpg/.jpeg/.webp/.svg`) → robot package files. Only these three folders
+  `GET /robots/<id>/cad/renders/<img>` (`.png/.jpg/.jpeg/.webp/.svg`), `GET /robots/<id>/urdf/<file>` (`.urdf` only, as
+  `application/xml; charset=utf-8`; never `.xacro`), `GET /robots/<id>/meshes/<file>` (`.stl` only, `model/stl`)
+  → robot package files (the last two feed the Overview's live CAD view). Only these five folders
   and extensions, `<id>` must have a `robot.yaml`, no hidden or `..` segments (checked again after resolving);
   anything else → 404. Text types carry `; charset=utf-8` (`.js` = `text/javascript`, `.md` = `text/markdown`).
 - `GET /assets/robots/<id>/cad/renders/<file>` → legacy alias of the renders folder
@@ -31,7 +33,7 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | type | fields |
 |---|---|
 | `hello` | `workspaces`: [WorkspaceCard], `active_workspace`: id, `studio_version`, `robots`: [manifest summary from robots/*/robot.yaml, ordered flamy, rover, crab, …; each adds `path`, `assets`, `renders`: [URL], `sim_available`: bool, `sim_error`], `active_robot`: id, `params_schema`: [{id,name,default,min,max[,unit,note]}] of the active robot |
-| `workspace` | the active **WorkspaceDescriptor** (WORKSPACE_CONTRACT.md), sent on connect and after every switch. Extras: `training.error` (jobs.py failed to import), `training.jobs[].options` (enum choices per config key, when jobs.py gives them), `training.history[]` = {job_id, kind, status, finished_at, metrics, summary, file}, `hardware.docs[]` also has `file` |
+| `workspace` | the active **WorkspaceDescriptor** (WORKSPACE_CONTRACT.md), sent on connect and after every switch. Extras: `hardware.urdf_url` (flat URDF for the Overview CAD view, or null), `training.error` (jobs.py failed to import), `training.jobs[].options` (enum choices per config key, when jobs.py gives them), `training.history[]` = {job_id, kind, status, finished_at, metrics, summary, file}, `hardware.docs[]` also has `file` |
 | `workspace_switch` | `status`: "ok" \| "refused" \| "confirm", `from`, `to`, `reason`. "ok" is broadcast; "refused" / "confirm" go to the requesting client only |
 | `setup` | `robot`, `steps`: [{id, title, doc_url, action, done, done_at}], `progress` 0..1 |
 | `firmware` | `robot`, `project_exists`, `envs` (from platformio.ini `[env:*]`, else the manifest), `default_env`, `pio_available`, `status` ("ready" \| "planned"), `monitor_baud` |

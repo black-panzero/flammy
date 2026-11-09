@@ -35,6 +35,8 @@ SERVED = {
     "ui": (".js", ".mjs", ".css", ".svg", ".json"),
     "docs": (".md",) + RENDER_EXT,
     "cad/renders": RENDER_EXT,
+    "urdf": (".urdf",),
+    "meshes": (".stl",),
 }
 LEGACY_ROBOT = "flamy"   # pre-workspace studio/data/{recordings,train} belonged to the only robot of v0.1
 
@@ -324,6 +326,15 @@ class Workspace:
             out.append({"title": title, "url": self.url(f"docs/{f.name}"), "file": f.name})
         return out
 
+    def urdf_url(self) -> Optional[str]:
+        """The flat URDF the Overview's CAD view loads: urdf/<id>.urdf, else the only *.urdf in urdf/."""
+        d = self.pkg_dir / "urdf"
+        if not d.is_dir():
+            return None
+        own = d / f"{self.id}.urdf"
+        found = [own] if own.is_file() else sorted(f for f in d.glob("*.urdf") if f.is_file())
+        return self.url(f"urdf/{found[0].name}") if found else None
+
     def instrument_url(self) -> Optional[str]:
         rel = (self.ws.get("live") or {}).get("instrument")
         return self.url(str(rel)) if rel and (self.pkg_dir / str(rel)).is_file() else None
@@ -359,7 +370,8 @@ class Workspace:
             "sim": {"available": bool(sim[0]), "error": sim[1], "scenarios": list(wsim.get("scenarios") or []),
                     "terrains": list(wsim.get("terrains") or [])},
             "missions": {"skills": list(missions.get("skills") or []), "history": self.mission_history()},
-            "hardware": {"renders": self.renders(), "docs": self.docs(), "bom": m.get("components") or {}},
+            "hardware": {"renders": self.renders(), "docs": self.docs(), "bom": m.get("components") or {},
+                         "urdf_url": self.urdf_url()},
             "link": {"last_addr": self.last_addr()},
             "data_dir": str(self.data_dir),
         }

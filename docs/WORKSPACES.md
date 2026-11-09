@@ -74,7 +74,7 @@ Rover skid-steers, Crab can strafe toward a target without turning.
 - **Data layout:** `studio/data/workspaces/<id>/{recordings,train,params,missions,setup.json,link.json}` and
   `studio/data/shared/{places.json,datasets/,phone/}`.
 - **Plugin loading:** the sim from `robots/<id>/sim`, training from `robots/<id>/training/jobs.py`, and the UI
-  plugin served at `/robots/<id>/ui/*.js` (whitelisted to `ui/`, `cad/renders/`, `docs/`).
+  plugin served at `/robots/<id>/ui/*.js` (whitelisted to `ui/`, `cad/renders/`, `docs/`, plus `urdf/*.urdf` + `meshes/*.stl` for the Overview's live CAD view).
 
 ### Frontend
 - **The URL carries the workspace:** `#/crab/live`, `#/rover/train`, `#/flamy/firmware`. Bookmarks,
@@ -82,7 +82,8 @@ Rover skid-steers, Crab can strafe toward a target without turning.
 - **Home = workspace picker:** a card per robot (render, status sim/online/offline, last session, setup
   progress), plus "New robot", which explains the package format. The top-bar switcher and ⌘K also switch.
 - **Workspace rail** (same for every robot; content comes from the descriptor):
-  - **Overview:** status, last runs, setup progress, quick actions.
+  - **Overview:** the live CAD design (URDF + STL meshes, posed from telemetry, orbit/zoom), status, last runs,
+    setup progress, quick actions.
   - **Live:** the robot instrument plugin plus shared camera/phone panels.
   - **Setup:** checklist with docs and one-click actions.
   - **Firmware:** board/env picker, build, flash, serial monitor, pin map.

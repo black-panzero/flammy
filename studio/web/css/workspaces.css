@@ -129,9 +129,49 @@ a.btn { text-decoration: none; }
 @media (max-width: 960px) { .ws-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ================================================================ overview */
-.ov-hero { display: grid; grid-template-columns: minmax(280px, 420px) minmax(0, 1fr); gap: var(--s-6); align-items: center; margin-bottom: var(--s-5); }
-.ov-stage { position: relative; aspect-ratio: 4 / 3; border-radius: var(--r-tile); overflow: hidden; background: var(--stage); box-shadow: 0 0 0 1px var(--line); }
-.ov-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ov-hero { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: var(--s-6); align-items: center; margin-bottom: var(--s-5); }
+.ov-stage { position: relative; aspect-ratio: 16 / 10; min-height: 320px; max-height: 62vh; width: 100%; border-radius: var(--r-tile); overflow: hidden; background: var(--cad-bg); box-shadow: 0 0 0 1px var(--line); }
+
+/* ---------------------------------------------------------------- overview: live CAD view */
+:root { --cad-bg: var(--stage); --cad-grid: #16140F; --cad-grid-a: .2; --cad-shadow-a: .16; --cad-chip: rgba(255, 255, 255, .86); }
+.cad { position: absolute; inset: 0; }
+.cad-poster { position: absolute; inset: 0; transition: opacity 320ms var(--ease-out); }
+.cad-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.cad.is-ready .cad-poster { opacity: 0; pointer-events: none; }
+.cad-canvas { position: absolute; inset: 0; cursor: grab; touch-action: none; border-radius: inherit; }
+.cad-canvas:active { cursor: grabbing; }
+.cad-canvas:focus-visible { outline: 2px solid var(--ember); outline-offset: -2px; border-radius: var(--r-tile); }
+.cad-canvas canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 320ms var(--ease-out); }
+.cad.is-ready .cad-canvas canvas { opacity: 1; }
+.cad-top, .cad-foot { position: absolute; left: 12px; right: 12px; display: flex; gap: 8px; pointer-events: none; }
+.cad-top { top: 12px; align-items: flex-start; justify-content: space-between; }
+.cad-foot { bottom: 12px; align-items: flex-end; justify-content: space-between; }
+.cad-top > *, .cad-foot > * { pointer-events: auto; }
+.cad-status { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px 0 10px; border-radius: 999px;
+  background: var(--cad-chip); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-12); font-weight: 500; color: var(--text-2); white-space: nowrap; }
+.cad-status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
+.cad-status[data-tone="live"] { color: var(--text); }
+.cad-status[data-tone="live"] .dot { background: var(--ok); }
+.cad-status[data-tone="idle"] .dot { background: var(--ok); opacity: .55; }
+.cad-status[data-tone="off"] .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.cad-tools { display: flex; align-items: center; gap: 4px; padding: 2px; border-radius: 12px; background: var(--cad-chip); box-shadow: 0 0 0 1px var(--line); }
+.cad-tools .seg { background: transparent; padding: 0; }
+.cad-tools .seg button { height: 26px; padding: 0 10px; }
+.cad-tool { --h: 26px; color: var(--text-2); border-radius: 8px; }
+.cad-tool[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.06); }
+.cad-readout { display: flex; gap: 14px; height: 28px; align-items: center; padding: 0 12px; border-radius: 999px; background: var(--cad-chip);
+  box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-12); color: var(--text); white-space: nowrap; }
+.cad-readout[hidden] { display: none; }
+.cad-ro-k { color: var(--text-3); margin-right: 5px; font-family: var(--font); }
+.cad-foot-r { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; font-size: 11.5px; color: var(--text-3); text-align: right; }
+.cad-hint { transition: opacity 400ms ease; }
+.cad-hint.is-gone { opacity: 0; }
+.cad-msg { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); max-width: min(92%, 420px); padding: 10px 14px; border-radius: 12px;
+  background: var(--surface); box-shadow: var(--elev-pop); font-size: var(--fs-12); text-align: center; }
+.cad-msg strong { display: block; font-size: var(--fs-13); margin-bottom: 2px; }
+.cad-msg p { margin: 0; color: var(--text-2); }
+.cad.is-failed .cad-tools, .cad.is-failed .cad-hint, .cad.is-failed .cad-scale { display: none; }
+@media (hover: none) { .cad-hint { display: none; } }
 .ov-hero-info { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ov-hero-info h1 { font-size: var(--fs-34); letter-spacing: -0.02em; line-height: 1.1; }
 .ov-kind { font-size: var(--fs-15); color: var(--text-2); }
@@ -161,9 +201,22 @@ a.btn { text-decoration: none; }
 .ov-fw-row .mono { font-size: var(--fs-12); color: var(--text-2); }
 .ov-fw-note { font-size: var(--fs-12); margin-top: 10px; }
 @media (max-width: 1279px) {
-  .ov-hero { grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: var(--s-5); }
+  .ov-hero { grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: var(--s-5); }
   .ov-hero-info h1 { font-size: var(--fs-28); }
   .ov-facts { grid-template-columns: repeat(2, minmax(0, max-content)); }
+}
+@media (max-width: 980px) {
+  .ov-hero { grid-template-columns: minmax(0, 1fr); }
+  .ov-stage { aspect-ratio: 4 / 3; min-height: 260px; max-height: 70vh; }
+  .ov-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 560px) {
+  .cad-top { flex-direction: column; align-items: stretch; }
+  .cad-top .cad-status { align-self: flex-start; }
+  .cad-tools { align-self: flex-start; }
+  .cad-readout { gap: 10px; padding: 0 10px; }
+  .cad-readout .cad-ro[data-k="speed"] { display: none; }
+  .cad-foot-r .cad-hint { display: none; }
 }
 
 /* ================================================================ live: plugin tile */
@@ -291,9 +344,18 @@ a.btn { text-decoration: none; }
 @media (max-width: 1279px) { .hw-gallery { grid-template-columns: 1fr; } .hw-thumbs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 
 /* ================================================================ dark: renders keep their paper, a step dimmer */
-:root[data-theme="dark"] .ws-stage, :root[data-theme="dark"] .ov-stage, :root[data-theme="dark"] .hw-main, :root[data-theme="dark"] .hw-thumb { filter: brightness(.9); }
+:root[data-theme="dark"] .ws-stage, :root[data-theme="dark"] .cad-poster, :root[data-theme="dark"] .hw-main, :root[data-theme="dark"] .hw-thumb { filter: brightness(.9); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .ws-stage, :root:not([data-theme="light"]) .ov-stage, :root:not([data-theme="light"]) .hw-main, :root:not([data-theme="light"]) .hw-thumb { filter: brightness(.9); }
+  :root:not([data-theme="light"]) .ws-stage, :root:not([data-theme="light"]) .cad-poster, :root:not([data-theme="light"]) .hw-main, :root:not([data-theme="light"]) .hw-thumb { filter: brightness(.9); }
+}
+/* the live CAD view sits on the dark surface instead (the poster render keeps its paper until the model is up) */
+:root[data-theme="dark"] { --cad-bg: var(--surface); --cad-grid: #F3F1EC; --cad-grid-a: .13; --cad-shadow-a: .5; --cad-chip: rgba(31, 31, 34, .88); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --cad-bg: var(--surface); --cad-grid: #F3F1EC; --cad-grid-a: .13; --cad-shadow-a: .5; --cad-chip: rgba(31, 31, 34, .88); }
+}
+:root[data-theme="dark"] .ov-stage:has(.cad:not(.is-ready)) { background: var(--stage); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ov-stage:has(.cad:not(.is-ready)) { background: var(--stage); }
 }
 
 /* articulated robots: give the instrument more room next to the camera */

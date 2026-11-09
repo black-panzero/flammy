@@ -39,8 +39,10 @@ a subprocess (existing train_worker) with the package dir as cwd context.
 on first start (flamy gets the old recordings/train; places → shared).
 
 ## HTTP
-- `GET /robots/<id>/ui/<file>.js` (JS modules), `GET /robots/<id>/docs/<file>.md`, `GET /robots/<id>/cad/renders/<img>`.
-  Whitelist exactly those three subfolders. Keep `/assets/robots/<id>/cad/renders/*` as an alias.
+- `GET /robots/<id>/ui/<file>.js` (JS modules), `GET /robots/<id>/docs/<file>.md`, `GET /robots/<id>/cad/renders/<img>`,
+  `GET /robots/<id>/urdf/<file>.urdf` and `GET /robots/<id>/meshes/<file>.stl` (the Overview's live CAD view, read-only).
+  Whitelist exactly those five subfolders, each with its own extensions (`.xacro`, FreeCAD/STEP sources, `mjcf/`, `sim/`
+  stay unreachable). Keep `/assets/robots/<id>/cad/renders/*` as an alias.
 - `GET /api/config` unchanged.
 
 ## WebSocket (additions; everything in STUDIO_API.md stays)
@@ -69,7 +71,8 @@ setup_progress: 0..1, last_session: iso|null, firmware_status: "ready"|"planned"
   training: {jobs: [{kind, title, description, config}], history: [last 20 results summaries]},
   sim: {available, error, scenarios, terrains},
   missions: {skills: [...], history: [last 20]},
-  hardware: {renders: [urls], docs: [{title, url}], bom: components},
+  hardware: {renders: [urls], docs: [{title, url}], bom: components,
+             urdf_url: "/robots/<id>/urdf/<id>.urdf" | null},   # flat URDF (else the only urdf/*.urdf); null = no CAD view
   link: {last_addr|null}, data_dir }
 ```
 
@@ -104,3 +107,17 @@ No imports from outside `/robots/<id>/ui/` except the shared helpers `"/js/frame
 ## URL
 `#/<robot>/<page>`; `#/` = Home (workspace picker). Unknown robot → Home. Opening a URL for a robot
 that is not active triggers a `workspace` select (with the same refusal rules).
+
+## Overview CAD view (live design)
+The Overview hero draws `hardware.urdf_url` with the STL meshes it names (three.js, vendored in `studio/web/vendor/three`,
+MIT; nothing loads from the network). Mesh `filename`s resolve as `package://<pkg>/<path>` → `/robots/<id>/<path>`,
+relative paths against the URDF URL; STL in metres, binary or ASCII. Link colours come from the URDF `<material>` rgba
+(sRGB). Driven from the active workspace's telemetry, generically:
+- JOINTS angles by name onto URDF joints of the same name (revolute/continuous about `axis`, prismatic along it);
+  `<mimic>` joints follow their master (`multiplier`, `offset`). Unknown names are ignored, unreported joints stay at 0.
+- STATE `pitch_deg` (+ = nose/top forward) → +rotation about body y; `roll_deg` when present (+ = right side down) → +about x.
+- `continuous` joints not in JOINTS whose axis is the body's lateral axis are wheels: spin = ∫ v_side / r (side from the
+  joint's body-frame y; r from a collision cylinder, else the visual's extent).
+- `x_mm`, `y_mm`, `heading_deg` slide and turn the ground grid; the robot stays centred, lowest point on the ground.
+- No STATE for 1.5 s → eases back to the zero pose with an "Offline / No telemetry" note.
+The WebGL context exists only while that workspace is active and its Overview is on screen (disposed on switch).

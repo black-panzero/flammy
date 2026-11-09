@@ -4,6 +4,7 @@ shows up with no Studio change. In-process server with kinematic fakes behind UD
 import asyncio
 import json
 import os
+import re
 import tempfile
 import unittest
 import urllib.error
@@ -334,6 +335,46 @@ class WorkspaceServerTest(unittest.IsolatedAsyncioTestCase):
                     "/robots/flamy/cad/renders/../../robot.yaml", "/robots/%2e%2e/robots/flamy/docs/ASSEMBLY.md",
                     "/robots/flamy/firmware/platformio.ini", "/robots/nope/docs/ASSEMBLY.md",
                     "/robots/flamy/docs/.hidden.md", "/assets/robots/flamy/docs/ASSEMBLY.md"):
+            status, _, _ = await loop.run_in_executor(None, get, bad)
+            self.assertEqual(status, 404, bad)
+
+    async def test_http_cad_model(self) -> None:
+        """The Overview's CAD view: urdf/*.urdf and meshes/*.stl are served read-only, nothing else nearby."""
+        port = self.studio._http.port
+        loop = asyncio.get_running_loop()
+
+        def get(path, method="GET"):
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method)
+                with urllib.request.urlopen(req) as r:
+                    return r.status, r.headers.get("Content-Type"), r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, None, b""
+
+        for rid in ROBOTS:
+            desc = self.studio.workspaces[rid].descriptor("offline", (True, None))
+            url = desc["hardware"]["urdf_url"]
+            self.assertEqual(url, f"/robots/{rid}/urdf/{rid}.urdf")
+            status, ctype, body = await loop.run_in_executor(None, get, url)
+            self.assertEqual((status, ctype), (200, "application/xml; charset=utf-8"), url)
+            self.assertIn(b"<robot", body)
+            # every mesh the URDF names is reachable at /robots/<id>/meshes/<file> as binary STL
+            names = set(re.findall(rb'filename="[^"]*?meshes/([\w.-]+\.stl)"', body))
+            self.assertTrue(names, rid)
+            for n in sorted(names):
+                status, ctype, stl = await loop.run_in_executor(None, get, f"/robots/{rid}/meshes/{n.decode()}")
+                self.assertEqual((status, ctype), (200, "model/stl"), n)
+                self.assertEqual(len(stl), 84 + 50 * int.from_bytes(stl[80:84], "little"), n)  # binary STL, complete
+        self.assertIsNone(self.studio.workspaces["toy"].descriptor("offline", (False, None))["hardware"]["urdf_url"])
+        status, _, body = await loop.run_in_executor(None, lambda: get("/robots/flamy/meshes/wheel.stl", "HEAD"))
+        self.assertEqual((status, body), (200, b""))
+        for bad in ("/robots/flamy/urdf/flamy.urdf.xacro", "/robots/flamy/urdf/flamy_properties.xacro",
+                    "/robots/flamy/meshes/../robot.yaml", "/robots/flamy/meshes/%2e%2e/robot.yaml",
+                    "/robots/flamy/meshes/..%2f..%2frobot.yaml", "/robots/flamy/urdf/../cad/Flamy.FCStd",
+                    "/robots/flamy/meshes/%2e%2e/urdf/flamy.urdf", "/robots/flamy/mjcf/scene.xml",
+                    "/robots/flamy/cad/flamy.step", "/robots/flamy/urdf/.hidden.urdf", "/robots/nope/urdf/nope.urdf",
+                    "/robots/flamy/meshes/wheel.STL.py", "/assets/robots/flamy/meshes/wheel.stl",
+                    "/robots/flamy/urdf/flamy.stl", "/robots/flamy/meshes/flamy.urdf"):
             status, _, _ = await loop.run_in_executor(None, get, bad)
             self.assertEqual(status, 404, bad)
 

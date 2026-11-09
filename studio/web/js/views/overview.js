@@ -1,4 +1,4 @@
-// Overview: where a workspace starts. Status and quick actions, bring-up progress, the latest
+// Overview: where a workspace starts. The live CAD design (hero), status and quick actions, bring-up progress, the latest
 // training results and missions, firmware at a glance.
 import { h, replace, setText, timeAgo } from '../ui.js';
 import { icon } from '../icons.js';
@@ -7,6 +7,7 @@ import { send } from '../ws.js';
 import { STATE_UI } from '../data/flamy.js';
 import { kindLabel } from '../workspace.js';
 import { human, navigate, jobSummary, statusTag } from './common.js';
+import { cadView } from '../components/cad_view.js';
 
 const ARMED = ['balancing', 'armed_wait', 'wheels_test', 'active', 'calibrating'];
 
@@ -15,7 +16,7 @@ export function overviewView(ws) {
   const d = () => ws.desc();
 
   // ---------- hero ----------
-  const stageEl = h('div.ov-stage');
+  const cad = cadView(ws);   // the robot's URDF + STL meshes, posed from telemetry
   const title = h('h1');
   const kind = h('p.ov-kind');
   const stateChip = h('span.chip', h('span.dot'), h('span.lbl', 'No telemetry'));
@@ -26,7 +27,7 @@ export function overviewView(ws) {
   const armBtn = h('button.btn', { onclick: () => send({ type: 'arm', on: !ARMED.includes(store.get('robot')?.state_name) }) }, icon('arm'), h('span', 'Arm'));
   const liveBtn = h('button.btn.btn-primary', { onclick: () => navigate(id, 'live') }, icon('live'), 'Open Live');
   const hero = h('section.ov-hero',
-    stageEl,
+    h('div.ov-stage', cad.el),
     h('div.ov-hero-info',
       title, kind,
       h('div.ov-status', stateChip, linkText),
@@ -51,11 +52,6 @@ export function overviewView(ws) {
 
   function renderDesc() {
     const D = d(); if (!D) return;
-    const render = D.hardware?.renders?.[0];
-    if (stageEl.dataset.src !== render) {
-      stageEl.dataset.src = render || '';
-      replace(stageEl, render ? h('img', { src: render, alt: `${D.name}, CAD render`, decoding: 'async' }) : null);
-    }
     setText(title, D.name);
     setText(kind, `${kindLabel(D.kind)} · v${D.version || '0.1.0'}`);
     const P = D.physical || {}, mp = D.mass_properties || {};
@@ -124,5 +120,5 @@ export function overviewView(ws) {
   const el = h('div.view-inner.overview',
     hero,
     h('div.ov-grid', h('div.ov-col', setupCard, missionCard), h('div.ov-col', trainCard, fwCard)));
-  return { el };
+  return { el, destroy: () => cad.destroy() };
 }
