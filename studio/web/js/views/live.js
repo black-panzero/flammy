@@ -7,6 +7,7 @@ import { send } from '../ws.js';
 import { odometryView, wheelBars } from '../components/instruments.js';
 import { instrumentHost } from '../plugins.js';
 import { cameraView } from '../components/camera.js';
+import { cadView } from '../components/cad_view.js';
 import { joystick } from '../components/joystick.js';
 import { PRESETS, setPreset, setJoy, presetFor } from '../drive.js';
 import { human } from './common.js';
@@ -163,7 +164,13 @@ export function liveView(ws) {
     setText(rxEl, `${Math.round(rxHz())} Hz`);
   });
 
-  const left = h('div.live-main', camCard, speech, instruments);
+  // ---------- CAD: the robot's design, posed live from telemetry (same viewer as the Overview) ----------
+  const cad = cadView(ws);
+  const cadCard = h('section.card.live-cad',
+    h('div.card-head', h('h2', 'CAD'), h('span.sub', 'Design, moving with the robot')),
+    h('div.card-body.live-cad-body', h('div.ov-stage.live-cad-stage', cad.el)));
+
+  const left = h('div.live-main', camCard, speech, instruments, cadCard);
   const right = h('div.live-side', driveCard, teleCard);
   const root = h('div.view-inner.live', left, right);
 
@@ -187,5 +194,5 @@ export function liveView(ws) {
     camCard.hidden = !has; speech.hidden = !has;
   }, { now: true });
 
-  return { el: root, title: 'Live', destroy: () => host?.destroy() };
+  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); } };
 }

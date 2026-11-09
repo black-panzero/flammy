@@ -350,3 +350,15 @@
 .fw-empty { font-size: var(--fs-13); color: var(--text-2); max-width: 62ch; margin-bottom: 12px; }
 .fw-board + .fw-board { margin-top: 16px; }
 .sim-grid { grid-template-columns: 1fr; }
+
+/* ================================================================ live: CAD under the instruments */
+/* The page scrolls so the CAD card can sit under the instruments; the drive column stays in view. */
+.view[data-view="live"] { height: auto; }
+.live { height: auto; min-height: 100%; align-items: start; }
+.live-side { position: sticky; top: 0; max-height: calc(100vh - 96px); }
+.cam-card { flex: none; height: clamp(300px, 46vh, 560px); }
+.live.no-phone .live-instr { flex: none; height: clamp(380px, 52vh, 560px); min-height: 0; }
+.live-cad { flex: none; display: flex; flex-direction: column; }
+.live-cad .card-head { min-height: 44px; }
+.live-cad-body { padding: 10px; }
+.live-cad-stage.ov-stage { aspect-ratio: auto; height: clamp(380px, 58vh, 640px); max-height: none; min-height: 0; }
