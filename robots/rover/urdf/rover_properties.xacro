@@ -19,16 +19,16 @@
   <xacro:property name="pair_pivot_h" value="0"/>
   <xacro:property name="pair_block_r" value="0.0065"/>
   <xacro:property name="pair_block_len" value="0.045"/>
-  <xacro:property name="base_mass" value="1.03597"/>
-  <xacro:property name="base_com_l" value="0.0212355 0.000230218 0.0465838"/>
-  <xacro:property name="base_com_r" value="0.0212355 -0.000230218 0.0465838"/>
-  <xacro:macro name="base_inertia_l"><inertia ixx="0.010013" ixy="4.72738e-05" ixz="-0.00544511" iyy="0.0224604" iyz="1.99667e-05" izz="0.0203974"/></xacro:macro>
-  <xacro:macro name="base_inertia_r"><inertia ixx="0.010013" ixy="-4.72738e-05" ixz="-0.00544511" iyy="0.0224604" iyz="-1.99667e-05" izz="0.0203974"/></xacro:macro>
-  <xacro:property name="bogie_mass" value="0.0261482"/>
-  <xacro:property name="bogie_com_l" value="-2.17389e-18 -0.000282262 -0.0179227"/>
-  <xacro:property name="bogie_com_r" value="-2.17389e-18 0.000282262 -0.0179227"/>
-  <xacro:macro name="bogie_inertia_l"><inertia ixx="1.0884e-05" ixy="1.42109e-22" ixz="1.81899e-21" iyy="4.79545e-05" iyz="1.32281e-07" izz="3.76355e-05"/></xacro:macro>
-  <xacro:macro name="bogie_inertia_r"><inertia ixx="1.0884e-05" ixy="-1.42109e-22" ixz="1.81899e-21" iyy="4.79545e-05" iyz="-1.32281e-07" izz="3.76355e-05"/></xacro:macro>
+  <xacro:property name="base_mass" value="1.05496"/>
+  <xacro:property name="base_com_l" value="0.0197084 0.000226075 0.0461258"/>
+  <xacro:property name="base_com_r" value="0.0197084 -0.000226075 0.0461258"/>
+  <xacro:macro name="base_inertia_l"><inertia ixx="0.0103002" ixy="4.69096e-05" ixz="-0.00549039" iyy="0.0228905" iyz="1.98575e-05" izz="0.02109"/></xacro:macro>
+  <xacro:macro name="base_inertia_r"><inertia ixx="0.0103002" ixy="-4.69096e-05" ixz="-0.00549039" iyy="0.0228905" iyz="-1.98575e-05" izz="0.02109"/></xacro:macro>
+  <xacro:property name="bogie_mass" value="0.0269817"/>
+  <xacro:property name="bogie_com_l" value="-3.16011e-18 -0.000273543 -0.0169628"/>
+  <xacro:property name="bogie_com_r" value="-3.16011e-18 0.000273543 -0.0169628"/>
+  <xacro:macro name="bogie_inertia_l"><inertia ixx="1.18945e-05" ixy="2.13163e-22" ixz="1.81899e-21" iyy="4.91862e-05" iyz="1.25196e-07" izz="3.78665e-05"/></xacro:macro>
+  <xacro:macro name="bogie_inertia_r"><inertia ixx="1.18945e-05" ixy="-2.13163e-22" ixz="1.81899e-21" iyy="4.91862e-05" iyz="-1.25196e-07" izz="3.78665e-05"/></xacro:macro>
   <xacro:property name="pair_mass" value="0.0296747"/>
   <xacro:property name="pair_com_l" value="2.84957e-18 -9.06893e-18 -2.3473e-05"/>
   <xacro:property name="pair_com_r" value="2.84957e-18 9.06893e-18 -2.3473e-05"/>
@@ -45,4 +45,16 @@
   <xacro:property name="cam_xyz" value="0.184099 -0.01295 0.245599"/>
   <xacro:property name="cam_rpy" value="0 0.20944 0"/>
   <xacro:property name="base_footprint_z" value="-0.084"/>
+  <xacro:property name="bogie_tie" value="1"/>
+  <!-- bogie tie (per side): cable from the post 24 mm above the front bogie hub, back to a sheave at x = -175 mm on the body, forward to the post 16 mm above the rear bogie hub; spring 0.1 N/mm in series, 3 N at zero pose.  Bias torque at zero pose: front 0.072 N m, rear 0.048 N m nose-up. -->
+  <xacro:property name="tie_arm_f" value="0.024"/>
+  <xacro:property name="tie_arm_r" value="0.016"/>
+  <xacro:property name="tie_k" value="100"/>
+  <xacro:property name="tie_preload" value="3"/>
+  <xacro:property name="tie_free_length" value="0.328"/>
+  <xacro:property name="differential" value="none"/>
+  <xacro:macro name="bogie_mimic_left_front_bogie"></xacro:macro>
+  <xacro:macro name="bogie_mimic_left_rear_bogie"></xacro:macro>
+  <xacro:macro name="bogie_mimic_right_front_bogie"></xacro:macro>
+  <xacro:macro name="bogie_mimic_right_rear_bogie"></xacro:macro>
 </robot>

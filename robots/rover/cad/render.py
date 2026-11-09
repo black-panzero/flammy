@@ -113,7 +113,7 @@ def raster(P2, Z, w, h, want_bary=True):
 
 # ----------------------------------------------------------------------------------- scene
 SPEC = ("screen", "metal", "bearing", "bolt", "pin", "n20", "iphone", "cam_bump", "lenses", "headlight", "bushing",
-        "standoffs", "module")
+        "standoffs", "module", "tie_post_", "tie_axle", "tie_spring")
 
 
 def zero_pose():
@@ -122,20 +122,65 @@ def zero_pose():
     return {n["name"]: (np.eye(3), np.array(n["abs"], float) + [0, 0, z0]) for n in G.tree()}
 
 
-def load_robot(pose):
+def tube(a, b, r, n=10):
+    """Triangles of an open cylinder from a to b (mm)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    d = b - a; d /= np.linalg.norm(d) + 1e-12
+    u = np.cross(d, [0, 0, 1.0] if abs(d[2]) < 0.9 else [1.0, 0, 0]); u /= np.linalg.norm(u)
+    v = np.cross(d, u)
+    ang = np.linspace(0, 2 * np.pi, n + 1)
+    ring = np.cos(ang)[:, None] * u + np.sin(ang)[:, None] * v
+    out = []
+    for i in range(n):
+        p0, p1 = ring[i] * r, ring[i + 1] * r
+        out += [[a + p0, b + p0, b + p1], [a + p0, b + p1, a + p1]]
+    return np.array(out)
+
+
+def tie_tubes(pose):
+    """Bogie-tie cable run (Dyneema, turnbuckle, spring) from the posed bogie and base frames."""
+    tris, cols = [], []
+    R0, t0 = pose["base_link"]
+    for sname, sg in G.SIDES:
+        tp = G.tie_points(sg)
+        Rf, tf = pose[f"{sname}_front_bogie_link"]; Rr, tr = pose[f"{sname}_rear_bogie_link"]
+        A = Rf @ np.array(tp["front"]) + tf; B = Rr @ np.array(tp["rear"]) + tr
+        P1 = R0 @ np.array(tp["P1"]) + t0; P2 = R0 @ np.array(tp["P2"]) + t0
+        L = np.linalg.norm(A - P1); d = (A - P1) / L
+        # same layout as the CAD at zero pose: spring 125..175 mm from the sheave, turnbuckle 16 mm long ending 44 mm before the post
+        segs = [(P1, P1 + d * 125, 0.6, "#E9E4D8"), (P1 + d * 125, P1 + d * 175, 2.0, "#A9AEB3"),
+                (P1 + d * 175, A - d * 60, 0.6, "#E9E4D8"), (A - d * 60, A - d * 44, 2.0, "#B89B5E"),
+                (A - d * 44, A, 0.6, "#E9E4D8"), (P2, B, 0.6, "#E9E4D8")]
+        for a, b, r, c in segs:
+            t_ = tube(a, b, r)
+            tris.append(t_); cols.append(np.repeat(hexcol(c)[None], len(t_), 0))
+    return tris, cols
+
+
+def load_robot(pose, posed=False):
     man = json.load(open(os.path.join(BUILD, "parts.json")))
     cache = {}
     T, Cc, Sp = [], [], []
+    absz = {n["name"]: np.array(n["abs"], float) for n in G.tree()}
     for n in G.tree():
         var = "base_link" if n["kind"] == "base" else f"{n['kind']}_{'left' if n['side'] > 0 else 'right'}"
         R, t = pose[n["name"]]
         for p in man["variants"][var]:
+            if posed and p.get("dyn"):
+                continue                       # the cable run is redrawn from the pose below
             if p["file"] not in cache:
                 cache[p["file"]] = read_stl(os.path.join(BUILD, "parts", p["file"]))
-            tr = cache[p["file"]] @ R.T + t
+            if p.get("attach"):                # base-frame part that rides on a bogie (tie cable posts)
+                Ra, ta = pose[p["attach"]]
+                tr = (cache[p["file"]] - absz[p["attach"]]) @ Ra.T + ta
+            else:
+                tr = cache[p["file"]] @ R.T + t
             T.append(tr)
             Cc.append(np.repeat(hexcol(p["color"])[None], len(tr), 0))
             Sp.append(np.full(len(tr), 0.55 if any(k in p["name"] for k in SPEC) else 0.16))
+    if posed and G.tie_on():
+        tt, tc = tie_tubes(pose)
+        T += tt; Cc += tc; Sp += [np.full(len(x), 0.3) for x in tt]
     return np.concatenate(T), np.concatenate(Cc), np.concatenate(Sp)
 
 
@@ -193,7 +238,7 @@ def render(view, fname):
         pose, terr = sim_pose()
     else:
         pose, terr = zero_pose(), np.zeros((0, 3, 3))
-    tris, cols, spec = load_robot(pose)
+    tris, cols, spec = load_robot(pose, posed=bool(view.get("terrain")))
     if len(terr):
         k = len(terr)
         # regolith: albedo varies a little with height for a natural look

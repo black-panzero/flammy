@@ -2,6 +2,7 @@
 // Side view: body at the IMU pitch, both inverted-V bogies and their dual-wheel carriers (two tyres side
 // by side, drawn as a tyre with a ghosted second rim) articulated from the joint angles (left side solid, right side ghosted), the ground traced through the wheel
 // contacts, a small from-behind glyph per left carrier tilted by its roll joint (+ = left tyre up),
+// the bogie-tie cable (front post -> sheave -> rear post) when robot.physical.bogie_tie is set,
 // and a rear-view body-roll inset when the telemetry carries roll.
 //   mount(el, ctx) -> { update(state, joints), resize(w, h), destroy() }
 
@@ -44,6 +45,7 @@ export function mount(root, ctx) {
     ...(P.body_length ? { body_l: P.body_length } : {}), ...(P.body_height ? { body_h: P.body_height } : {}),
     ...(Number.isFinite(P.apex_h) ? { apex_h: P.apex_h } : {}), ...(Number.isFinite(P.pair_pivot_h) ? { pair_pivot_h: P.pair_pivot_h } : {}),
     dual: (ctx.robot?.suspension?.pair_layout || GEOM.pair_layout) === 'dual',
+    tie: P.bogie_tie || null,           // {arm_front, arm_rear, sheave_x, ...}: pre-tensioned bogie tie cable
   };
   const head = el('div', 'inst-head');
   const titles = el('div');
@@ -165,6 +167,16 @@ export function mount(root, ctx) {
     c.beginPath(); c.moveTo(q0x + (q1x - q0x) * 0.62 - nx / nl * o, q0y + (q1y - q0y) * 0.62 - ny / nl * o);
     c.lineTo(q0x + (q1x - q0x) * 0.92 - nx / nl * o, q0y + (q1y - q0y) * 0.92 - ny / nl * o); c.stroke();
     c.lineCap = 'round';
+    if (G.tie) {                            // bogie tie (left side): front post -> sheave on the body -> rear post
+      const bf = J.left_front_bogie || 0, br = J.left_rear_bogie || 0, T = G.tie;
+      const zc = (T.arm_front + T.arm_rear) / 2, rr = (T.arm_front - T.arm_rear) / 2;
+      const [fx, fz] = rot(0, T.arm_front, bf), [bx2, bz2] = rot(0, T.arm_rear, br);
+      const A = S(G.bogie_spacing / 2 + fx, fz), B = S(-G.bogie_spacing / 2 + bx2, bz2);
+      const P1 = S(T.sheave_x, zc + rr), P2 = S(T.sheave_x, zc - rr), PC = S(T.sheave_x, zc);
+      c.strokeStyle = faint; c.lineWidth = 1.25;
+      c.beginPath(); c.moveTo(A[0], A[1]); c.lineTo(P1[0], P1[1]); c.moveTo(P2[0], P2[1]); c.lineTo(B[0], B[1]); c.stroke();
+      c.beginPath(); c.arc(PC[0], PC[1], Math.max(2, rr * k), 0, Math.PI * 2); c.stroke();
+    }
     drawSide(sides.left, false);
     if (G.dual && joints) {                 // from-behind glyph per left carrier: axle + two tyres, tilted by its roll
       c.strokeStyle = faint; c.fillStyle = faint; c.lineWidth = 1.25; c.lineCap = 'round';

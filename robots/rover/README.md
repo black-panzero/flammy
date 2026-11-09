@@ -26,21 +26,31 @@ straight down into that gap. Its thin end lug drops into the 11 mm slot between 
 the roll pin **on the axle line** (`pair_pivot_h = 0`). The legs therefore run in the plane of the dual-set centre
 (y = +-142 mm), and each bogie turns on a 45 mm printed outrigger boss from the body side.
 
+Each side also has a **bogie tie**: one pre-tensioned cable (0.5 mm Dyneema, a 0.1 N/mm extension spring and an M3
+turnbuckle in series) runs from a post 24 mm above the front bogie hub, back along the body flank to a sheave on the
+rear corner of the tub, round it, and forward to a post 16 mm above the rear bogie hub. The cable pulls both posts
+backwards, so both bogies get a small nose-up bias (0.072 / 0.048 N m at the 3 N preload) from one shared tension.
+That bias is what lets the rover climb the 60 mm step on slippery tyres (design note 7). The rigid left/right and
+front/rear "differential" couplings were simulated too, and every one of them made things worse.
+
 The phone sits portrait on a front mast. Its **rear camera faces forward**, pitched 12 deg down at the ground ahead,
 and the screen faces back and up toward the user, where it shows the robot's face.
 
 | | |
 |---|---|
-| mass (CAD) | **1.85 kg** (body + phone + 4 outriggers and M8 bolts 1.04 kg, 4 bogies x 26 g, 8 dual carriers x 30 g incl. 2 N20 each, 16 wheels x 29.7 g) |
-| CoM | 11.9 mm ahead of centre, **87.5 mm above the ground** (base frame: +11.9, +0.1, +3.5 mm) |
+| mass (CAD) | **1.88 kg** (body + phone + 4 outriggers and M8 bolts + bogie-tie hardware 1.055 kg, 4 bogies x 27 g, 8 dual carriers x 30 g incl. 2 N20 each, 16 wheels x 29.7 g). The bogie tie adds 22 g |
+| CoM | 11.1 mm ahead of centre, **87.7 mm above the ground** (base frame: +11.1, +0.1, +3.7 mm) |
 | size | 446 x 376 x 353 mm (L x W x H, to the top of the phone); body 380 x 180 x 70 mm |
 | wheels | 56 mm x 22 mm TPU chevron tread on symmetric ember PLA hubs (one mesh serves outer and inner tyres) |
 | duals | tyre centres 70 mm apart (dual_gap 48 mm between the tyre faces); track 284 mm between dual-set centres; inner tyre face 96 mm off the centreline |
 | suspension | bogie pivots 84 mm above the ground, 260 mm apart; legs span 130 mm (wheel positions at x = +-195, +-65 mm: an even 130 mm pitch); carrier roll pin on the axle line, 56 mm below the apex; limits +-35 deg (bogie pitch) and +-20 deg (carrier roll) |
+| bogie tie | per side: cable posts 24 mm (front bogie) / 16 mm (rear bogie) above the hubs, cable plane y = +-124 mm, sheave (r 4 mm) at x = -175 mm; spring 0.1 N/mm, 3 N preload (30 mm pre-stretch) |
 | ground clearance | 70 mm under the body |
 | speed | 0.35 m/s default (max_speed_mm_s); no-load 0.40 m/s at 8 V |
 
-All dimensions live in `cad/rover_geometry.py`. `pair_layout` defaults to `dual`. The first version's fore-aft
+All dimensions live in `cad/rover_geometry.py`. `pair_layout` defaults to `dual`. `bogie_tie` defaults to on
+(`ROVER_BOGIE_TIE=0` builds the rover without it). `differential` defaults to `none`; `ROVER_DIFF=lr_bar|fr_link|fr_cross|diagonal`
+builds one of the rejected rigid couplings (MuJoCo `<equality>`, URDF `<mimic>`), with no CAD for the bar, for comparison runs. The first version's fore-aft
 `tandem` beam is still available as a legacy option (`ROVER_PAIR_LAYOUT=tandem`, with its old numbers) for
 comparison runs.
 
@@ -52,7 +62,8 @@ comparison runs.
 | `cad/build_rover.py` | FreeCAD headless model: `freecadcmd robots/rover/cad/build_rover.py` writes `Rover.FCStd`, `mass_properties.json`, `meshes/*.stl`, and scratch `cad/build/` |
 | `cad/export_models.py` | `python3 robots/rover/cad/export_models.py` writes `urdf/rover_properties.xacro`, `mjcf/rover.xml`, `mjcf/scene.xml` (+ `rough.hfield`, `terrains.json`), and the `physical`/`mass_properties` sections of `robot.yaml` |
 | `cad/render.py` | numpy renderer: `python3 robots/rover/cad/render.py [front34 side top rear34 terrain]` (needs `cad/build/` from the CAD step) |
-| `urdf/rover.urdf.xacro` | `xacro rover.urdf.xacro > rover.urdf && check_urdf rover.urdf` (passes): 34 links, 12 revolute + 16 continuous joints, `imu_link`, `phone_camera_link` (+ optical frame) |
+| `urdf/rover.urdf.xacro` | `xacro rover.urdf.xacro > rover.urdf && check_urdf rover.urdf` (passes): 34 links, 12 revolute + 16 continuous joints, `imu_link`, `phone_camera_link` (+ optical frame). URDF has no springs, so the bogie tie appears as `tie_*` properties and a comment |
+| `mjcf/rover.xml` | the bogie tie is one spatial tendon per side (front post site, two sheave sites on the body, rear post site) with a tension-only spring (`springlength="0 L_free"`) |
 | `mjcf/scene.xml` | MuJoCo: robot plus 5 terrain lanes (flat, rough heightfield, rocks, 60 mm step, 18 deg ramp) |
 | `sim/rover_sim.py` | `RoverSim`, the virtual firmware (SIM_INTERFACE.md) |
 | `training/rover_eval.py` (+ `training/jobs.py`: Studio jobs `eval`, `terrain_sweep`) | acceptance scenarios: `sim_results.md` / `sim_results.png` |
@@ -68,17 +79,17 @@ INNER tyre at position p.
 | scenario | ok | wheels in contact (mean / p10) | pitch deg | roll deg | tracking err | falls |
 |---|---|---|---|---|---|---|
 | flat drive 0.3 m/s | yes | 1.00 / 1.00 | 0 | 0 | 0 % | 0 |
-| turn in place 1 rad/s | yes | 0.38 / 0.19 | +-0.3 | +-0.2 | 31 % (0.69 rad/s, held by `max_turn_mrad_s` = 700) | 0 |
-| rough heightfield 0.25 m/s | yes | 0.63 / 0.50 | -3.9 .. +5.2 | -2.5 .. +4.6 | 5 % | 0 |
-| scattered rocks 0.25 m/s | yes | 0.48 / 0.31 | -5.0 .. +5.2 | -3.8 .. +6.5 | 23 % | 0 |
-| 60 mm rock step | yes (4.4 s) | 0.87 / 0.69 | -8.0 .. +2.2 | 0 | 26 % | 0 |
-| 18 deg ramp | yes | 0.98 / 0.88 | -18 | 0 | 9 % | 0 |
-| 60 mm step, tyre mu 0.7 | **no** (see note 5) | 0.48 / 0.25 | -1.1 .. +0.5 | 0 | 98 % | 0 |
+| turn in place 1 rad/s | yes | 0.38 / 0.19 | -0.2 .. +0.3 | +-0.2 | 31 % (0.69 rad/s, held by `max_turn_mrad_s` = 700) | 0 |
+| rough heightfield 0.25 m/s | yes | 0.72 / 0.60 | -3.8 .. +6.5 | -3.9 .. +4.6 | 4 % | 0 |
+| scattered rocks 0.25 m/s | yes | 0.56 / 0.38 | -3.3 .. +4.9 | -5.0 .. +4.8 | 15 % | 0 |
+| 60 mm rock step | yes (4.4 s) | 0.86 / 0.62 | -7.5 .. +2.2 | 0 | 25 % | 0 |
+| 18 deg ramp | yes | 0.97 / 0.88 | -18 | 0 | 9 % | 0 |
+| 60 mm step, tyre mu 0.7 | **yes (5.2 s)** (note 7) | 0.76 / 0.38 | -7.6 .. +1.5 | -1.0 .. +0.4 | 44 % | 0 |
 
 With `max_turn_mrad_s` raised to 1500, turning in place reaches **0.98 rad/s** (8 % error). The tandem layout managed
 0.72 rad/s. Contact on rough/rocks is counted only while the whole wheel train is over the patch. The rough, rocks, step and
-ramp runs were repeated with tyre friction 0.7. Rough, rocks and ramp pass with no falls. The 60 mm step does not
-pass at mu 0.7 (note 5). The full table is in `sim_results.md`.
+ramp runs were repeated with tyre friction 0.7, and all of them pass with no falls. Without the bogie tie the 60 mm step
+stalled at mu 0.7 (0.006 m/s, note 5). The full table is in `sim_results.md`, and the before/after table is in note 7.
 
 ## Design notes (what the simulation changed)
 
@@ -89,8 +100,8 @@ pass at mu 0.7 (note 5). The full table is in `sim_results.md`.
    the pair pivot moves to 4 mm above the axles (stable up to mu ~ 1.1), and the bogie pivot moves to 84 mm with
    the legs spread to 140 mm. The body is unchanged and still has 70 mm of clearance, because the pivots now sit
    low on the body side. Turning in place still saturates traction on every wheel, so each bogie stands on about
-   2 wheels while it turns (contact 0.30). That is physics and not a sim artifact. A mechanical fix would be a
-   differential bar or lower, wider bogies.
+   2 wheels while it turns (contact 0.30). That is physics and not a sim artifact. A mechanical fix would be lower,
+   wider bogies. A rigid differential bar was tried and it lowered turning contact to 0.30 (note 7).
 2. **Gearmotor ratio: use N20 100 rpm, not 300 rpm.** The firmware drives the motors open loop (no encoders),
    with duty = speed / no-load speed. At 0.25 m/s a 300 rpm N20 runs at about 25 % duty and has only about
    0.02 N m of stalled torque. That is less than the torque needed to lift its own wheel load up a ledge, and in
@@ -122,15 +133,67 @@ pass at mu 0.7 (note 5). The full table is in `sim_results.md`.
    - 64 or 72 mm wheels
    - a 160 mm leg span
 
-   Real fixes, in order of effort: a softer-compound or spiked tread (mu above 0.9 on rock is normal for TPU
-   chevrons), a left/right differential bar (lets one side's bogies load-share), or going back to tandem only for
-   the front positions. Steps up to the axle height (28 mm) and the full rough/rocks/ramp set are unaffected.
+   A differential bar was the suggested fix here. It does not work (note 7). What fixed it is the pre-tensioned
+   bogie tie. Steps up to the axle height (28 mm) and the full rough/rocks/ramp set were never affected.
 6. **Contact over terrain.** Four rigid bogie mounts make the body a 4-point support, so on twisting ground one
    bogie can unload. On the rough heightfield about 10 of 16 tyres stay down (0.63, p10 0.50), the same as the tandem.
    On scattered rocks contact is lower (0.48 vs 0.70) and progress is about 20 % slower. A stone between the two
    tyres of a dual lifts one of them, and with only 4 positions per side no neighbour shares the load. The
    rounded motor block is 21.5 mm above the ground and rides over most stones. Suspension damping has no measurable
-   effect. A differential bar is again the next lever.
+   effect. A rigid differential bar makes contact worse (note 7). The bogie tie's preload raised contact to 0.72
+   (rough) and 0.56 (rocks), and rocks progress went from 0.200 to 0.225 m/s.
+
+7. **Bogie coupling: rigid "differentials" fail, a pre-tensioned tie works.** Take moments about the front bogie apex
+   while its front dual is against the 60 mm face (H = 84 mm apex height, apex 56 mm above the axle, wall contact at
+   the tyre's front equator 93 mm ahead of the apex, rear dual 65 mm behind). Nose-up moment:
+   `M = Nw (93 r - 56) + N2 (84 mu - 65) + tau_ext`, where Nw is the push into the wall, r is the wall friction-to-normal
+   ratio, N2 is the rear dual's load and tau_ext is any external torque on the bogie. The front dual lifts only when M > 0.
+   At mu 0.7 the N2 term is negative (-6.2 N mm per N), and the wall term needs r > 0.60. MuJoCo reaches only
+   r = 0.47 at the wall, because the dual tyres scrub sideways and the contact chatters. Measured during the stall,
+   the wall contacts give -0.068 N m and the ground contacts +0.063 N m, so the bogie sits in equilibrium and does not
+   climb. Moving the CoM 30-90 mm rearward does not help (it is a local bogie moment, not a weight problem).
+   The bogie needs about 0.05 N m of nose-up tau_ext.
+   - **A rigid joint coupling cannot supply it.** A coupling a q_F + b q_R = 0 applies lambda (a, b) to the two joints
+     and -lambda (a + b) to the body, so the torque has to be reacted by another bogie's contacts. On flat ground,
+     with duals 2-4 down, lifting dual 1 by h needs q_F = 3h/520 and q_R = -h/520 (the front pivot rises h/2 and the
+     body pitches h/520). Any other ratio forces a second wheel off the ground:
+     - `fr_link` (q_R = q_F) lifts dual 3 by h.
+     - `fr_cross` (q_R = -q_F) lifts dual 4, so the whole robot must pitch.
+     - `lr_bar` (right = -left) forbids both front bogies pitching up on a symmetric step, so the body must pitch over
+       the dual-2 line.
+     A wheel that is lifting carries no load, and the other wheel on that bogie can give only the traction moment
+     (-6.2 N mm per N, the wrong sign). Even the compatible ratio (-3) needs the rear bogie to react 3 lambda, and with
+     saturated traction it can give only about -0.03 N m.
+   - **A preload is a torque source that needs no other wheel to move.** The body reacts it as a pitch moment. The
+     bogie tie pulls both posts backwards, so the front bogie gets +0.072 N m and the rear bogie +0.048 N m (the rear
+     bogie needs it too, when its own front dual meets the step). With a bias on the front bogies only, the rear bogie
+     stalls instead. On flat ground the bias only moves 0.55 N (front bogie) and 0.37 N (rear bogie) from each bogie's
+     front dual to its rear dual, so all 16 tyres stay down. Four independent torsion springs reacting on the body
+     give the same result in sim. The tie needs 2 springs instead of 4, and it couples the two bogies elastically:
+     the tension drops when both pitch nose-up, because the cable shortens by 24 q_F + 16 q_R mm.
+
+   MuJoCo results. Each rigid coupling is an equality constraint on the bogie joints. The tie is a spatial tendon with
+   a tension-only spring.
+
+   | scenario (ok, speed or rate) | no coupling (before) | lr_bar | fr_link | fr_cross | diagonal | **bogie tie (now)** |
+   |---|---|---|---|---|---|---|
+   | flat 0.3 m/s | yes 0.300 | yes 0.300 | yes 0.300 | yes 0.300 | yes 0.300 | yes 0.300 |
+   | turn in place (rad/s, contact) | 0.69, 0.38 | 0.63, 0.30 | 0.62, 0.32 | 0.68, 0.37 | 0.69, 0.36 | 0.69, 0.38 |
+   | rough (contact, m/s) | 0.63, 0.250 | 0.56, 0.249 | 0.57, 0.247 | 0.54, 0.250 | 0.52, 0.247 | **0.72, 0.252** |
+   | rocks (contact, m/s) | 0.48, 0.200 | 0.42, 0.191 | 0.54, 0.195 | 0.53, 0.200 | NO (0.041) | **0.56, 0.225** |
+   | 60 mm step mu 1.0 | yes 4.4 s | NO | yes 4.9 s | NO | NO | yes 4.4 s |
+   | 18 deg ramp (contact) | 0.98 | 0.86 | 0.91 | 0.89 | 0.89 | 0.97 |
+   | rough mu 0.7 (contact) | 0.64 | 0.55 | 0.56 | 0.53 | 0.52 | **0.71** |
+   | rocks mu 0.7 (m/s) | yes 0.174 | NO (0.040) | NO (0.122) | yes 0.181 | NO (0.040) | **yes 0.219** |
+   | **60 mm step mu 0.7** | **NO (0.006)** | NO | NO | NO | NO | **yes 5.2 s** |
+   | 18 deg ramp mu 0.7 (contact) | 0.98 | 0.86 | 0.91 | 0.89 | 0.89 | 0.95 |
+
+   Sensitivity: the step still passes at mu 0.7 with a 1.8 N preload (0.11 m/s), and with a 0.2 N/mm spring. The
+   ramp loses a little contact (0.98 -> 0.95-0.97, no slip). The bias is directional. Reversing up the step passes
+   at mu 1.0 (6.1 s instead of 4.4 s without the tie), and fails at mu 0.7 with or without it. The cable plane
+   (y = +-124 mm) lies between the outriggers and the carriers' inner sleeves. Over the full +-35 deg of both bogies,
+   the strand keeps at least 5 mm from the rear post and the outrigger cones. The carriers stay more than 13 mm
+   below it.
 
 ## BOM (per robot)
 
@@ -147,9 +210,13 @@ pass at mu 0.7 (note 5). The full table is in `sim_results.md`.
 | 4 | M8 x 60 shoulder bolt + nut | bogie pivots, through the printed outriggers | 24 g |
 | 8 | 3 mm x 21 mm steel pin | dual-carrier roll pins, pressed into the leg-end boss | 1.2 g |
 | 16 | 3x5x3 mm flanged oilite bushing | 2 per dual carrier (front and rear bridge) | 0.5 g |
+| 2 | bogie tie: 0.5 mm Dyneema (UHMWPE) cable, ~0.5 m | front post -> sheave -> rear post, one per side | 0.3 g |
+| 2 | extension spring 0.1 N/mm (0.4 mm music wire, 4 mm OD, ~55 coils) | in series with the cable, 30 mm pre-stretch = 3 N | 1 g |
+| 2 | M3 turnbuckle | sets the tie preload (3 N; 1.8 N is still enough in sim) | 1.5 g |
+| 6 | M3 x 25 screw + nyloc (4 cable posts) / M3 x 35 (2 sheave axles) | posts in the bogie levers' outer (front) or inner (rear) hole | 1-1.4 g |
 | 2 | warm-white 5 mm LEDs | headlights | |
 | 16 | printed TPU 95A tyres (56 x 22, chevron) + symmetric PLA hubs | | 20 g + 9 g |
-| 1 set | printed PLA: tub, lid, 2 hatches, 4 outriggers, mast, ember cradle, 4 bogies, 8 dual carriers, trays | warm grey `#B9B3A8`, ember `#FF5B1F` | ~700 g |
+| 1 set | printed PLA: tub, lid, 2 hatches, 4 outriggers, mast, ember cradle, 4 bogies (with tie levers), 8 dual carriers, trays, 2 sheave posts, 2 sheaves | warm grey `#B9B3A8`, ember `#FF5B1F` | ~720 g |
 | 1 | iPhone 13 | 146.7 x 71.5 x 7.65, 174 g | 174 g |
 
 ## Wiring plan (4 drive channels, pins from robot.yaml `firmware.boards.esp32s3`)
@@ -204,3 +271,5 @@ Reuse the Flamy firmware layout (`robots/flamy/firmware`: PlatformIO, `lib/{fwp1
 - MuJoCo uses isotropic tyre friction and cylinder contacts. The real chevron tread on loose ground will turn
   more easily and climb less well than the sim shows.
 - The FreeCAD model has no fasteners or wiring detail beyond lumped masses, and has not been print-tested.
+- The bogie tie is modelled as an ideal cable with a linear spring. Dyneema creeps, so check the preload (3 N =
+  30 mm spring stretch) after the first runs. Sheave friction and the spring's initial tension are not modelled.

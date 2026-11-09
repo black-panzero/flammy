@@ -15,6 +15,15 @@ Each V leg ends in a pivoting wheel carrier:
   pair_layout = "tandem": (legacy, not evaluated) 2 wheels fore-aft on a beam that pitches about y.
 All suspension joints are passive.  Bogie joints: axis -y, + = nose up.  Dual carrier (pair) joints:
 axis +x on both sides, + = right-hand about +x (the tyre at larger y, i.e. the left tyre, goes up).
+
+Bogie tie (bogie_tie = True, the default): per side ONE pre-tensioned cable couples the front and the rear bogie.
+It runs from a post 24 mm above the front bogie hub, back along the body flank to a sheave on the rear of the body,
+round it, and forward to a post 16 mm above the rear bogie hub, with a soft extension spring in series.  The cable
+pulls BOTH posts backwards, so it puts a nose-up torque T x arm on both bogies (front 24 mm, rear 16 mm) and the
+two torques share one tension: an elastic coupling of q_front + q_rear.  Why a preload and not a rigid coupling:
+README design note 7.  The rigid joint couplings that were evaluated (and rejected) are kept as `differential`
+for comparison runs (MuJoCo equality constraints, URDF <mimic>): none (default) | lr_bar | fr_link | fr_cross |
+diagonal (see DIFFERENTIALS).
 """
 import math
 import os
@@ -50,6 +59,16 @@ P = dict(
     pla_density=1.24e-3, tpu_density=1.21e-3, infill=0.20, shell=0.8,
     n20_mass=12.0, battery_mass=95.0,
     n20_rotor_reflected=2.0e-5,      # kg m^2: N20 rotor ~0.8 g cm^2 x (ratio 50)^2, seen at the wheel
+    # bogie tie (pre-tensioned cable + spring, per side; see the module docstring and README note 7)
+    bogie_tie=os.environ.get("ROVER_BOGIE_TIE", "1") not in ("0", "false", "off"),
+    tie_arm_f=24.0,                  # cable post above the FRONT bogie hub (radius on the bogie lever)
+    tie_arm_r=16.0,                  # cable post above the REAR bogie hub
+    tie_y=124.0,                     # |y| of the cable plane (between the outrigger face and the carriers' sleeves)
+    tie_pulley_x=-175.0,             # sheave axle (along y) on a post from the rear of the body side
+    tie_k=0.10,                      # N/mm, extension spring rate in series with the cable
+    tie_preload=3.0,                 # N, cable tension at zero joint angles (set with the turnbuckle)
+    # rigid joint couplings, evaluated and rejected (README note 7); none = independent bogies
+    differential=os.environ.get("ROVER_DIFF", "none"),
 )
 if P["pair_layout"] == "tandem" and not os.environ.get("ROVER_GEOM"):   # legacy tandem numbers
     P.update(wheel_w=20.0, track=float(os.environ.get("ROVER_TRACK", 280.0)), pair_pivot_h=4.0, apex_h=52.0,
@@ -127,6 +146,57 @@ def tree():
                                     abs=wabs, axis=(0, 1, 0), range=None, kind="wheel", side=s))
                     wheel_idx[wl] = k
     return out
+
+
+# rigid bogie couplings: (slave joint, master joint, multiplier): q_slave = mult x q_master
+DIFFERENTIALS = {
+    "none": [],
+    # left/right rocker bars over the body (front bar couples the front bogies, rear bar the rear ones)
+    "lr_bar": [("right_front_bogie", "left_front_bogie", -1.0), ("right_rear_bogie", "left_rear_bogie", -1.0)],
+    # same side, parallel link: front and rear bogie pitch together
+    "fr_link": [("left_rear_bogie", "left_front_bogie", 1.0), ("right_rear_bogie", "right_front_bogie", 1.0)],
+    # same side, crossed link: front nose-up drives the rear nose-down
+    "fr_cross": [("left_rear_bogie", "left_front_bogie", -1.0), ("right_rear_bogie", "right_front_bogie", -1.0)],
+    # diagonal bars: left front <-> right rear, right front <-> left rear
+    "diagonal": [("right_rear_bogie", "left_front_bogie", -1.0), ("left_rear_bogie", "right_front_bogie", -1.0)],
+}
+
+
+def differential_pairs():
+    return DIFFERENTIALS[P["differential"]]
+
+
+def tie_on():
+    return bool(P.get("bogie_tie")) and dual()
+
+
+def tie_points(side=1):
+    """Bogie tie cable path for one side (mm).  Returns dict with the two bogie posts in their bogie link frames
+    (front, rear) and the four path points in the base frame at zero pose: A (front post), P1 / P2 (where the
+    cable leaves / meets the sheave), B (rear post).  The sheave axle is along y, radius = (arm_f - arm_r) / 2."""
+    s = side
+    zc = 0.5 * (P["tie_arm_f"] + P["tie_arm_r"])
+    r = 0.5 * (P["tie_arm_f"] - P["tie_arm_r"])
+    dy = s * (P["tie_y"] - P["bogie_y"])
+    bx = P["bogie_spacing"] / 2.0
+    A = (bx, s * P["tie_y"], P["tie_arm_f"])
+    B = (-bx, s * P["tie_y"], P["tie_arm_r"])
+    P1 = (P["tie_pulley_x"], s * P["tie_y"], zc + r)
+    P2 = (P["tie_pulley_x"], s * P["tie_y"], zc - r)
+    return dict(front=(0.0, dy, P["tie_arm_f"]), rear=(0.0, dy, P["tie_arm_r"]), A=A, P1=P1, P2=P2, B=B,
+                pulley=(P["tie_pulley_x"], s * P["tie_y"], zc), pulley_r=r)
+
+
+def tie_length0():
+    """Straight-segment cable length A-P1-P2-B at zero pose (mm), the way MuJoCo measures the site path."""
+    t = tie_points()
+    d = lambda a, b: math.dist(a, b)
+    return d(t["A"], t["P1"]) + d(t["P1"], t["P2"]) + d(t["P2"], t["B"])
+
+
+def tie_free_length():
+    """Spring-slack path length: tension = tie_k x (L - L_free) when L > L_free, else 0."""
+    return tie_length0() - P["tie_preload"] / P["tie_k"]
 
 
 def joint_order():

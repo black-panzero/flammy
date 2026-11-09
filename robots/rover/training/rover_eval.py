@@ -194,6 +194,8 @@ Notes
   longitudinal tyre forces acting below the bogie pivots pitch the bogies until each bogie stands on 1-2
   wheels. Driving straight over terrain keeps most wheels down. See robots/rover/README.md ("Design notes").
 - Pitch sign follows FWP1 (+ = nose down), so climbing shows negative pitch.
+- The rover carries the bogie tie (robot.yaml `suspension.bogie_tie`, README design note 7): a pre-tensioned cable per
+  side that biases both bogies nose-up. Without it the 60 mm step stalls at tyre mu 0.7.
 """
     open(OUT_MD, "w").write(md)
     print("wrote", OUT_MD, OUT_PNG)

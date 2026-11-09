@@ -40,6 +40,7 @@ BUILD = os.environ.get("ROVER_BUILD", os.path.join(HERE, "build"))
 P = G.P
 R = G.wheel_r()
 TANDEM = P["pair_layout"] == "tandem"
+TIE = G.tie_on()
 
 C = dict(  # colours (sRGB hex) - Flamy design language
     body="#B9B3A8", body2="#A8A196", deck="#C4BEB3", ember="#FF5B1F", tire="#2B2A29", motor="#3B3C3F",
@@ -51,9 +52,11 @@ C = dict(  # colours (sRGB hex) - Flamy design language
 PARTS = []   # dict(name, link(type), shape, color, mass, material, render_only, note)
 
 
-def add(name, link, shape, color, mass=None, material="PLA", note="", render_only=False):
+def add(name, link, shape, color, mass=None, material="PLA", note="", render_only=False, attach=None, dyn=False):
+    """attach: tree link a base part really rides on (render.py moves it with that link's pose);
+    dyn: part of the bogie-tie cable run, redrawn from the joint angles in posed renders."""
     PARTS.append(dict(name=name, link=link, shape=shape, color=color, mass=mass, material=material,
-                      note=note, render_only=render_only))
+                      note=note, render_only=render_only, attach=attach, dyn=dyn))
 
 
 # ----------------------------------------------------------------------------------- helpers
@@ -339,6 +342,51 @@ add("wiring_harness", "base", fuse([cyl(2.5, 120, (-60, 0, zf + 10), (1, 0, 0)),
 add("fasteners_misc", "base", Part.makeSphere(4.0, V(0, 0, zf + 10)), C["metal"], mass=22.0, material="steel",
     note="M3 screws, heat inserts (lumped)")
 
+# --- bogie tie (per side): cable post on each bogie lever, sheave on a post from the rear corner of the tub,
+#     Dyneema cable with an M3 turnbuckle and a soft extension spring in series (README design note 7)
+def rod(a, b, r):
+    a, b = V(*a), V(*b)
+    return Part.makeCylinder(r, (b - a).Length, a, b - a)
+
+
+if TIE:
+    TY = P["tie_y"]
+    for sname, sy in G.SIDES:
+        t = G.tie_points(sy)
+        sl = sname[0]
+        for fb, sx, z in (("front", 1, P["tie_arm_f"]), ("rear", -1, P["tie_arm_r"])):
+            x = sx * bx
+            y_in, y_out = TY - 3.0, BY + 5.5                         # |y|: inner end .. outboard of the lever
+            post = cyl(1.5, y_out - y_in, (x, sy * y_in, z), (0, sy, 0)).fuse(cyl(2.8, 1.8, (x, sy * y_out, z), (0, sy, 0)))
+            add(f"tie_post_{fb}_{sl}", "base", post, C["metal"], mass=1.4, material="steel", attach=f"{sname}_{fb}_bogie_link",
+                note=f"M3 x 25 screw + nyloc in the {'outer' if fb == 'front' else 'inner'} lever hole: cable post")
+        px, pz, pr = t["pulley"][0], t["pulley"][2], t["pulley_r"]
+        y0 = HW - 8.0                                                   # starts inside the tub corner wall
+        spost = cyl(5.0, TY - 3.0 - y0, (px, sy * y0, pz), (0, sy, 0)).fuse(
+            Part.makeCone(9.0, 5.0, 12.0, V(px, sy * y0, pz), V(0, sy, 0)))
+        spost = spost.cut(cyl(1.25, 60, (px, sy * (y0 - 10), pz), (0, sy, 0)))
+        add(f"tie_sheave_post_{sl}", "base", soften(spost, 0.6), C["body2"], note="printed sheave post, M3 tapped, from the tub corner")
+        shv = fuse([cyl(pr, 4.0, (px, sy * (TY - 2.0), pz), (0, sy, 0)),
+                    cyl(pr + 2.2, 0.9, (px, sy * (TY - 2.0), pz), (0, sy, 0)),
+                    cyl(pr + 2.2, 0.9, (px, sy * (TY + 1.1), pz), (0, sy, 0))]).cut(cyl(1.6, 30, (px, sy * (TY - 10), pz), (0, sy, 0)))
+        add(f"tie_sheave_{sl}", "base", shv, C["ember"], note="printed sheave, groove radius = (arm_f - arm_r)/2, on the M3 axle")
+        add(f"tie_axle_{sl}", "base", cyl(1.5, TY + 2.0 - y0, (px, sy * y0, pz), (0, sy, 0)).fuse(cyl(2.8, 1.6, (px, sy * (TY + 2.0), pz), (0, sy, 0))),
+            C["metal"], mass=1.0, material="steel", note="M3 x 35 screw: sheave axle")
+        A, P1, P2, B = t["A"], t["P1"], t["P2"], t["B"]
+        xs0, xs1 = -50.0, 0.0                                           # spring (stretched) on strand 1
+        xt0, xt1 = 70.0, 86.0                                           # turnbuckle on strand 1
+        za = lambda x: P1[2] + (A[2] - P1[2]) * (x - P1[0]) / (A[0] - P1[0])
+        pt = lambda x: (x, sy * TY, za(x))
+        cab = Part.makeCompound([rod(P1, pt(xs0), 0.5), rod(pt(xs1), pt(xt0), 0.5), rod(pt(xt1), A, 0.5), rod(P2, B, 0.5)])
+        add(f"tie_cable_{sl}", "base", cab, "#E9E4D8", mass=0.3, material="UHMWPE", dyn=True,
+            note="0.5 mm Dyneema cable, front post -> sheave -> rear post")
+        coils = [rod(pt(xs0 + 0.5 + 1.85 * k), pt(xs0 + 1.05 + 1.85 * k), 2.0) for k in range(27)]   # open coils (render)
+        core = rod(pt(xs0), pt(xs1), 1.5)
+        add(f"tie_spring_{sl}", "base", Part.makeCompound(coils + [core]), C["metal"], mass=1.0, material="steel", dyn=True,
+            note="extension spring 0.1 N/mm (0.4 mm music wire, 4 mm OD, ~55 coils), 30 mm pre-stretch = 3 N")
+        add(f"tie_turnbuckle_{sl}", "base", rod(pt(xt0), pt(xt1), 2.0), C["brass"], mass=1.5, material="brass", dyn=True,
+            note="M3 turnbuckle: sets the cable preload")
+
 # =========================================================================== BOGIE (left, link frame at the apex)
 LS = P["leg_span"] / 2
 AH = P["apex_h"]
@@ -361,6 +409,10 @@ else:
         legs.append(xz_plate([(sx * LS, -AH + DROP, 4.5), (sx * LS, -AH, 4.5)], -TAB_T / 2, TAB_T / 2, 32))
         legs.append(cyl(4.5, 12.0, (sx * LS - 6.0, 0, -AH), (1, 0, 0)))
 hub = cyl(13.0, 12.0, (0, -6, 0), (0, 1, 0))
+if TIE:
+    # bogie-tie lever: a web up from the hub with two 3 mm cable-post holes, r = tie_arm_r and tie_arm_f, so one
+    # printed part serves all four bogies (front bogies take the post in the outer hole, rear ones in the inner)
+    legs.append(xz_plate([(0, 0, 9.0), (0, P["tie_arm_f"], 4.6)], -4.0, 4.0, 32))
 bogie = fuse(legs + [hub])
 # lightening slots in the legs, bores
 tools = []
@@ -368,6 +420,8 @@ for sx in (-1, 1):
     a = (sx * LS * 0.30, -AH * 0.30); b = (sx * LS * 0.72, -AH * 0.72)
     tools.append(slot_xz(a, b, 3.2, -6, 6))
 tools += [cyl(8.0, 20, (0, -10, 0), (0, 1, 0))]
+if TIE:
+    tools += [cyl(1.55, 20, (0, -10, z), (0, 1, 0)) for z in (P["tie_arm_r"], P["tie_arm_f"])]
 if TANDEM:
     tools += [cyl(2.0, 20, (sx * LS, -10, -AH), (0, 1, 0)) for sx in (-1, 1)]
 else:
@@ -611,7 +665,7 @@ from export_models import assemble_mp  # noqa: E402  (pure numpy; expands the 4 
 mp = assemble_mp(types, frames, breakdown, source="cad")
 mp["bom_counts"] = (dict(n20=16, tyres=16, bogies=4, pair_beams=8, flanged_bearings=4, bushings=8) if TANDEM else
                     dict(n20=16, tyres=16, bogies=4, dual_carriers=8, flanged_bearings=8, roll_bushings=16, roll_pins=8,
-                         m8_shoulder_bolts=4))
+                         m8_shoulder_bolts=4, **(dict(tie_cables=2, tie_springs=2, tie_sheaves=2, tie_posts=4) if TIE else {})))
 os.makedirs(os.path.join(BUILD, "parts"), exist_ok=True)
 os.makedirs(os.path.join(ROBOT, "meshes"), exist_ok=True)
 with open(os.path.join(HERE, "mass_properties.json"), "w") as f:
@@ -636,8 +690,8 @@ for t, vname, mir in VARIANTS:
         msh = MeshPart.meshFromShape(Shape=sh, LinearDeflection=0.2 if fine else 0.3, AngularDeflection=0.4)
         fn = f"{vname}_{i:02d}_{p['name']}.stl"
         msh.write(os.path.join(BUILD, "parts", fn))
-        lst.append(dict(file=fn, name=p["name"], color=p["color"], mass_g=round(p["mass"], 2)))
-        if not p["render_only"]:
+        lst.append(dict(file=fn, name=p["name"], color=p["color"], mass_g=round(p["mass"], 2), attach=p["attach"], dyn=p["dyn"]))
+        if not p["render_only"] and not p["dyn"] and not p["attach"]:   # tie cable / posts move with the bogies: not in base_link.stl
             msh_all.addMesh(MeshPart.meshFromShape(Shape=sh, LinearDeflection={"base": 0.6, "wheel": 0.8}.get(t, 0.45),
                                                    AngularDeflection=0.6 if t != "wheel" else 0.9))
     manifest["variants"][vname] = lst

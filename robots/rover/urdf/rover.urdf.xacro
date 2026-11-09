@@ -13,6 +13,11 @@
                                                           axis +x on both sides, + = left tyre up
               -> 2 x <side>_wheel_<1..8>                  continuous, N20 gearmotor each; position p = 1..4
                                                           front to rear, wheel 2p-1 = OUTER tyre, 2p = INNER
+  Bogie tie (default on): per side one pre-tensioned cable + extension spring runs from a post 24 mm above the
+  front bogie hub, back to a sheave on the rear of the body, and forward to a post 16 mm above the rear bogie hub.
+  It biases both bogies nose-up (README design note 7).  URDF has no springs: the numbers are the tie_* properties
+  in rover_properties.xacro, for a Gazebo / ros2_control spring plugin.  The rejected rigid couplings
+  (differential = lr_bar | fr_link | fr_cross | diagonal) come out as <mimic> on the slave bogie joints.
   Meshes: STL in METRES in each link frame (base_link, bogie_left/right, pair_left/right, wheel_left/right).
   Collision: primitives only (box body, cylinders for legs, a cylinder for each carrier's motor block, cylinder tyres).
 
@@ -146,6 +151,8 @@
       <axis xyz="0 -1 0"/>
       <limit lower="${-bogie_limit}" upper="${bogie_limit}" effort="0" velocity="10"/>
       <dynamics damping="0.02" friction="0.002"/>
+      <!-- empty unless a rigid bogie coupling (differential != none) makes this joint a <mimic> slave -->
+      <xacro:call macro="bogie_mimic_${side}_${fb}_bogie"/>
     </joint>
     <xacro:pair side="${side}" reflect="${reflect}" bogie="${side}_${fb}_bogie" fb="front" fsign="1" k0="${k0}"/>
     <xacro:pair side="${side}" reflect="${reflect}" bogie="${side}_${fb}_bogie" fb="rear" fsign="-1" k0="${k0 + 2}"/>

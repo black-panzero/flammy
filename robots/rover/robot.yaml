@@ -22,7 +22,9 @@ suspension:                     # passive, all joints free (no actuators)
   wheels_per_pair: 2
   pair_layout: dual             # dual (side-by-side, carrier rolls about x) | tandem (legacy, fore-aft beam pitching about y)
   total_wheels: 16
-  differential: false           # left/right bogies independent; body pitch is the average (refine in CAD if a diff bar is added)
+  differential: none            # no rigid bogie coupling: lr_bar / fr_link / fr_cross / diagonal were simulated and all regress (README note 7)
+  bogie_tie: true               # per side one pre-tensioned cable + spring, front post -> sheave on the body -> rear post: a shared
+                                # nose-up bias on both bogies (0.072 / 0.048 N m at 3 N). Lets the 60 mm step pass at tyre mu 0.7. See physical.bogie_tie
 
 physical:                       # mm / g, from CAD (robots/rover/cad/build_rover.py + rover_geometry.py)
   wheel_diameter: 56
@@ -43,16 +45,17 @@ physical:                       # mm / g, from CAD (robots/rover/cad/build_rover
   pair_pivot_h: 0             # carrier roll pin above the axle line
   apex_h: 56                   # bogie apex above the carrier pins
   joint_limits_deg: {bogie: 35, pair_roll: 20}
+  bogie_tie: {arm_front: 24, arm_rear: 16, cable_y: 124, sheave_x: -175, spring_n_per_mm: 0.1, preload_n: 3}   # bias torque front 0.072 / rear 0.048 N m
   phone_mount: {type: "iPhone 13 cradle on front mast", camera: rear camera faces forward, screen faces back/up toward the user, tilt_deg: 12}
   motor_model: {stall_torque_nm: 0.24, no_load_rad_s: 10.47, rated_v: 6, mjcf_kv: 0.02292}
 
 mass_properties:                # SI, generated from CAD by robots/rover/cad/export_models.py
   source: robots/rover/cad/mass_properties.json (cad)
-  total_mass_kg: 1.8529
-  com_m: [0.0119, 0.0001, 0.0035]          # base_link frame
-  com_height_above_ground_m: 0.0875
-  body:  {mass_kg: 1.0360, com_m: [0.0212, 0.0002, 0.0466]}
-  bogie: {mass_kg: 0.0261, count: 4}
+  total_mass_kg: 1.8752
+  com_m: [0.0111, 0.0001, 0.0037]          # base_link frame
+  com_height_above_ground_m: 0.0877
+  body:  {mass_kg: 1.0550, com_m: [0.0197, 0.0002, 0.0461]}
+  bogie: {mass_kg: 0.0270, count: 4}
   pair:  {mass_kg: 0.0297, count: 8, note: dual-wheel carrier block + 2 N20}
   wheel: {mass_kg: 0.0297, count: 16, rotor_reflected_kg_m2: 2e-05}
   measured: null
@@ -60,7 +63,7 @@ mass_properties:                # SI, generated from CAD by robots/rover/cad/exp
 components:
   drive_motors: {type: "N20 6V 100rpm gearmotor", count: 16, mass: 12, note: "300rpm stalls on the 60 mm step in sim; 100rpm still reaches ~0.40 m/s at 8 V"}
   drivers:      {type: "TB6612FNG dual H-bridge", count: 4, note: "8 channels, one per dual-wheel carrier (its 2 N20s in parallel per channel, ~1.6 A stall; TB6612 3.2 A peak)"}
-  suspension_hw: {type: "per bogie: 2x F688ZZ in the hub on an M8x60 shoulder bolt through a printed outrigger; per dual carrier: 3 mm steel roll pin in the leg-end boss, 2x 3x5x3 flanged oilite bushings in the carrier bridges"}
+  suspension_hw: {type: "per bogie: 2x F688ZZ in the hub on an M8x60 shoulder bolt through a printed outrigger; per dual carrier: 3 mm steel roll pin in the leg-end boss, 2x 3x5x3 flanged oilite bushings in the carrier bridges; per side bogie tie: 0.5 mm Dyneema cable, 0.1 N/mm extension spring, M3 turnbuckle, printed sheave on an M3 axle, 2x M3x25 cable posts"}
   mcu:          {type: "ESP32-S3-DevKitC-1 N16R8"}
   imu:          {type: MPU-6050}
   battery:      {type: "2S Li-ion 18650 7.4V 3000mAh", mass: 95}
