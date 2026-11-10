@@ -801,14 +801,29 @@ class Studio:
         return bool(self.link.connected or self.transport() == "via_phone")
 
     async def _setup_action(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
-        """`action` {name, step?, confirm?, arg?, stop?}: mode.<mode> | firmware.<action> | skill.<name>."""
+        """`action` {name, step?, confirm?, arg?, stop?, context?}: mode.<mode> | firmware.<action> | skill.<name>.
+
+        context "setup" (default): the Setup page, physical hardware only: skills and modes need a real-robot link.
+        context "sim": Simulate & Train runs the very same skill process against the sim robot; its results are
+        kept separately and never tick Setup steps."""
         name = str(msg.get("name", ""))
         step = msg.get("step")
         step = str(step) if step is not None else None
         rid = self.robot_id
+        context = "sim" if msg.get("context") == "sim" else "setup"
+        if context == "sim":
+            step = None  # a sim run never belongs to a Setup step
 
         async def refuse(reason: str, **extra: Any) -> None:
-            await self._reply(ws, setup_mod.action_message(rid, name, "refused", step, reason=reason, **extra))
+            await self._reply(ws, setup_mod.action_message(rid, name, "refused", step, reason=reason,
+                                                           context=context, **extra))
+        if not name.startswith("firmware.") and not msg.get("stop"):
+            target = self.link_status()["target"] if self._robot_connected() else "none"
+            if context == "setup" and target != "real":
+                return await refuse("Setup is for the physical robot. Flash it, power it on and connect to it "
+                                    "(run this check against the sim from Simulate & Train)")
+            if context == "sim" and target != "sim":
+                return await refuse("Start the sim robot first")
         if name.startswith("mode."):
             mode = name.split(".", 1)[1]
             if mode not in P.MODES:
@@ -852,6 +867,7 @@ class Studio:
         arg = msg.get("arg")
         arg = int(_num(arg, spec["arg"])) if arg is not None else spec["arg"]
         self.setup_run = setup_mod.SkillRun(self.robot_id, spec, step, self.link_status()["target"])
+        self.setup_run.context = "sim" if msg.get("context") == "sim" else "setup"
         self._send_skill(spec["id"], 1, arg)
         self.broadcast(self.setup_run.message())
 
@@ -903,15 +919,22 @@ class Studio:
             self._evaluate_checks()
 
     def _evaluate_checks(self, broadcast_changes: bool = True) -> None:
-        """Run every step's `check:` over live telemetry -> check_status. Auto-pass (persist done, auto: true) when
-        it passes on a real robot link, or on any link for steps with `auto_in_sim: true`. Skill results only count
-        on the link kind they were measured on (a sim servo_scan never passes a real-robot step)."""
+        """Run every step's `check:` over live telemetry -> check_status, on a real-robot link only (Setup is for
+        physical hardware). Off hardware every check is "unknown". Auto-pass (persist done, auto: true) when it
+        passes; only skill results measured on the real robot count."""
         ws = self.active
         checks = ws.setup_checks()
         if not checks:
             return
         ls = self.link_status()
         connected, target = bool(ls["connected"]), ls["target"]
+        if not (connected and target == "real"):
+            new = {sid: {"status": "unknown", "error": "no hardware link"} for sid in checks}
+            changed = new != ws.check_status
+            ws.check_status = new
+            if broadcast_changes and changed:
+                self.broadcast(ws.setup_message())
+            return
         results = {k: v for k, v in ws.skill_results().items() if isinstance(v, dict) and v.get("link") == target}
         ns = setup_mod.namespace(self.last_state if connected else None,
                                  self.last_telem.get("imu") if connected else None, target, connected,
@@ -925,8 +948,7 @@ class Studio:
         ws.check_status = new
         steps = {str(s.get("id")): s for s in ws.ws.get("setup") or [] if isinstance(s, dict)}
         done = {s["id"]: s["done"] for s in ws.setup_steps()}
-        auto = [sid for sid, c in new.items() if c["status"] == "pass" and not done.get(sid) and connected
-                and (target == "real" or bool((steps.get(sid) or {}).get("auto_in_sim")))]
+        auto = [sid for sid, c in new.items() if c["status"] == "pass" and not done.get(sid)]
         for sid in auto:
             ws.set_setup(sid, True, auto=True)
             self.logbuf.add("info", f"{ws.name} setup: '{sid}' passed its check ({checks[sid]})", "studio")

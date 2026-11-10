@@ -210,22 +210,26 @@ export function tuneView(ws) {
   function buildCharts() {
     charts.forEach(c => c.chart.destroy());
     const D = ws.desc();
-    const spec = (D?.tune?.charts?.length ? D.tune.charts : defaultCharts(D)).slice(0, 4);
+    const given = D?.tune_charts?.length ? D.tune_charts : D?.tune?.charts;
+    const spec = (given?.length ? given : defaultCharts(D)).slice(0, 4);
     charts = spec.map(cs => {
       const c = h('canvas.chart', { role: 'img', 'aria-label': `${cs.title} chart` });
-      const chart = new TraceChart(c, cs.series);
+      const chart = new TraceChart(c, cs.series, { unit: cs.unit });
       const val = h('span.chart-val.num');
       const legend = h('div.legend', chart.series.map(s => h('span', h('i.sw' + (s.dash ? '.dash' : ''), { style: { borderColor: `var(${s.color})` } }), s.label)));
       const card = h('section.card.chart-card', h('div.chart-head', h('h3', cs.title), legend, val), h('div.chart-body', c));
-      return { chart, val, card, unit: unitOf(cs.series) };
+      return { chart, val, card, unit: chart.unit, signed: chart.sym };
     });
     replace(chartsCol, charts.map(c => c.card));
   }
   const t0 = performance.now();
+  let lastImu = {};   // chart series may name IMU fields (roll, accel_trust, …): the newest IMU sample rides along
+  bus.on('imu', (m) => { if (ws.active()) lastImu = m; });
   bus.on('state', (s) => {
     if (!ws.active()) return;
     const t = (performance.now() - t0) / 1000;
-    for (const c of charts) c.chart.push(t, s);
+    const row = { ...lastImu, ...s };
+    for (const c of charts) c.chart.push(t, row);
     trackPush(s);
   });
   let lastVal = 0;
@@ -234,7 +238,8 @@ export function tuneView(ws) {
     lastVal = performance.now();
     for (const c of charts) {
       const v = c.chart.latest(0);
-      setText(c.val, Number.isFinite(v) ? `${sfmt(v, c.unit === '°' ? 2 : 0)}${c.unit === '°' ? '°' : c.unit ? ` ${c.unit}` : ''}` : 'no data');
+      const d = c.unit === '°' ? 2 : c.unit === 'mV' || Math.abs(v) >= 100 ? 0 : 1;
+      setText(c.val, Number.isFinite(v) ? `${c.signed ? sfmt(v, d) : v.toFixed(d)}${c.unit === '°' ? '°' : c.unit ? ` ${c.unit}` : ''}` : 'no data');
     }
   }, 250);
 
@@ -299,7 +304,7 @@ export function tuneView(ws) {
     updateDirty();
   }
   let schemaKey = '';
-  const keyOf = (D) => JSON.stringify([D?.tune_groups, D?.tune?.charts, (D?.params_schema || []).map(p => [p.name, p.min, p.max, p.default])]);
+  const keyOf = (D) => JSON.stringify([D?.tune_groups, D?.tune_charts, D?.tune?.charts, (D?.params_schema || []).map(p => [p.name, p.min, p.max, p.default])]);
   ws.on('descRev', () => { const k = keyOf(ws.desc()); if (k !== schemaKey) { schemaKey = k; applyRobot(); } });
 
   const root = h('div.view-inner.tune', head,

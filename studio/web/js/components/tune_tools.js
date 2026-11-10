@@ -1,19 +1,16 @@
-// Tune page tools (W4): parameter snapshots (save, restore, compare, export / import JSON) and
-// "apply a training result" (preview the diff, then apply).
-//   UI → `tune {action: snapshots|save|restore|diff|export|import|apply_result, name?, data?, job_id?}`
-//   server → `tune_snapshots {items: [{name, created, params}]}`, `tune_diff {against, rows: [{name, a, b, default}]}`,
-//            `tune_result {action, ok, reason?}`
-// Comparisons are computed here from the snapshot params straight away; a `tune_diff` from Studio
-// replaces them when it arrives (it is authoritative for values the UI has not seen).
-import { h, replace, setText, timeAgo, toast } from '../ui.js';
+// Tune page tools (W4): parameter snapshots (save, restore, delete, compare, export / import JSON) and
+// "apply a training result" (preview the diff, then apply). Contract: protocol/STUDIO_API.md "Tune".
+//   UI → `tune {action: snapshots|save|restore|delete|diff|export|import|apply_result, …}`
+//   server → `tune_snapshots {snapshots: [{id, name, t, source, note, count}]}`,
+//            `tune_diff {a, b, a_name, b_name, rows: [{name, unit, group, a, b, delta, changed}], changed, total}`,
+//            `tune_result {action, ok, error?, …}` (export: {data, filename})
+import { h, replace, timeAgo, toast } from '../ui.js';
 import { icon } from '../icons.js';
 import { store, bus } from '../store.js';
 import { send } from '../ws.js';
 import { human, jobSummary } from '../views/common.js';
 
-const SVG = (paths) => {
-  const s = icon('plus'); s.innerHTML = paths; return s;
-};
+const SVG = (paths) => { const s = icon('plus'); s.innerHTML = paths; return s; };
 const ico = {
   download: () => SVG('<path d="M10 3.5v9"/><path d="m6.5 9 3.5 3.5L13.5 9"/><path d="M4 15.5h12"/>'),
   upload: () => SVG('<path d="M10 12.5v-9"/><path d="M6.5 7 10 3.5 13.5 7"/><path d="M4 15.5h12"/>'),
@@ -21,8 +18,12 @@ const ico = {
 };
 
 const decimals = (step) => { const s = String(step); return s.includes('.') ? s.split('.')[1].length : 0; };
-export const fmtVal = (p, v) => (v == null || !Number.isFinite(Number(v))) ? '—' : Number(v).toFixed(p ? Math.min(4, Math.max(decimals(p.step), Number.isInteger(Number(v)) ? 0 : decimals(p.step))) : 3);
+export const fmtVal = (p, v) => (v == null || !Number.isFinite(Number(v))) ? '—' : Number(v).toFixed(p ? Math.min(4, Number.isInteger(Number(v)) ? 0 : Math.max(decimals(p.step), 1)) : 3);
 const same = (p, a, b) => a != null && b != null && Math.abs(Number(a) - Number(b)) <= (p?.step ?? 1e-6) / 2;
+const errText = (m, fallback) => m.error || m.reason || fallback;
+const SOURCE = { save: 'saved here', param_save: 'saved to flash', import: 'imported', training: 'from training', restore_backup: 'backup' };
+const countOf = (x) => Array.isArray(x) ? x.length : typeof x === 'number' ? x : null;
+const tOf = (s) => (s.t || s.created) ? Date.parse(s.t || s.created) / 1000 : null;
 
 // per-robot snapshot lists and the last server diff, shared by every Tune view instance
 const snaps = new Map();       // robot -> {items, loaded}
@@ -30,23 +31,24 @@ let lastDiff = null;
 store.set('tuneRev', 0);
 let rev = 0;
 const bumpRev = () => store.set('tuneRev', ++rev);
-bus.on('tune_snapshots', (m) => { snaps.set(m.robot || store.get('robotId'), { items: m.items || [], loaded: true }); bumpRev(); });
+bus.on('tune_snapshots', (m) => { snaps.set(m.robot || store.get('robotId'), { items: m.snapshots || m.items || [], loaded: true }); bumpRev(); });
 bus.on('tune_diff', (m) => { lastDiff = { ...m, robot: m.robot || store.get('robotId') }; bumpRev(); });
 const pendingResult = new Map(); // action -> callback
 bus.on('tune_result', (m) => {
   const cb = pendingResult.get(m.action); pendingResult.delete(m.action);
-  if (cb) cb(m); else if (!m.ok) toast(m.reason || `${human(m.action)} failed`, { tone: 'danger' });
+  if (cb) cb(m); else if (!m.ok) toast(errText(m, `${human(m.action)} failed`), { tone: 'danger' });
 });
 function ask(msg, cb) { if (cb) pendingResult.set(msg.action, cb); send({ type: 'tune', ...msg }); }
 
-/** Params a training history entry would set: explicit `params`, else `result.params` / `result.gains`, else result keys that are param names. */
+/** Params a training history entry would set: `params` (Studio), else `result.params` / `result.gains`. */
 export function paramsOfJob(j, rows) {
   const p = j.params || j.result?.params || j.result?.gains;
-  if (p && typeof p === 'object') return Object.fromEntries(Object.entries(p).filter(([, v]) => typeof v === 'number'));
-  if (!j.result) return null;
-  const names = new Set(rows.map(r => r.name));
-  const picked = Object.fromEntries(Object.entries(j.result).filter(([k, v]) => names.has(k) && typeof v === 'number'));
-  return Object.keys(picked).length ? picked : null;
+  if (p && typeof p === 'object') {
+    const names = new Set(rows.map(r => r.name));
+    const out = Object.fromEntries(Object.entries(p).filter(([k, v]) => typeof v === 'number' && names.has(k)));
+    return Object.keys(out).length ? out : null;
+  }
+  return null;
 }
 
 function download(name, obj) {
@@ -55,7 +57,6 @@ function download(name, obj) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
-const fileSlug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'snapshot';
 
 /** Diff table: rows {p, a, b} with highlighting. `cols` = [labelA, labelB]. */
 function diffTable(rows, cols, { onlyDiff }) {
@@ -65,8 +66,8 @@ function diffTable(rows, cols, { onlyDiff }) {
     h('thead', h('tr', h('th', 'Parameter'), h('th.r', cols[0]), h('th.r', cols[1]), h('th.r', 'Change'), h('th.r', 'Default'))),
     h('tbody', shown.map(({ p, a, b }) => {
       const diff = !same(p, a, b);
-      const d = (Number(b) - Number(a));
-      const dTxt = diff && Number.isFinite(d) ? `${d > 0 ? '+' : '−'}${fmtVal(p, Math.abs(d))}` : '';
+      const d = Number(b) - Number(a);
+      const dTxt = diff && a != null && b != null && Number.isFinite(d) ? `${d > 0 ? '+' : '−'}${fmtVal(p, Math.abs(d))}` : '';
       return h('tr' + (diff ? '.is-diff' : ''),
         h('td', h('span.tt-pname', p.label || p.name), p.unit ? h('span.tt-unit', p.unit) : null),
         h('td.r.num' + (same(p, a, p.default) ? '.is-def' : ''), fmtVal(p, a)),
@@ -82,25 +83,28 @@ export function tuneTools(ws, { rows: getRows, onCompare }) {
   const params = () => store.get('params') || {};
   const state = () => snaps.get(robot) || { items: [], loaded: false };
   const request = () => send({ type: 'tune', action: 'snapshots' });
+  const rowByName = () => new Map(getRows().map(r => [r.name, r]));
 
   // ---------------------------------------------------------------- snapshots
   const nameIn = h('input.field.tt-name', { type: 'text', placeholder: 'Name this snapshot', 'aria-label': 'Snapshot name', maxlength: '60' });
   const saveBtn = h('button.btn', { onclick: save }, icon('plus'), 'Save snapshot');
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
-  function defaultName() {
-    const d = new Date();
-    return `${D().name || robot} ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${d.toTimeString().slice(0, 5)}`;
-  }
   function save() {
-    const name = nameIn.value.trim() || defaultName();
-    const exists = state().items.some(x => x.name === name);
+    const name = nameIn.value.trim();
     saveBtn.disabled = true;
     ask({ action: 'save', name }, (m) => {
       saveBtn.disabled = false;
-      if (m.ok) { nameIn.value = ''; toast(exists ? `Replaced snapshot "${name}"` : `Saved snapshot "${name}"`, { icon: icon('check') }); }
-      else toast(m.reason || 'Could not save the snapshot', { tone: 'danger' });
+      if (m.ok) { nameIn.value = ''; toast(`Saved snapshot "${m.snapshot?.name || name}"`, { icon: icon('check') }); }
+      else toast(errText(m, 'Could not save the snapshot'), { tone: 'danger' });
     });
     setTimeout(() => { saveBtn.disabled = false; }, 4000);
+  }
+
+  function exportRef(ref) {
+    ask({ action: 'export', ...(ref.startsWith('@') ? { name: ref } : { id: ref }) }, (m) => {
+      if (m.ok && m.data) download(m.filename || `${robot}-params.json`, m.data);
+      else toast(errText(m, 'Could not export'), { tone: 'danger' });
+    });
   }
 
   const fileIn = h('input', { type: 'file', accept: 'application/json,.json', hidden: true });
@@ -109,55 +113,38 @@ export function tuneTools(ws, { rows: getRows, onCompare }) {
     if (!f) return;
     let data;
     try { data = JSON.parse(await f.text()); } catch { toast(`${f.name} is not JSON`, { tone: 'danger' }); return; }
-    const sets = Array.isArray(data.items) ? data.items : [data];
-    const rows = getRows(), byName = new Map(rows.map(r => [r.name, r]));
-    let unknown = 0, clamped = 0, sent = 0;
-    for (const s of sets) {
-      const raw = s.params && typeof s.params === 'object' ? s.params : s;
-      const clean = {};
-      for (const [k, v] of Object.entries(raw)) {
-        const p = byName.get(k);
-        if (!p) { if (typeof v === 'number') unknown++; continue; }
-        const n = Number(v); if (!Number.isFinite(n)) continue;
-        const c = Math.max(p.min, Math.min(p.max, n)); if (c !== n) clamped++;
-        clean[k] = c;
-      }
-      if (!Object.keys(clean).length) continue;
-      const name = String(s.name || f.name.replace(/\.json$/i, '')).slice(0, 60);
-      ask({ action: 'import', name, data: { name, robot: s.robot || data.robot || robot, params: clean } });
-      sent++;
-    }
-    if (!sent) { toast(`${f.name} has no ${D().name || robot} parameters`, { tone: 'danger' }); return; }
-    if (data.robot && data.robot !== robot) toast(`Imported from a ${data.robot} file: only matching parameters kept`);
-    else toast(`Imported ${sent === 1 ? 'snapshot' : `${sent} snapshots`}${unknown ? ` · ${unknown} unknown skipped` : ''}${clamped ? ` · ${clamped} clamped to range` : ''}`, { icon: icon('check') });
+    const name = String(data.name || f.name.replace(/\.json$/i, '')).slice(0, 60);
+    ask({ action: 'import', name, data }, (m) => {
+      if (m.ok) toast(`Imported "${m.snapshot?.name || name}"${countOf(m.skipped) ? ` · ${countOf(m.skipped)} unknown skipped` : ''}`, { icon: icon('check') });
+      else toast(errText(m, `Could not import ${f.name}`), { tone: 'danger' });
+    });
   });
   const importBtn = h('button.btn.btn-quiet.btn-sm', { onclick: () => fileIn.click(), title: 'Import a snapshot from a JSON file' }, ico.upload(), 'Import');
+  const exportNow = h('button.btn.btn-quiet.btn-sm', { title: 'Download the values on the robot now as JSON', onclick: () => exportRef('@robot') }, ico.download(), 'Export robot');
 
   const list = h('ul.tt-list.scroll-y', { role: 'list' });
 
-  // compare state
-  const SRC = { '@robot': 'Robot now', '@saved': 'Saved on robot', '@default': 'Defaults' };
+  // compare
+  const SRC = { '@robot': 'Robot now', '@saved': 'Saved to flash', '@default': 'Defaults' };
   const selA = h('select.field.tt-sel', { 'aria-label': 'Compare' });
   const selB = h('select.field.tt-sel', { 'aria-label': 'With' });
   const cmpBtn = h('button.btn.btn-sm', { onclick: () => openCompare(selA.value, selB.value) }, ico.compare(), 'Compare');
   let cmp = null; // {a, b, onlyDiff}
-  const cmpWrap = h('div.tt-compare');
+  const cmpWrap = h('div.tt-compare', { hidden: true });
   const listWrap = h('div.tt-listwrap', list,
     h('div.tt-cmpbar', h('span.faint', 'Compare'), selA, h('span.faint', 'with'), selB, cmpBtn));
+  const label = (k) => SRC[k] || state().items.find(x => x.id === k)?.name || k;
 
-  function sourceParams(k) {
+  function localParams(k) {
     if (k === '@robot') return params();
-    if (k === '@saved') return store.get('saved') || {};
     if (k === '@default') return Object.fromEntries(getRows().map(r => [r.name, r.default]));
-    return state().items.find(x => x.name === k)?.params || null;
+    return null;
   }
-  const label = (k) => SRC[k] || k;
-
   function openCompare(a, b) {
     if (!a || !b) return;
     cmp = { a, b, onlyDiff: true };
     lastDiff = null;
-    if (!SRC[a] || b === '@robot') ask({ action: 'diff', name: a, against: b, data: { against: b } });
+    ask({ action: 'diff', a, b, all: true }, (m) => { if (!m.ok) { toast(errText(m, 'Could not compare'), { tone: 'danger' }); } });
     onCompare?.(true);
     renderCompare();
   }
@@ -166,71 +153,80 @@ export function tuneTools(ws, { rows: getRows, onCompare }) {
   function renderCompare() {
     if (!cmp) { cmpWrap.hidden = true; listWrap.hidden = false; return; }
     cmpWrap.hidden = false; listWrap.hidden = true;
-    const rows = getRows();
-    const A = sourceParams(cmp.a) || {}, B = sourceParams(cmp.b) || {};
-    let table = rows.map(p => ({ p, a: A[p.name], b: B[p.name] }));
-    const sd = lastDiff && lastDiff.robot === robot && (lastDiff.name == null || lastDiff.name === cmp.a) && (lastDiff.against == null || lastDiff.against === cmp.b) ? lastDiff : null;
-    if (sd?.rows?.length) {
-      const byName = new Map(rows.map(r => [r.name, r]));
-      table = sd.rows.map(r => ({ p: byName.get(r.name) || { name: r.name, label: human(r.name), step: 0.001, default: r.default }, a: r.a, b: r.b }));
+    const byName = rowByName();
+    let table = null;
+    const sd = lastDiff && lastDiff.robot === robot && lastDiff.a === cmp.a && lastDiff.b === cmp.b ? lastDiff : null;
+    if (sd) {
+      table = (sd.rows || []).map(r => ({ p: byName.get(r.name) || { name: r.name, label: human(r.name), unit: r.unit, step: 1e-6, default: null }, a: r.a, b: r.b }));
+    } else {
+      const A = localParams(cmp.a), B = localParams(cmp.b);
+      if (A && B) table = getRows().map(p => ({ p, a: A[p.name], b: B[p.name] }));
     }
-    const n = table.filter(r => !same(r.p, r.a, r.b)).length;
+    const n = table ? table.filter(r => !same(r.p, r.a, r.b)).length : 0;
     const only = h('button.switch', { role: 'switch', 'aria-checked': String(cmp.onlyDiff), onclick: () => { cmp.onlyDiff = !cmp.onlyDiff; renderCompare(); } }, h('span.track'), 'Only differences');
+    const snapA = !SRC[cmp.a], snapB = !SRC[cmp.b];
     replace(cmpWrap,
       h('div.tt-cmphead',
-        h('div.tt-cmptitle', h('strong', label(cmp.a)), h('span.faint', 'vs'), h('strong', label(cmp.b))),
+        h('div.tt-cmptitle', h('strong', sd?.a_name && !SRC[sd.a_name] ? sd.a_name : label(cmp.a)), h('span.faint', 'vs'), h('strong', sd?.b_name && !SRC[sd.b_name] ? sd.b_name : label(cmp.b))),
         h('button.btn.btn-quiet.btn-icon.btn-sm', { onclick: closeCompare, 'aria-label': 'Close comparison', title: 'Close' }, icon('x'))),
-      h('div.tt-cmpmeta', h('span.tag' + (n ? '.ember' : '.ok'), n ? `${n} differ` : 'Identical'), h('span.tt-spacer'), only),
-      h('div.tt-cmpbody.scroll-y', diffTable(table, [label(cmp.a), label(cmp.b)], cmp)),
+      h('div.tt-cmpmeta', table ? h('span.tag' + (n ? '.ember' : '.ok'), n ? `${n} differ` : 'Identical') : h('span.faint', 'Comparing…'), h('span.tt-spacer'), only),
+      h('div.tt-cmpbody.scroll-y', table ? diffTable(table, [label(cmp.a), label(cmp.b)], cmp) : null),
       h('div.tt-cmpfoot',
-        !SRC[cmp.a] ? h('button.btn.btn-sm', { onclick: () => restore(cmp.a) }, icon('reset'), `Restore ${cmp.a}`) : null,
-        !SRC[cmp.b] ? h('button.btn.btn-sm', { onclick: () => restore(cmp.b) }, icon('reset'), `Restore ${cmp.b}`) : null));
+        snapA ? h('button.btn.btn-sm', { onclick: () => restore(cmp.a) }, icon('reset'), `Restore ${label(cmp.a)}`) : null,
+        snapB ? h('button.btn.btn-sm', { onclick: () => restore(cmp.b) }, icon('reset'), `Restore ${label(cmp.b)}`) : null));
   }
 
-  function restore(name) {
-    ask({ action: 'restore', name }, (m) => {
-      if (m.ok) toast(`Restored "${name}" on ${D().name || robot}. Not saved to flash yet.`, { icon: icon('check') });
-      else toast(m.reason || `Could not restore "${name}"`, { tone: 'danger' });
+  function restore(id) {
+    const name = label(id);
+    ask({ action: 'restore', id }, (m) => {
+      if (m.ok) toast(`Restored "${m.name || name}": ${countOf(m.applied) ?? 'all'} params set. Not saved to flash yet.`, { icon: icon('check') });
+      else toast(errText(m, `Could not restore "${name}"`), { tone: 'danger' });
+    });
+  }
+  let armedDelete = null;
+  function remove(it, btn) {
+    if (armedDelete !== it.id) {
+      armedDelete = it.id; btn.classList.add('is-armed'); btn.title = 'Click again to delete';
+      setTimeout(() => { if (armedDelete === it.id) { armedDelete = null; btn.classList.remove('is-armed'); btn.title = 'Delete'; } }, 3000);
+      return;
+    }
+    armedDelete = null;
+    ask({ action: 'delete', id: it.id }, (m) => {
+      if (m.ok) toast(`Deleted "${m.name || it.name}"`); else toast(errText(m, 'Could not delete'), { tone: 'danger' });
     });
   }
 
   function renderSnaps() {
-    const st = state(), rows = getRows(), cur = params();
-    const items = [...st.items].sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')));
+    const st = state();
+    const items = [...st.items].sort((a, b) => (tOf(b) || 0) - (tOf(a) || 0));
     if (!items.length) {
       replace(list, h('li.tt-empty', h('strong', st.loaded ? 'No snapshots yet' : 'Loading snapshots…'),
-        h('p.faint', `Save the values on ${D().name || 'the robot'} now and you can come back to them, compare runs, or share them as a file.`)));
+        h('p.faint', `Save the values on ${D().name || 'the robot'} now and you can come back to them, compare runs, or share them as a file. Saving to flash keeps one automatically.`)));
     } else {
       replace(list, items.map(it => {
-        const n = rows.filter(p => it.params?.[p.name] != null && cur[p.name] != null && !same(p, it.params[p.name], cur[p.name])).length;
+        const t = tOf(it);
+        const del = h('button.btn.btn-quiet.btn-icon.btn-sm.tt-del', { title: 'Delete', 'aria-label': `Delete ${it.name}`, onclick: () => remove(it, del) }, icon('trash'));
         return h('li.tt-item',
           h('div.tt-item-main',
             h('strong.tt-item-name', it.name),
-            h('span.tt-item-meta', it.created ? timeAgo(Date.parse(it.created) / 1000) : '', ' · ', n ? h('span.tt-differ', `${n} differ from robot`) : 'matches robot')),
+            h('span.tt-item-meta', [t ? timeAgo(t) : '', SOURCE[it.source] || it.source, it.count != null ? `${it.count} params` : ''].filter(Boolean).join(' · '))),
           h('div.tt-item-actions',
-            h('button.btn.btn-sm', { onclick: () => restore(it.name), disabled: !n, title: n ? `Set these ${n} values on the robot` : 'Already on the robot' }, 'Restore'),
-            h('button.btn.btn-quiet.btn-icon.btn-sm', { onclick: () => openCompare(it.name, '@robot'), title: 'Compare with the robot', 'aria-label': `Compare ${it.name} with the robot` }, ico.compare()),
-            h('button.btn.btn-quiet.btn-icon.btn-sm', { title: 'Export as JSON', 'aria-label': `Export ${it.name}`, onclick: () => {
-              download(`${robot}_${fileSlug(it.name)}.json`, { format: 'perceptx-tune/1', robot, name: it.name, created: it.created, params: it.params });
-              send({ type: 'tune', action: 'export', name: it.name });
-            } }, ico.download())));
+            h('button.btn.btn-sm', { onclick: () => restore(it.id), title: 'Set these values on the robot' }, 'Restore'),
+            h('button.btn.btn-quiet.btn-icon.btn-sm', { onclick: () => openCompare(it.id, '@robot'), title: 'Compare with the robot', 'aria-label': `Compare ${it.name} with the robot` }, ico.compare()),
+            h('button.btn.btn-quiet.btn-icon.btn-sm', { title: 'Export as JSON', 'aria-label': `Export ${it.name}`, onclick: () => exportRef(it.id) }, ico.download()),
+            del));
       }));
     }
-    // compare pickers
-    const opts = [...items.map(x => x.name), '@robot', '@saved', '@default'];
+    const opts = [...items.map(x => x.id), '@robot', '@saved', '@default'];
     const fill = (sel, pref) => {
       const v = sel.value;
       replace(sel, opts.map(k => h('option', { value: k }, label(k))));
       sel.value = opts.includes(v) ? v : pref;
     };
-    fill(selA, items[0]?.name || '@saved'); fill(selB, '@robot');
+    fill(selA, items[0]?.id || '@saved'); fill(selB, '@robot');
     if (selA.value === selB.value) selB.value = '@default';
     renderCompare();
   }
-
-  const exportNow = h('button.btn.btn-quiet.btn-sm', { title: 'Download the values on the robot now as JSON', onclick: () => {
-    download(`${robot}_${fileSlug(defaultName())}.json`, { format: 'perceptx-tune/1', robot, name: defaultName(), created: new Date().toISOString(), params: { ...params() } });
-  } }, ico.download(), 'Export robot');
 
   const snapEl = h('div.tt-pane.tt-snaps',
     h('div.tt-saverow', nameIn, saveBtn),
@@ -241,6 +237,7 @@ export function tuneTools(ws, { rows: getRows, onCompare }) {
   const trList = h('ul.tt-list.tt-runs.scroll-y', { role: 'list' });
   const trPreview = h('div.tt-preview');
   let pick = null;
+  const jobTime = (j) => j.t || (j.finished_at ? Date.parse(j.finished_at) / 1000 : null);
   function runs() {
     const rows = getRows();
     const hist = D().training?.history || [];
@@ -248,11 +245,10 @@ export function tuneTools(ws, { rows: getRows, onCompare }) {
     return [...live, ...hist]
       .map(j => ({ j, p: paramsOfJob(j, rows) }))
       .filter(x => x.p)
-      .sort((a, b) => (b.j.t || Date.parse(b.j.finished_at || 0) / 1000 || 0) - (a.j.t || Date.parse(a.j.finished_at || 0) / 1000 || 0))
+      .sort((a, b) => (jobTime(b.j) || 0) - (jobTime(a.j) || 0))
       .slice(0, 12);
   }
   const jobTitle = (kind) => (D().training?.jobs || []).find(x => x.kind === kind)?.title || human(kind);
-  const jobTime = (j) => j.t || (j.finished_at ? Date.parse(j.finished_at) / 1000 : null);
 
   function renderRuns() {
     const rs = runs(), rows = getRows(), cur = params();
@@ -279,13 +275,13 @@ export function tuneTools(ws, { rows: getRows, onCompare }) {
     const apply = h('button.btn.btn-primary', { disabled: !n, onclick: () => {
       apply.disabled = true;
       ask({ action: 'apply_result', job_id: sel.j.job_id }, (m) => {
-        if (m.ok) toast(`Applied ${jobTitle(sel.j.kind).toLowerCase()} result. Save to robot to keep it.`, { icon: icon('check') });
-        else { apply.disabled = false; toast(m.reason || 'Could not apply that result', { tone: 'danger' }); }
+        if (m.ok) toast(`Applied ${countOf(m.applied) ?? n} values from ${jobTitle(sel.j.kind).toLowerCase()}${m.backup ? `; the old ones are in "${m.backup.name}"` : ''}. Save to robot to keep them.`, { icon: icon('check'), ms: 4200 });
+        else { apply.disabled = false; toast(errText(m, 'Could not apply that result'), { tone: 'danger' }); }
       });
     } }, icon('play'), n ? `Apply ${n} change${n === 1 ? '' : 's'}` : 'Applied');
     replace(trPreview,
       h('div.tt-cmpbody.scroll-y', diffTable(table, ['Robot now', 'Result'], { onlyDiff: false })),
-      h('div.tt-cmpfoot', h('span.faint.tt-applynote', 'Applies live. Nothing is written to flash until you save.'), apply));
+      h('div.tt-cmpfoot', h('span.faint.tt-applynote', 'Applies live and keeps a backup snapshot. Flash is untouched until you save.'), apply));
   }
   const trainEl = h('div.tt-pane.tt-train', trList, trPreview);
 
@@ -293,12 +289,17 @@ export function tuneTools(ws, { rows: getRows, onCompare }) {
   function refresh() { renderSnaps(); renderRuns(); }
   ws.on('tuneRev', refresh);
   let pt = 0;
-  const soon = () => { clearTimeout(pt); pt = setTimeout(() => { if (ws.active()) refresh(); }, 120); };
+  const soon = () => { clearTimeout(pt); pt = setTimeout(() => {
+    if (!ws.active()) return;
+    if (cmp && (cmp.a === '@robot' || cmp.b === '@robot')) send({ type: 'tune', action: 'diff', a: cmp.a, b: cmp.b, all: true });
+    refresh();
+  }, 150); };
   ws.on('params', soon);
   ws.on('saved', soon);
   ws.on('train', soon);
   ws.on('descRev', soon);
   ws.on('robotId', request);
+  ws.on('link', (l) => { if (l?.connected) request(); });
   if (ws.active()) request();
   refresh();
   return { snapEl, trainEl, refresh, request, closeCompare, comparing: () => !!cmp, openCompare };

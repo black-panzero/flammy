@@ -8,7 +8,8 @@ import { send } from '../ws.js';
 import { StripChart } from '../charts.js';
 import { paramsFor } from '../robots.js';
 import { isEnum } from '../data/workspaces.js';
-import { human, pageHead, statusTag, jobSummary, metricLabel, metricText, stat, panelSwitch } from './common.js';
+import { human, pageHead, statusTag, jobSummary, metricLabel, metricText, stat, panelSwitch, navigate } from './common.js';
+import { simChecks } from '../components/sim_checks.js';
 
 function slider(label, { min, max, step, value, unit, digits = 1 }) {
   const r = h('input.range', { type: 'range', min, max, step, value, 'aria-label': label });
@@ -137,7 +138,10 @@ export function trainView(ws) {
   const runsCard = h('section.card.runs',
     h('div.card-head', h('h2', 'History'), h('span.sub.mono', `studio/data/workspaces/${id}/train`)),
     h('div.card-body.scroll-y', h('table.table', h('thead', h('tr', h('th', 'Run'), h('th', 'Job'), h('th', 'Status'), h('th', 'Started'), h('th', 'Summary'), h('th.r', ''))), runsBody)));
-  const sw = panelSwitch([['jobs', 'Training jobs', jobsGrid], ['history', 'History', runsCard]], 'Training');
+  // the Setup skills, rehearsed on the sim robot (W4): same processes as the Setup page, never tick it
+  const checks = simChecks(ws, { onSetup: () => navigate(id, 'setup') });
+  const sw = panelSwitch([['jobs', 'Training jobs', jobsGrid], ['checks', 'Hardware checks in sim', checks.el], ['history', 'History', runsCard]], 'Training');
+  sw.el.addEventListener('click', () => trainBody.classList.toggle('is-checks', sw.el.querySelector('[data-k="checks"]').getAttribute('aria-selected') === 'true'));
   const histBtn = () => sw.el.querySelector('[data-k="history"]');
   function renderJobs(all) {
     const list = Object.values(all).filter(j => j.robot === id).sort((a, b) => (b.t || 0) - (a.t || 0));
@@ -190,10 +194,11 @@ export function trainView(ws) {
   jobsKey = JSON.stringify(D0.training?.jobs || []);
   buildJobs();
 
+  const trainBody = h('div.train-body', jobsGrid, checks.el, runsCard);
   const root = h('div.view-inner.simulate',
     head.el,
     simCard,
     h('div.train-bar', h('h2.section-title', 'Training jobs'), sw.el),
-    h('div.train-body', jobsGrid, runsCard));
+    trainBody);
   return { el: root, title: 'Simulate & Train' };
 }

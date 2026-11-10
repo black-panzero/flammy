@@ -24,7 +24,7 @@ export const ROVER = {
   ],
   params: [
     { id: 32, name: 'max_speed_mm_s', default: 350, min: 50, max: 600, unit: 'mm/s' },
-    { id: 33, name: 'max_turn_mrad_s', default: 1500, min: 100, max: 4000, unit: 'mrad/s' },
+    { id: 33, name: 'max_turn_mrad_s', default: 700, min: 100, max: 4000, unit: 'mrad/s' },
     { id: 34, name: 'max_accel_mm_s2', default: 600, min: 100, max: 3000, unit: 'mm/s²' },
     { id: 35, name: 'cmd_timeout_ms', default: 500, min: 100, max: 5000, unit: 'ms' },
     { id: 36, name: 'turn_slip_gain', default: 1.6, min: 1.0, max: 3.0, unit: '', note: 'skid-steer slip compensation' },

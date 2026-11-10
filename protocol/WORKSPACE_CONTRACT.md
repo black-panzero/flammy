@@ -55,7 +55,7 @@ on first start (flamy gets the old recordings/train; places → shared).
 | `workspace` | the full **WorkspaceDescriptor** of the active robot. Sent on connect and after every switch. |
 | `workspace_switch` | `{status: "ok" \| "refused" \| "confirm", from, to, reason}` |
 | `setup` | `{robot, steps: [{id, title, doc_url, action, done, done_at, auto, skill?, check?, check_status?, check_error?}] , progress: 0..1}` (W4: STUDIO_API.md "Setup") |
-| `setup_action` | `{robot, step, action, skill?, status: running\|done\|failed\|refused, lines: [], result, reason?, needs?, needs_confirm?}` (W4) |
+| `setup_action` | `{robot, step, action, skill?, context: "setup"\|"sim", status: running\|done\|failed\|refused, lines: [], result, reason?, needs?, needs_confirm?}` (W4) |
 | `tune_snapshots` / `tune_diff` / `tune_result` | Tune page answers (W4: STUDIO_API.md "Tune") |
 | `firmware` | `{robot, project_exists, envs, default_env, pio_available, status, monitor_baud}` + the Firmware tool state (`history`, `job`, `monitor`, `pio_path`; jobs and the serial monitor: STUDIO_API.md "Firmware") |
 
@@ -86,7 +86,7 @@ setup_progress: 0..1, last_session: iso|null, firmware_status: "ready"|"planned"
 |---|---|
 | `workspace` | `{action: "select", id, confirm?: bool}` — switch flow below. The old `robot` select stays as an alias. |
 | `setup` | `{action: "set", step, done: bool}` → persisted to setup.json, answered with `setup` |
-| `action` | `{name: "skill.<n>" \| "mode.<m>" \| "firmware.<a>", step?, confirm?, arg?, stop?}` → `setup_action` (W4) |
+| `action` | `{name: "skill.<n>" \| "mode.<m>" \| "firmware.<a>", step?, confirm?, arg?, stop?, context?: "setup"(default, real robot only)\|"sim"}` → `setup_action` (W4) |
 | `tune` | `{action: snapshots\|save\|restore\|delete\|diff\|export\|import\|apply_result, …}` (W4) |
 | `train` | `{kind, config}` resolved against the **active workspace's** JOBS |
 

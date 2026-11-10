@@ -169,6 +169,8 @@ class _SimStudio(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     async def run_skill(self, name, timeout=30.0, **extra):
+        """These tests drive the sim robot, so skills run in the Simulate & Train context unless told otherwise."""
+        extra.setdefault("context", "sim")
         n0 = len(self.ui.msgs)
         await self.ui.send(type="action", name=f"skill.{name}", **extra)
 
@@ -193,6 +195,7 @@ class RoverSetupTest(_SimStudio):
         self.assertTrue(m["needs_confirm"])
         m, msgs = await self.run_skill("channel_test", confirm=True, step="chan")
         self.assertEqual(m["status"], "done", m)
+        self.assertEqual(m["context"], "sim")
         self.assertEqual(msgs[0]["status"], "running")
         chans = [ln for ln in m["lines"] if ln.startswith("ch ")]
         self.assertEqual(len(chans), 8, m["lines"])
@@ -200,7 +203,7 @@ class RoverSetupTest(_SimStudio):
                          ["lff", "lfr", "lrf", "lrr", "rff", "rfr", "rrf", "rrr"])
         self.assertTrue(all(it["verdict"] == "ok" and it["dir"] == "fwd_back" for it in m["result"]["items"]))
         self.assertEqual((m["result"]["passed"], m["result"]["failed"], m["result"]["total"]), (8, 0, 8))
-        self.assertEqual(m["step"], "chan")
+        self.assertIsNone(m["step"])                                      # a sim run never belongs to a Setup step
         # armed -> refused before anything is sent
         await self.ui.send(type="arm", on=True)
         await self.ui.wait(lambda x: x.get("type") == "state" and x.get("state_name") == "active", 10)
@@ -209,25 +212,22 @@ class RoverSetupTest(_SimStudio):
         self.assertIn("Disarm", m["reason"])
         await self.ui.send(type="arm", on=False)
 
-    async def test_imu_check_autopass_persists(self):
-        ws = self.studio.active
-        ws.manifest["workspace"]["setup"].append({"id": "t_auto", "title": "test", "check": "imu_check.pass",
-                                                  "auto_in_sim": True})
-        m, _ = await self.run_skill("imu_check", step="imuchk")
-        self.assertEqual(m["status"], "done", m)
+    async def test_setup_is_hardware_only(self):
+        """Setup (default context) refuses on the sim link; the same skill runs on the sim from Simulate & Train
+        (context sim), is stored, but never evaluates or ticks a Setup step."""
+        m, _ = await self.run_skill("imu_check", step="imuchk", context="setup")
+        self.assertEqual(m["status"], "refused")
+        self.assertIn("physical robot", m["reason"])
+        m, _ = await self.run_skill("imu_check")
+        self.assertEqual((m["status"], m["context"]), ("done", "sim"), m)
         self.assertTrue(m["result"]["pass"])
         self.assertTrue(m["lines"][0].startswith("imu pitch_deg="))
-        setup = await self.ui.wait(lambda x: x.get("type") == "setup" and any(
-            s["id"] == "t_auto" and s["done"] for s in x["steps"]), 5)
+        ws = self.studio.active
+        self.assertTrue(Workspace(ws.manifest, REPO_ROOT, self.data).skill_results()["imu_check"]["pass"])
+        setup = await self.ui.wait(lambda x: x.get("type") == "setup", 5)
         steps = {s["id"]: s for s in setup["steps"]}
-        self.assertEqual((steps["t_auto"]["check_status"], steps["t_auto"]["auto"]), ("pass", True))
-        # a step without auto_in_sim shows the live result but is not marked done from a sim run
-        self.assertEqual((steps["imuchk"]["check_status"], steps["imuchk"]["done"]), ("pass", False))
-        fresh = Workspace(ws.manifest, REPO_ROOT, self.data)
-        rec = next(s for s in fresh.setup_steps() if s["id"] == "t_auto")
-        self.assertTrue(rec["done"] and rec["auto"])
-        self.assertTrue(fresh.skill_results()["imu_check"]["pass"])
-        self.assertEqual(steps["batt"]["check_status"], "pass")          # vbat_mv > 7000 in the sim
+        self.assertEqual((steps["imuchk"]["check_status"], steps["imuchk"]["done"]), ("unknown", False))
+        self.assertEqual((steps["batt"]["check_status"], steps["batt"]["done"]), ("unknown", False))
 
     async def test_snapshots_restore_apply_result(self):
         send, ui = self.ui.send, self.ui
@@ -299,12 +299,12 @@ class CrabSetupTest(_SimStudio):
         for it in items:
             self.assertTrue(0 <= it["pos"] < 4096 and 9 < it["volt"] < 13.5 and 15 < it["temp"] < 60, it)
         self.assertGreater(len(msgs), 3)                              # streamed while running
-        st = await self.ui.wait(lambda x: x.get("type") == "setup" and any(
-            s["id"] == "scan" and s.get("check_status") == "pass" for s in x["steps"]), 5)
-        self.assertFalse(next(s for s in st["steps"] if s["id"] == "scan")["done"])   # sim result: not auto-done
+        st = await self.ui.wait(lambda x: x.get("type") == "setup", 5)
+        scan = next(s for s in st["steps"] if s["id"] == "scan")
+        self.assertEqual((scan.get("check_status"), scan["done"]), ("unknown", False))  # sim never feeds Setup
 
     async def test_unknown_and_zero_pose_needs(self):
-        await self.ui.send(type="action", name="skill.fly")
+        await self.ui.send(type="action", name="skill.fly", context="sim")
         m = await self.ui.wait(lambda x: x.get("type") == "setup_action" and x["action"] == "skill.fly")
         self.assertEqual(m["status"], "refused")
         m, _ = await self.run_skill("zero_pose")

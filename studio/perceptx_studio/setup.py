@@ -125,6 +125,7 @@ class SkillRun:
         self.result: Optional[Dict[str, Any]] = None
         self.ack_failed_at: Optional[float] = None
         self.ack_status: Optional[int] = None
+        self.context = "setup"  # "setup" (Setup page, real robot) | "sim" (Simulate & Train, same process on the sim)
 
     @property
     def finished(self) -> bool:
@@ -186,7 +187,8 @@ class SkillRun:
 
     def message(self) -> Dict[str, Any]:
         m: Dict[str, Any] = {"type": "setup_action", "robot": self.robot, "step": self.step, "action": self.action,
-                             "skill": self.name, "status": self.status, "lines": list(self.lines)}
+                             "skill": self.name, "status": self.status, "lines": list(self.lines),
+                             "context": self.context}
         if self.result is not None:
             m["result"] = {**self.result, **({"total": self.spec["expect"]} if "expect" in self.spec else {})}
             if self.result.get("reason"):

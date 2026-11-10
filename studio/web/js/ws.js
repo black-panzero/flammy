@@ -22,7 +22,7 @@ function setConn(patch) { store.patch('conn', patch); }
 async function resolveUrl() {
   if (qs.get('ws') || FORCE_DEMO || !/^https?:$/.test(location.protocol)) return;
   try {
-    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 800);
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 5000);  // generous: under load a short timeout fell back to the default port (another Studio)
     const cfg = await (await fetch('/api/config', { signal: ctl.signal, cache: 'no-store' })).json();
     if (cfg?.ws_port) WS_URL = `ws://${location.hostname || 'localhost'}:${cfg.ws_port}${cfg.ws_ui || '/ui'}`;
   } catch { /* plain static server (no Studio): keep the default */ }

@@ -106,7 +106,7 @@ workspace:
     instrument: ui/instrument.js          # top-down leg diagram
     controls: [drive, strafe, gait]
   setup:                                  # action: firmware.<x> | mode.<mode> | skill.<name> (top-level skills:); check: STUDIO_API.md "Setup"
-    - {id: print,  title: Print shell, coxa brackets, femurs, tibias, doc: docs/ASSEMBLY.md}
+    - {id: print,  title: "Print shell, coxa brackets, femurs, tibias", doc: docs/ASSEMBLY.md}
     - {id: ids,    title: Set servo IDs 1-18 on the bus,         doc: docs/WIRING.md}
     - {id: wire,   title: Wire the servo bus and power branches, doc: docs/WIRING.md}
     - {id: flash,  title: Flash firmware,                        action: firmware.upload, check: "link == 'real' and state != 'boot'"}

@@ -120,7 +120,7 @@ workspace:
     instrument: ui/instrument.js          # side-view bogie schematic
     controls: [drive, terrain]
   setup:                                  # action: firmware.<x> | mode.<mode> | skill.<name> (top-level skills:); check: STUDIO_API.md "Setup"
-    - {id: print,  title: Print body, bogies and dual-wheel carriers, doc: docs/ASSEMBLY.md}
+    - {id: print,  title: "Print body, bogies and dual-wheel carriers", doc: docs/ASSEMBLY.md}
     - {id: motors, title: Fit 16 N20 motors and wheels,          doc: docs/ASSEMBLY.md}
     - {id: wire,   title: Wire 4x TB6612 (8 channels),           doc: docs/WIRING.md}
     - {id: flash,  title: Flash firmware,                        action: firmware.upload, check: "link == 'real' and state != 'boot'"}

@@ -20,7 +20,7 @@ export function fieldValue(s, key) {
   return typeof v === 'number' ? v : NaN;
 }
 
-const LABEL = { pitch_deg: 'pitch', roll_deg: 'roll', target_pitch_deg: 'target', v_left: 'left', v_right: 'right', cmd_v: 'command', v: 'measured', cmd_w: 'turn cmd', yaw_rate_dps: 'yaw rate', loop_us: 'loop', cmd_vy: 'strafe cmd', pitch_rate_dps: 'pitch rate' };
+const LABEL = { pitch_deg: 'pitch', roll_deg: 'roll', roll: 'roll', vbat_mv: 'battery', accel_trust: 'accel trust', target_pitch_deg: 'target', v_left: 'left', v_right: 'right', cmd_v: 'command', v: 'measured', cmd_w: 'turn cmd', yaw_rate_dps: 'yaw rate', loop_us: 'loop', cmd_vy: 'strafe cmd', pitch_rate_dps: 'pitch rate' };
 export const seriesLabel = (k) => LABEL[k] || k.replace(/_(deg|dps|mm_s|mm|us|ms)$/, '').replace(/_/g, ' ');
 export function unitOf(keys) {
   const k = keys.find(x => !/^cmd_|^target_/.test(x)) || keys[0] || '';
@@ -30,6 +30,8 @@ export function unitOf(keys) {
   if (/_us$/.test(k)) return 'µs';
   return '';
 }
+/** Manifest chart units ("deg", "deg/s", "mm/s", "mV") as shown. */
+export const normUnit = (u) => ({ deg: '°', 'deg/s': '°/s', dps: '°/s', us: 'µs' })[u] ?? u;
 const isRef = (k) => /^cmd_|^target_/.test(k);
 
 /** Colours: measured series ink, then green, then quiet grey; command/target series ember, dashed. */
@@ -45,9 +47,9 @@ function niceStep(range, target = 4) {
 }
 
 export class TraceChart {
-  constructor(canvas, keys, { window = 10 } = {}) {
+  constructor(canvas, keys, { window = 10, unit = null } = {}) {
     this.c = canvas; this.keys = keys; this.series = styleSeries(keys);
-    this.unit = unitOf(keys);
+    this.unit = unit != null && unit !== '' ? normUnit(unit) : unitOf(keys);
     const base = this.unit === '°' ? 3 : this.unit === 'mm/s' ? 100 : this.unit === '°/s' ? 30 : 0;
     this.sym = !!base;
     this.lo = base ? -base : 0; this.hi = base || 1; this.base = base;
@@ -75,8 +77,9 @@ export class TraceChart {
     const { ctx, w, h } = f;
     const T = this.t, n = T.len;
     ctx.clearRect(0, 0, w, h);
-    const padL = 36, padR = 8, padT = 8, padB = 8;
-    const pw = w - padL - padR, ph = h - padT - padB;
+    const padR = 8, padT = 8, padB = 8;
+    let padL = 36, pw = 0;
+    const ph = h - padT - padB;
     const tNow = n ? T.at(n - 1) : 0, t0 = tNow - this.window;
     let k0 = n - 1;
     while (k0 > 0 && T.at(k0 - 1) >= t0) k0--;
@@ -86,15 +89,21 @@ export class TraceChart {
       if (!Number.isFinite(lo)) { lo = this.base ? -this.base : 0; hi = this.base || 1; }
       if (this.base) { lo = Math.min(lo, -this.base); hi = Math.max(hi, this.base); }
       if (this.sym) { const m = Math.max(Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
-      if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+      // a minimum span, so a steady signal (battery mV) doesn't magnify noise into a staircase
+      const minSpan = Math.max(this.unit === 'mV' ? 400 : 0, Math.abs((hi + lo) / 2) * 0.02, 1e-6);
+      if (hi - lo < minSpan) { const mid = (hi + lo) / 2; lo = mid - minSpan / 2; hi = mid + minSpan / 2; }
       const pad = (hi - lo) * 0.08;
       this.lo += (lo - pad - this.lo) * 0.15; this.hi += (hi + pad - this.hi) * 0.15;
     }
     const lo = this.lo, hi = this.hi;
+    const step = niceStep(hi - lo);
+    const digits = step < 1 ? (step < 0.1 ? 2 : 1) : 0;
+    ctx.font = `10px ${token('--mono')}`;
+    // room for the widest axis label (battery in mV needs more than degrees)
+    padL = Math.max(36, Math.ceil(Math.max(ctx.measureText(Math.abs(lo).toFixed(digits)).width, ctx.measureText(Math.abs(hi).toFixed(digits)).width)) + 16);
+    pw = w - padL - padR;
     const Y = v => padT + ph - ((v - lo) / (hi - lo || 1)) * ph;
     const X = t => padL + ((t - t0) / this.window) * pw;
-    const step = niceStep(hi - lo);
-    ctx.font = `10px ${token('--mono')}`;
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (let g = Math.ceil(lo / step) * step; g <= hi; g += step) {
       const y = Math.round(Y(g)) + 0.5;
@@ -103,7 +112,7 @@ export class TraceChart {
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
       ctx.fillStyle = token('--text-3');
-      ctx.fillText(zero ? '0' : (g < 0 ? '−' : '') + Math.abs(g).toFixed(step < 1 ? (step < 0.1 ? 2 : 1) : 0), padL - 6, y);
+      ctx.fillText(zero ? '0' : (g < 0 ? '−' : '') + Math.abs(g).toFixed(digits), padL - 6, y);
     }
     ctx.strokeStyle = token('--plot-grid');
     for (let s = Math.ceil(t0); s <= tNow; s += 2) {

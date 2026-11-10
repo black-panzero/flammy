@@ -126,12 +126,18 @@ switch and stay tagged with their `robot`.
 
 ## Setup (the Setup page, `perceptx_studio/setup.py`)
 
-Steps come from the manifest `workspace.setup`: `{id, title, doc?, action?, check?, auto_in_sim?}`. Robot setup
+**The Setup page is for physical hardware only.** Simulated runs of the same checks belong to Simulate & Train
+(`context: "sim"` below) and never tick or evaluate Setup steps.
+
+Steps come from the manifest `workspace.setup`: `{id, title, doc?, action?, check?}`. Robot setup
 skills come from the manifest `skills:` (PROTOCOL.md "Setup skills", SKILL ids 64–127) and are listed in the
 descriptor as `skills`: [{name, id, arg, title, description, needs, timeout_s, expect?, ranges?: {key: [min, max]}}].
 A step whose action is `skill.<name>` also carries `skill`: {name, id, title, description, needs}.
 
-**Actions** (`{type: "action", name, step?, confirm?, arg?, stop?}`):
+**Actions** (`{type: "action", name, step?, confirm?, arg?, stop?, context?}`). `context`: `"setup"` (default, the
+Setup page) needs a **real-robot link** for `mode.*` and `skill.*` (refused otherwise: "Setup is for the physical
+robot…"); `"sim"` (Simulate & Train) runs the identical skill process against the **sim robot** (refused unless
+the sim is linked), with `step` dropped. `firmware.*` runs in either. Every `setup_action` carries `context`.
 - `mode.<idle|balance|wheels_test|calibrate_imu>` → MODE; `setup_action` "done" with the line `MODE <m> sent`.
 - `firmware.<build|upload|clean|test>` → the Firmware tool job (progress as `firmware_job` / `firmware_log`).
 - `skill.<name>` → checks the skill's `needs` first and answers `setup_action` "refused" (requester only) with
@@ -160,10 +166,10 @@ A step whose action is `skill.<name>` also carries `skill`: {name, id, title, de
 - IMU: `roll accel_trust ax ay az gx gy gz`; link: `link` ('real' \| 'sim' \| 'none'), `connected`, `sim_running`;
 - skill results: `<skill>.pass`, `<skill>.done`, `<skill>.age_s` (only results measured on the current link kind);
 - params: `param.<name>`.
-Calls, indexing, other attribute access and names starting with `_` are rejected. Each step gets
-`check_status`: "pass" \| "fail" \| "unknown" (no telemetry yet / a bad check, with `check_error`). A passing check
-marks the step done with `auto: true` (persisted) when the link is a **real** robot, or on any link for steps with
-`auto_in_sim: true`; a sim never ticks real-robot steps by itself. Done steps stay done.
+Calls, indexing, other attribute access and names starting with `_` are rejected. Checks are evaluated **only on a
+real-robot link** (otherwise every step reports `check_status` "unknown", `check_error` "no hardware link"), and only
+real-robot skill results count. Each step gets `check_status`: "pass" \| "fail" \| "unknown" (no telemetry yet / a bad
+check, with `check_error`). A passing check marks the step done with `auto: true` (persisted). Done steps stay done.
 
 ## Tune (the Tune page, `perceptx_studio/tune.py`)
 
