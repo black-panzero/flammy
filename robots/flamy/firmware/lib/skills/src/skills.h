@@ -54,6 +54,48 @@ constexpr float TURN_GAIN = 3.0f;
 constexpr float DRIVE_SPEED = 0.25f;
 constexpr float DRIVE_GAIN = 2.0f;
 
+// Tuning constants of the built-in controllers, at run time: the defaults above, overridden by a promoted
+// `kind: gains` package with the same skill id (skills_generated.h, scripts/gen_skills.py).
+// Member names = skill_runtime.py TUNABLE (the Python twin reads the same names).
+struct Tuning {
+  float STAND_FAST_DPS = skills::STAND_FAST_DPS;
+  float GETUP_TIMEOUT_S = skills::GETUP_TIMEOUT_S;
+  float GETUP_SETTLE_S = skills::GETUP_SETTLE_S;
+  float GETUP_SETTLE_MAX_S = skills::GETUP_SETTLE_MAX_S;
+  float GETUP_SETTLE_RATE_DPS = skills::GETUP_SETTLE_RATE_DPS;
+  float GETUP_HANDOVER_DEG = skills::GETUP_HANDOVER_DEG;
+  float GETUP_PUSH_STALL_S = skills::GETUP_PUSH_STALL_S;
+  float GETUP_OK_DEG = skills::GETUP_OK_DEG;
+  float GETUP_OK_RATE_DPS = skills::GETUP_OK_RATE_DPS;
+  float GETUP_OK_S = skills::GETUP_OK_S;
+  float GETUP_STOWED_DEG = skills::GETUP_STOWED_DEG;
+  float SWING_ACCEL = skills::SWING_ACCEL;
+  float SWING_CATCH_DEG = skills::SWING_CATCH_DEG;
+  float SWING_MAX_DEG = skills::SWING_MAX_DEG;
+  float SWING_TIMEOUT_S = skills::SWING_TIMEOUT_S;
+  float SWING_SPEED_LIMIT = skills::SWING_SPEED_LIMIT;
+  float SWING_BALANCE_SPEED_LIMIT = skills::SWING_BALANCE_SPEED_LIMIT;
+  float CATCH_FAST_MAX_ALPHA = skills::CATCH_FAST_MAX_ALPHA;
+  float CATCH_SLOW_DPS = skills::CATCH_SLOW_DPS;
+  float REST_TOUCH_DEG = skills::REST_TOUCH_DEG;
+  float REST_LEAN_DEG = skills::REST_LEAN_DEG;
+  float REST_LEAN_S = skills::REST_LEAN_S;
+  float REST_TIMEOUT_S = skills::REST_TIMEOUT_S;
+  float REST_OK_DEG = skills::REST_OK_DEG;
+  float REST_OK_RATE_DPS = skills::REST_OK_RATE_DPS;
+  float REST_OK_S = skills::REST_OK_S;
+  float CATCH_TIMEOUT_S = skills::CATCH_TIMEOUT_S;
+  float CATCH_HOLD_S = skills::CATCH_HOLD_S;
+  float CATCH_OK_DEG = skills::CATCH_OK_DEG;
+  float TURN_RATE = skills::TURN_RATE;
+  float TURN_GAIN = skills::TURN_GAIN;
+  float DRIVE_SPEED = skills::DRIVE_SPEED;
+  float DRIVE_GAIN = skills::DRIVE_GAIN;
+  float STAND_MAX_DEG = skills::STAND_MAX_DEG;
+  // Set a constant by name; false if the name is unknown.
+  bool set(const char* name, float value);
+};
+
 enum Wheels : uint8_t { W_OFF = 0, W_HOLD, W_BALANCE, W_ACCEL, W_SPEED };
 enum Status : uint8_t { RUNNING = 0, DONE = 1, FAILED = 2 };
 
@@ -111,6 +153,7 @@ class Skill {
   virtual Action step(const Obs& o) = 0;
   uint8_t id = 0;
   const StandGeometry* geom = nullptr;
+  Tuning k;  // run-time tuning constants (package overrides)
 };
 
 class GetUp : public Skill {
@@ -191,6 +234,10 @@ class Runtime {
   uint8_t status() const { return status_; }
   // Gains of a promoted balance package (NaN entries = keep params); nullptr if none.
   const float* balance_gains() const;
+  // Tuning-constant overrides applied to built-ins at begin(); unknown names are counted, not applied.
+  int tuned_builtins() const { return n_tuned_; }
+  int unknown_tunings() const { return n_unknown_; }
+  const Tuning& tuning(uint8_t id) { Skill* s = find(id); static Tuning d; return s ? s->k : d; }
   const StandGeometry& geometry() const { return geom_; }
 
  private:
@@ -203,6 +250,7 @@ class Runtime {
   DriveStraight drive_;
   PolicySkill pkg_[MAX_PACKAGES];
   int n_pkg_ = 0;
+  int n_tuned_ = 0, n_unknown_ = 0;
   Skill* active_ = nullptr;
   uint8_t active_id_ = 0;
   float t_ = 0;

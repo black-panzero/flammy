@@ -1,0 +1,5 @@
+# Installed (promoted) Flamy skills, loaded by sim/skill_runtime.py and compiled into the firmware.
+# Skills not listed here run as the runtime's built-in hand-written controllers.
+# Managed by robots/flamy/training/skillpack.py promote (do not hand-edit versions).
+# versions / provenance live in each skills/<name>/skill.yaml
+{skills: [balance, get_up, rest_down, turn_left, turn_right]}

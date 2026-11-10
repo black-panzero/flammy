@@ -22,10 +22,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import registry
+from . import setup as setup_mod
 
 log = logging.getLogger("studio.workspace")
 
-PAGES = ["overview", "live", "setup", "firmware", "tune", "train", "missions", "hardware", "logs"]
+PAGES = ["overview", "live", "setup", "firmware", "tune", "train", "arena", "missions", "hardware", "logs"]
 DATA_SUBDIRS = ("recordings", "train", "params", "missions")
 HISTORY_N = 20
 URL_PREFIX = "/robots"
@@ -126,6 +127,7 @@ class Workspace:
         self.schema = registry.params_schema(manifest)
         self._jobs: Optional[Dict[str, Any]] = None
         self._jobs_error: Optional[str] = None
+        self.check_status: Dict[str, Dict[str, Any]] = {}   # step id -> {status, error}; set by the server
 
     # ------------------------------------------------------------------ basics
     @property
@@ -147,12 +149,33 @@ class Workspace:
         return f"{URL_PREFIX}/{self.id}/{rel}"
 
     # ------------------------------------------------------------------ setup checklist
-    def _setup_state(self) -> Dict[str, Any]:
+    def skills(self) -> Dict[str, Dict[str, Any]]:
+        """Manifest `skills:` (setup / maintenance skills, SKILL ids 64-127)."""
+        return setup_mod.skill_specs(self.manifest)
+
+    def _setup_file(self) -> Dict[str, Any]:
         st = read_json(self.path("setup.json"), {})
-        return st.get("steps", {}) if isinstance(st, dict) else {}
+        return st if isinstance(st, dict) else {}
+
+    def _write_setup_file(self, d: Dict[str, Any]) -> None:
+        d.update(robot=self.id, updated=iso())
+        write_json(self.path("setup.json"), d)
+
+    def _setup_state(self) -> Dict[str, Any]:
+        st = self._setup_file().get("steps", {})
+        return st if isinstance(st, dict) else {}
+
+    def check_names(self) -> set:
+        return setup_mod.allowed_names(self.skills(), [p["name"] for p in self.schema])
+
+    def setup_checks(self) -> Dict[str, str]:
+        """step id -> check expression, for the steps that have one."""
+        return {str(s.get("id") or f"step{i}"): str(s["check"]) for i, s in enumerate(self.ws.get("setup") or [])
+                if isinstance(s, dict) and s.get("check")}
 
     def setup_steps(self) -> List[Dict[str, Any]]:
         done = self._setup_state()
+        skills = self.skills()
         out = []
         for i, s in enumerate(self.ws.get("setup") or []):
             if not isinstance(s, dict):
@@ -160,9 +183,21 @@ class Workspace:
             sid = str(s.get("id") or f"step{i}")
             doc = s.get("doc")
             rec = done.get(sid) or {}
-            out.append({"id": sid, "title": str(s.get("title", sid)),
-                        "doc_url": self.url(str(doc)) if doc else None,
-                        "action": s.get("action"), "done": bool(rec.get("done")), "done_at": rec.get("done_at")})
+            action = s.get("action")
+            step = {"id": sid, "title": str(s.get("title", sid)),
+                    "doc_url": self.url(str(doc)) if doc else None,
+                    "action": action, "done": bool(rec.get("done")), "done_at": rec.get("done_at"),
+                    "auto": bool(rec.get("auto")) and bool(rec.get("done"))}
+            if isinstance(action, str) and action.startswith("skill."):
+                sk = skills.get(action.split(".", 1)[1])
+                step["skill"] = {k: sk[k] for k in ("name", "id", "title", "description", "needs")} if sk else None
+            if s.get("check"):
+                cs = self.check_status.get(sid) or {}
+                step["check"] = str(s["check"])
+                step["check_status"] = cs.get("status", "unknown")
+                if cs.get("error"):
+                    step["check_error"] = cs["error"]
+            out.append(step)
         return out
 
     def setup_progress(self, steps: Optional[List[Dict[str, Any]]] = None) -> float:
@@ -176,14 +211,27 @@ class Workspace:
     def setup_message(self) -> Dict[str, Any]:
         return {"type": "setup", "robot": self.id, **self.setup()}
 
-    def set_setup(self, step: str, done: bool) -> Dict[str, Any]:
+    def set_setup(self, step: str, done: bool, auto: bool = False) -> Dict[str, Any]:
         ids = [s["id"] for s in self.setup_steps()]
         if step not in ids:
             raise KeyError(f"{self.name} has no setup step {step!r}")
-        state = self._setup_state()
-        state[step] = {"done": bool(done), "done_at": iso() if done else None}
-        write_json(self.path("setup.json"), {"robot": self.id, "updated": iso(), "steps": state})
+        d = self._setup_file()
+        state = d.get("steps") if isinstance(d.get("steps"), dict) else {}
+        state[step] = {"done": bool(done), "done_at": iso() if done else None, **({"auto": True} if auto and done else {})}
+        d["steps"] = state
+        self._write_setup_file(d)
         return self.setup_message()
+
+    def skill_results(self) -> Dict[str, Dict[str, Any]]:
+        r = self._setup_file().get("skills", {})
+        return r if isinstance(r, dict) else {}
+
+    def save_skill_result(self, name: str, result: Dict[str, Any]) -> None:
+        d = self._setup_file()
+        res = d.get("skills") if isinstance(d.get("skills"), dict) else {}
+        res[name] = {k: v for k, v in result.items() if k != "items"} | {"items": (result.get("items") or [])[:64]}
+        d["skills"] = res
+        self._write_setup_file(d)
 
     # ------------------------------------------------------------------ link + session
     def link_settings(self) -> Dict[str, Any]:
@@ -281,7 +329,7 @@ class Workspace:
             out.append({"job_id": d.get("job_id", f.stem), "kind": d.get("kind"), "status": d.get("status", "done"),
                         "finished_at": d.get("finished_at") or iso(f.stat().st_mtime),
                         "metrics": d.get("metrics") or {}, "summary": _summary(d.get("result") or {}),
-                        "file": str(f)})
+                        "params": _params_of(d.get("result")), "file": str(f)})
         return out
 
     def training(self) -> Dict[str, Any]:
@@ -363,6 +411,10 @@ class Workspace:
             "params_schema": self.schema,
             "tune_groups": [{"title": str(g.get("title", "")), "params": [str(p) for p in g.get("params") or []]}
                             for g in (self.ws.get("tune") or {}).get("groups") or [] if isinstance(g, dict)],
+            "tune_charts": [{"title": str(c.get("title", "")), "unit": str(c.get("unit", "")),
+                             "series": [str(x) for x in c.get("series") or []]}
+                            for c in (self.ws.get("tune") or {}).get("charts") or [] if isinstance(c, dict)],
+            "skills": [{k: v for k, v in sk.items()} for sk in self.skills().values()],
             "pages": list(PAGES),
             "live": {"instrument_url": self.instrument_url(), "controls": list(live.get("controls") or [])},
             "setup": self.setup(),
@@ -387,6 +439,15 @@ def _summary(result: Dict[str, Any]) -> Dict[str, Any]:
         elif k == "params" and isinstance(v, dict) and len(v) <= 16:
             out[k] = v
     return out
+
+
+def _params_of(result: Any) -> Optional[Dict[str, Any]]:
+    """result.params as {name: number} (what Tune's "Apply training result" applies), else None."""
+    p = result.get("params") if isinstance(result, dict) else None
+    if not isinstance(p, dict):
+        return None
+    out = {str(k): v for k, v in p.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    return out or None
 
 
 def discover(repo_root: Path, data_root: Path) -> Dict[str, Workspace]:

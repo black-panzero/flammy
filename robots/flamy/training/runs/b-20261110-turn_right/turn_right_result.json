@@ -1,0 +1,175 @@
+{
+ "job_id": "b-20261110-turn_right",
+ "skill": "turn_right",
+ "run_dir": "/media/darell/backup/Perceptx/robots/flamy/training/runs/b-20261110-turn_right",
+ "candidate": "/media/darell/backup/Perceptx/robots/flamy/training/runs/b-20261110-turn_right/turn_right",
+ "best": {
+  "K": 7.196156328731491,
+  "W": 2.7879971100606755,
+  "lead": 0.021061747970040717,
+  "tol_deg": 0.8623431191547237,
+  "rtol": 0.09541215858279883
+ },
+ "baseline_values": {
+  "K": 3.0,
+  "W": 1.6,
+  "lead": 0.0,
+  "tol_deg": 2.0,
+  "rtol": 0.6
+ },
+ "search": {
+  "algo": "cma-es",
+  "evals": 360,
+  "wall_s": 153.3,
+  "iters": 10,
+  "pop": 8,
+  "history": [
+   {
+    "gen": 0,
+    "mean_fitness": -11.43245029914398,
+    "mean_success": 1.0,
+    "pop_best": -10.861284979708365,
+    "sigma": 0.18876542179085454
+   },
+   {
+    "gen": 1,
+    "mean_fitness": -13.406099971907883,
+    "mean_success": 1.0,
+    "pop_best": -10.558647362828742,
+    "sigma": 0.22471547471620693
+   },
+   {
+    "gen": 2,
+    "mean_fitness": -8.079279361197177,
+    "mean_success": 1.0,
+    "pop_best": -6.6423124988637925,
+    "sigma": 0.2592256493484423
+   },
+   {
+    "gen": 3,
+    "mean_fitness": -8.242672738371432,
+    "mean_success": 1.0,
+    "pop_best": -6.8877933590520835,
+    "sigma": 0.2928627738697767
+   },
+   {
+    "gen": 4,
+    "mean_fitness": -7.719767391667144,
+    "mean_success": 1.0,
+    "pop_best": -7.719767391667144,
+    "sigma": 0.29203755722257363
+   },
+   {
+    "gen": 5,
+    "mean_fitness": -8.502951081073387,
+    "mean_success": 1.0,
+    "pop_best": -6.770282943850341,
+    "sigma": 0.2700566268113621
+   },
+   {
+    "gen": 6,
+    "mean_fitness": -7.234732313234559,
+    "mean_success": 1.0,
+    "pop_best": -6.898297064245219,
+    "sigma": 0.2709015660727723
+   },
+   {
+    "gen": 7,
+    "mean_fitness": -7.1250077803396135,
+    "mean_success": 1.0,
+    "pop_best": -7.1250077803396135,
+    "sigma": 0.24593870295944564
+   },
+   {
+    "gen": 8,
+    "mean_fitness": -7.2907333357820026,
+    "mean_success": 1.0,
+    "pop_best": -6.642101361328459,
+    "sigma": 0.22422293781788952
+   },
+   {
+    "gen": 9,
+    "mean_fitness": -7.669983209480989,
+    "mean_success": 1.0,
+    "pop_best": -7.307333383442911,
+    "sigma": 0.2051724034713277
+   }
+  ]
+ },
+ "eval_candidate": {
+  "turn_right@flat": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.1136,
+   "err_deg": -0.8276,
+   "goal_deg": 109.892,
+   "overshoot_deg": 0.0,
+   "peak_servo_nm": 0.0037,
+   "phone_clear_mm": 231.156,
+   "pitch_std_deg": 0.4057,
+   "reward": -7.1959,
+   "t_done_s": 1.3656,
+   "phone_clear_min_mm": 230.5,
+   "peak_servo_max_nm": 0.005
+  },
+  "turn_right@rough": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.1289,
+   "err_deg": -0.731,
+   "goal_deg": 114.092,
+   "overshoot_deg": 0.0696,
+   "peak_servo_nm": 0.0041,
+   "phone_clear_mm": 230.758,
+   "pitch_std_deg": 0.5786,
+   "reward": -7.5052,
+   "t_done_s": 1.3413,
+   "phone_clear_min_mm": 229.6,
+   "peak_servo_max_nm": 0.006
+  }
+ },
+ "eval_baseline": {
+  "turn_right@flat": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.1292,
+   "err_deg": -2.137,
+   "goal_deg": 109.892,
+   "overshoot_deg": 0.0,
+   "peak_servo_nm": 0.0033,
+   "phone_clear_mm": 231.158,
+   "pitch_std_deg": 0.4344,
+   "reward": -10.7624,
+   "t_done_s": 2.0137,
+   "phone_clear_min_mm": 230.5,
+   "peak_servo_max_nm": 0.005
+  },
+  "turn_right@rough": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.143,
+   "err_deg": -1.9824,
+   "goal_deg": 114.092,
+   "overshoot_deg": 0.0074,
+   "peak_servo_nm": 0.0037,
+   "phone_clear_mm": 230.674,
+   "pitch_std_deg": 0.5879,
+   "reward": -10.9367,
+   "t_done_s": 2.0252,
+   "phone_clear_min_mm": 229.1,
+   "peak_servo_max_nm": 0.006
+  }
+ },
+ "verdict": {
+  "candidate_success": 100.0,
+  "baseline_success": 100.0,
+  "candidate_reward": -7.351,
+  "baseline_reward": -10.85,
+  "worst_scenario_delta_pct": 0.0,
+  "beats_or_matches": true,
+  "beats": true
+ },
+ "runtime_ready": true,
+ "runtime_note": "ok",
+ "wall_s": 215.4
+}

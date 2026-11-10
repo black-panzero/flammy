@@ -1,0 +1,11 @@
+{
+ "kind": "gains",
+ "obs": [],
+ "act": [],
+ "gains": {
+  "DRIVE_SPEED": 0.3013663705181062,
+  "DRIVE_GAIN": 5.88954457985357
+ },
+ "applies_to": "builtin",
+ "note": "tuning-constant overrides for the built-in drive_straight controller"
+}

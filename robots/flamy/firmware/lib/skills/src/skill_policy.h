@@ -20,7 +20,7 @@ enum ObsIndex : uint8_t {
 };
 enum ActIndex : uint8_t {
   ACTN_WHEEL_ACCEL = 0, ACTN_WHEEL_SPEED, ACTN_BALANCE_TRIM, ACTN_YAW_RATE, ACTN_STAND, ACTN_STAND_RATE,
-  ACTN_DONE, ACTN_COUNT
+  ACTN_DONE, ACTN_CMD_V, ACTN_COUNT
 };
 
 struct Layer {
@@ -55,6 +55,11 @@ struct Policy {
   uint8_t step_interp;
   // gains: kp_pitch, ki_pitch, kd_pitch, kp_speed, ki_speed (NaN = keep the param)
   const float* gains;
+  // kind gains on any skill but balance: tuning-constant overrides for the built-in with this id
+  // (names = skills::Tuning members = skill_runtime.py TUNABLE)
+  const char* const* tune_names;
+  const float* tune_values;
+  uint8_t n_tune;
 };
 
 }  // namespace skills

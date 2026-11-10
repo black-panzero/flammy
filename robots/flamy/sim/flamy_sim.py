@@ -634,7 +634,9 @@ class Supervisor:
                 self._ev("command timeout: setpoint 0")
             self.faults |= F_CMD_TIMEOUT
         upright = imu_ok and abs(pitch - c["pitch_trim_deg"]) < UPRIGHT_DEG
-        if self.state == S_ARMED_WAIT:
+        if self.state == S_ARMED_WAIT and c["getup_enable"] >= 0.5 and self.lying():
+            self.start_getup()                    # armed while held but it fell back over: get up by itself
+        elif self.state == S_ARMED_WAIT:
             if upright:
                 if not self.upright_timing:
                     self.upright_timing, self.upright_since = True, now
@@ -729,6 +731,11 @@ class FlamySim:
         self._kv = float(m.actuator_gainprm[self._la, 0])
         self._sa, self._sg = m.sensor("imu_accel"), m.sensor("imu_gyro")
         self._tire_geoms = [m.geom("left_tire").id, m.geom("right_tire").id]
+        # static world geoms (floor, terrain, obstacles): MuJoCo takes the max friction of the two surfaces, so a
+        # randomised tyre friction only bites if the ground follows it (scaled from the as-loaded values)
+        self._world_geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] == 0 and
+                             (m.geom_contype[g] or m.geom_conaffinity[g])]
+        self._world_fric0 = m.geom_friction[self._world_geoms, 0].copy()
         jnames = [m.joint(i).name for i in range(m.njnt)]
         anames = [m.actuator(i).name for i in range(m.nu)]
         self.has_stand = "stand_joint" in jnames and "stand_servo" in anames
@@ -891,8 +898,10 @@ class FlamySim:
             )
             self.phone_mass_g = NOMINAL_PHONE_G + float(r.uniform(-40, 40))
         self._apply_inertial()
+        f = self.sim_cfg["friction"]
         for g in self._tire_geoms:
-            m.geom_friction[g, 0] = self.sim_cfg["friction"]
+            m.geom_friction[g, 0] = f
+        m.geom_friction[self._world_geoms, 0] = self._world_fric0 * f   # floor 1.0 -> f: the contact really is f
         if self._key is not None:
             mujoco.mj_resetDataKeyframe(m, d, self._key)
         else:

@@ -6,6 +6,7 @@ import collections
 import json
 import logging
 import math
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from typing import Any, Callable, Deque, Dict, Optional, Set
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 
 from . import __version__, protocol as P, registry
+from . import setup as setup_mod
 from .firmware import FirmwareRunner, SerialError
 from .http_static import StaticServer
 from .link import RobotLink
@@ -25,7 +27,9 @@ from .recorder import Recorder
 from .sim_robot import TERRAINS, SimRobot
 from .sims import load_sim, sim_status
 from .trainer import Trainer
-from .workspace import Workspace, data_layout, discover, iso, migrate_legacy, write_json
+from .arena import Arena
+from .tune import TuneError, TuneStore, live_params
+from .workspace import Workspace, data_layout, discover, migrate_legacy
 
 log = logging.getLogger("studio.server")
 
@@ -87,6 +91,7 @@ class Studio:
         self.phone = PhoneLink()
         self.recorder = Recorder(self.active.data_dir)
         self.trainer = Trainer(self.broadcast, self.active)
+        self.arena = Arena(self.broadcast, self.robot_id, log=lambda lv, tx: self.logbuf.add(lv, tx, "studio"))
         self.firmware = FirmwareRunner(self.broadcast, cfg.pio, cfg.pio_lock)
         self.places = Places(self.shared_dir)
         self.missions = MissionRunner(self, self.places, self._mission_emit)
@@ -103,6 +108,7 @@ class Studio:
         self._tasks: list = []
         self._last_link_msg: Optional[str] = None
         self._phone_missions: Set[str] = set()
+        self.setup_run: Optional[setup_mod.SkillRun] = None   # the running (or last) setup skill
 
     # ================================================================ lifecycle
     async def start(self) -> None:
@@ -139,6 +145,7 @@ class Studio:
             t.cancel()
         await self.missions.shutdown()
         await self.trainer.shutdown()
+        await asyncio.to_thread(self.arena.shutdown)
         await self.firmware.shutdown()
         self._remember_link()
         self.active.touch_session()
@@ -327,6 +334,9 @@ class Studio:
         if await self.trainer.stop_all():
             self.logbuf.add("info", f"{old.name} training stopped by the workspace switch", "studio")
         self.missions.abort()
+        if self.setup_run and not self.setup_run.finished:
+            self.setup_run.abort("workspace switched")
+            self._finish_setup_run()
         self.firmware.monitor_stop()    # the serial port belongs to the robot we leave
         await asyncio.to_thread(self.sim.stop)
         await self.link.close()
@@ -342,6 +352,7 @@ class Studio:
         self.sim.set_factory(self.sim_factory(robot_id), robot_id)
         self.recorder.dir = ws.data_dir / "recordings"
         self.trainer.bind(ws)
+        self.arena.set_robot(robot_id)
         self.missions.history = ws.mission_history()
         self.last_state = self.last_info = self.last_joints = None
         self.last_telem = {}
@@ -355,6 +366,7 @@ class Studio:
                 await self.link.connect("sim")
         elif ws.last_addr():
             await self.link.connect("real", ws.last_addr())
+        self._evaluate_checks(broadcast_changes=False)
         self._send_workspace_state()
 
     async def select_robot(self, robot_id: str) -> None:
@@ -369,9 +381,11 @@ class Studio:
     def _param_snapshot(self) -> None:
         if not self.link.params:
             return
-        snap = {"robot": self.robot_id, "t": iso(),
-                "params": {registry.param_name(pid, self.schema): v for pid, v in sorted(self.link.params.items())}}
-        write_json(self.active.data_dir / "params" / (time.strftime("%Y%m%d-%H%M%S") + ".json"), snap)
+        try:
+            TuneStore(self.active).save(time.strftime("PARAM_SAVE %Y-%m-%d %H:%M:%S"),
+                                        live_params(self.link.params, self.schema), source="param_save")
+        except TuneError as e:
+            log.debug("param snapshot skipped: %s", e)
 
     # ================================================================ broadcast helpers
     def broadcast(self, msg: Dict[str, Any]) -> None:
@@ -425,6 +439,8 @@ class Studio:
                 self._send_recording()
             if self.link.connected:
                 self._remember_link()
+            self._setup_tick()
+            self._evaluate_checks()
 
     # ================================================================ robot telemetry
     def _on_link_frame(self, fr: P.Frame, addr: Any) -> None:
@@ -448,7 +464,10 @@ class Studio:
             self.broadcast(d)
         elif t == P.LOG:
             self.logbuf.add(d["level"], d["text"], "robot")
+            self._setup_log(d["text"])
         elif t == P.ACK:
+            if d["acked_type"] == P.SKILL:
+                self._setup_ack(d["status"])
             if d["status"] != 0:
                 why = {1: "refused", 2: "bad payload", 3: "not owner", 4: "unknown skill"}.get(d["status"], str(d["status"]))
                 tn = P.TYPE_NAMES.get(d["acked_type"], hex(d["acked_type"]))
@@ -670,6 +689,7 @@ class Studio:
             self.link_status(),
             {"type": "sim", **self.sim.status()},
             self.active.setup_message(),
+            *([self.setup_run.message()] if self.setup_run and self.setup_run.robot == self.robot_id else []),
             self.firmware_message(),
             *self.firmware.replay(self.robot_id),
             self.phone.status(),
@@ -685,6 +705,7 @@ class Studio:
         if self.missions.busy and self.missions.current:
             out.append(self.missions.current.message())
         out += [{"type": "train", **j} for j in self.trainer.jobs_for(self.robot_id)]
+        out.append(self.arena.status())
         if self.last_state:
             out.append(self.last_state)
         if self.last_joints:
@@ -694,6 +715,10 @@ class Studio:
 
     async def handle_ui(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
         t = msg.get("type")
+        if self.arena.handles(msg):          # arena, skills, skill_promote (studio/perceptx_studio/arena.py)
+            for out in await asyncio.to_thread(self.arena.handle, msg):   # stop() may join the sim thread
+                await self._reply(ws, out)
+            return
         if t in ("drive", "estop", "arm", "mode", "claim", "param_set", "param_save", "connect", "mission", "say",
                  "robot", "workspace", "stand", "skill"):
             self.recorder.command(msg)
@@ -708,13 +733,10 @@ class Studio:
             if msg.get("action", "set") != "set":
                 raise ValueError(f"unknown setup action {msg.get('action')!r}")
             self.broadcast(self.active.set_setup(str(msg.get("step")), bool(msg.get("done"))))
-        elif t == "action":  # setup-step actions: "mode.<mode>" or robot-specific "<robot>.<name>"
-            name = str(msg.get("name", ""))
-            if name.startswith("mode."):
-                self.robot_mode(name.split(".", 1)[1])
-            else:
-                self.logbuf.add("info", f"{self.manifest().get('name', self.robot_id)}: action {name!r} needs the robot's "
-                                      "firmware (planned); mark the step done when finished by hand", source="studio")
+        elif t == "action":  # setup-step actions: mode.<mode> | firmware.<action> | skill.<name> (STUDIO_API.md "Setup")
+            await self._setup_action(msg, ws)
+        elif t == "tune":
+            await self._tune(msg, ws)
         elif t == "estop":
             self.robot_estop()
         elif t == "arm":
@@ -773,6 +795,221 @@ class Studio:
                 self.logbuf.add("warn", "say: no phone connected", "studio")
         else:
             self.logbuf.add("warn", f"unknown UI message type {t!r}", "studio")
+
+    # ================================================================ setup (W4)
+    def _robot_connected(self) -> bool:
+        return bool(self.link.connected or self.transport() == "via_phone")
+
+    async def _setup_action(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
+        """`action` {name, step?, confirm?, arg?, stop?}: mode.<mode> | firmware.<action> | skill.<name>."""
+        name = str(msg.get("name", ""))
+        step = msg.get("step")
+        step = str(step) if step is not None else None
+        rid = self.robot_id
+
+        async def refuse(reason: str, **extra: Any) -> None:
+            await self._reply(ws, setup_mod.action_message(rid, name, "refused", step, reason=reason, **extra))
+        if name.startswith("mode."):
+            mode = name.split(".", 1)[1]
+            if mode not in P.MODES:
+                return await refuse(f"unknown mode {mode!r}")
+            if not self._robot_connected():
+                return await refuse("No robot connected: start the sim or connect to the robot first")
+            self.robot_mode(mode)
+            self.broadcast(setup_mod.action_message(rid, name, "done", step, [f"MODE {mode} sent"]))
+        elif name.startswith("firmware."):
+            act = name.split(".", 1)[1]
+            if act not in ("build", "upload", "clean", "test"):
+                return await refuse(f"unknown firmware action {act!r}")
+            await self._firmware({"action": act, "env": msg.get("env"), "port": msg.get("port")}, ws)
+            self.broadcast(setup_mod.action_message(rid, name, "done", step,
+                                                    [f"firmware {act} started: progress on the Firmware page"]))
+        elif name.startswith("skill."):
+            await self._skill_action(name, name.split(".", 1)[1], step, msg, refuse)
+        else:
+            await refuse(f"unknown action {name!r} (use mode.<mode>, firmware.<action> or skill.<name>)")
+
+    async def _skill_action(self, action: str, skill: str, step: Optional[str], msg: Dict[str, Any],
+                            refuse: Callable[..., Any]) -> None:
+        spec = self.active.skills().get(skill)
+        if spec is None:
+            return await refuse(f"{self.active.name} has no skill {skill!r}")
+        run = self.setup_run
+        if msg.get("stop"):
+            if not self._robot_connected():
+                return await refuse("No robot connected")
+            self._send_skill(spec["id"], 0, 0)
+            if not (run and not run.finished and run.name == skill):
+                self.broadcast(setup_mod.action_message(self.robot_id, action, "done", step,
+                                                        [f"SKILL {skill} stop sent"]))
+            return
+        if run and not run.finished:
+            return await refuse(f"{run.spec['title']} is still running")
+        connected = self._robot_connected()
+        why = setup_mod.check_needs(spec, self.last_state if connected else None, connected, bool(msg.get("confirm")))
+        if why:
+            return await refuse(why[0], skill=skill, needs=spec["needs"], needs_confirm=why[1])
+        arg = msg.get("arg")
+        arg = int(_num(arg, spec["arg"])) if arg is not None else spec["arg"]
+        self.setup_run = setup_mod.SkillRun(self.robot_id, spec, step, self.link_status()["target"])
+        self._send_skill(spec["id"], 1, arg)
+        self.broadcast(self.setup_run.message())
+
+    def _send_skill(self, sid: int, act: int, arg: int) -> None:
+        if self.transport() == "via_phone":
+            self._phone_cmd({"type": "skill", "skill": sid, "action": "start" if act else "stop", "arg": arg})
+        else:
+            self.link.send(P.SKILL, P.skill(sid, act, max(-32768, min(32767, int(arg)))))
+
+    def _setup_log(self, text: str) -> None:
+        run = self.setup_run
+        if run is None or run.finished or run.robot != self.robot_id:
+            return
+        if run.feed(text):
+            self._finish_setup_run()
+        else:
+            self.broadcast(run.message())
+
+    def _setup_ack(self, status: int) -> None:
+        run = self.setup_run
+        if run is None or run.finished or status == 0:
+            return
+        run.ack(status)
+        if self.loop is not None:
+            self.loop.call_later(0.45, self._setup_tick)
+
+    def _setup_tick(self) -> None:
+        run = self.setup_run
+        if run is None or run.finished:
+            return
+        if run.timeout():
+            if run.robot == self.robot_id and self._robot_connected():
+                self._send_skill(run.spec["id"], 0, 0)
+            self._finish_setup_run()
+        elif run.settle():
+            self._finish_setup_run()
+
+    def _finish_setup_run(self) -> None:
+        run = self.setup_run
+        if run is None:
+            return
+        self.broadcast(run.message())
+        if run.result is not None and run.status in ("done", "failed") \
+                and run.result.get("reason") != "workspace switched":
+            ws = self.workspaces.get(run.robot)
+            if ws is not None:
+                ws.save_skill_result(run.name, run.result)
+        if run.robot == self.robot_id:
+            self._evaluate_checks()
+
+    def _evaluate_checks(self, broadcast_changes: bool = True) -> None:
+        """Run every step's `check:` over live telemetry -> check_status. Auto-pass (persist done, auto: true) when
+        it passes on a real robot link, or on any link for steps with `auto_in_sim: true`. Skill results only count
+        on the link kind they were measured on (a sim servo_scan never passes a real-robot step)."""
+        ws = self.active
+        checks = ws.setup_checks()
+        if not checks:
+            return
+        ls = self.link_status()
+        connected, target = bool(ls["connected"]), ls["target"]
+        results = {k: v for k, v in ws.skill_results().items() if isinstance(v, dict) and v.get("link") == target}
+        ns = setup_mod.namespace(self.last_state if connected else None,
+                                 self.last_telem.get("imu") if connected else None, target, connected,
+                                 self.sim.running, results, live_params(self.link.params, self.schema))
+        names = ws.check_names()
+        new = {}
+        for sid, expr in checks.items():
+            st, err = setup_mod.run_check(expr, ns, names)
+            new[sid] = {"status": st, "error": err}
+        changed = new != ws.check_status
+        ws.check_status = new
+        steps = {str(s.get("id")): s for s in ws.ws.get("setup") or [] if isinstance(s, dict)}
+        done = {s["id"]: s["done"] for s in ws.setup_steps()}
+        auto = [sid for sid, c in new.items() if c["status"] == "pass" and not done.get(sid) and connected
+                and (target == "real" or bool((steps.get(sid) or {}).get("auto_in_sim")))]
+        for sid in auto:
+            ws.set_setup(sid, True, auto=True)
+            self.logbuf.add("info", f"{ws.name} setup: '{sid}' passed its check ({checks[sid]})", "studio")
+        if broadcast_changes and (changed or auto):
+            self.broadcast(ws.setup_message())
+
+    # ================================================================ tune (W4)
+    async def _tune(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
+        """`tune` {action: snapshots|save|restore|delete|diff|export|import|apply_result, ...} (STUDIO_API.md "Tune")."""
+        action = str(msg.get("action", ""))
+        store = TuneStore(self.active)
+        live = live_params(self.link.params, self.schema)
+        rid = self.robot_id
+
+        def result(**kw: Any) -> Dict[str, Any]:
+            return {"type": "tune_result", "robot": rid, "action": action, "ok": True, **kw}
+        try:
+            if action == "snapshots":
+                await self._reply(ws, self._tune_snapshots(store))
+            elif action == "save":
+                snap = store.save(str(msg.get("name") or ""), msg.get("params") or live, note=msg.get("note"))
+                await self._reply(ws, result(snapshot=snap))
+                self.broadcast(self._tune_snapshots(store))
+            elif action == "restore":
+                snap = store.find(str(msg.get("id") or msg.get("name") or ""))
+                applied, skipped = self._apply_params(snap["params"], bool(msg.get("save")))
+                await self._reply(ws, result(id=snap["id"], name=snap["name"], applied=applied, skipped=skipped,
+                                             saved=bool(msg.get("save"))))
+            elif action == "delete":
+                snap = store.find(str(msg.get("id") or msg.get("name") or ""))
+                store.delete(snap["id"])
+                await self._reply(ws, result(id=snap["id"], name=snap["name"]))
+                self.broadcast(self._tune_snapshots(store))
+            elif action == "diff":
+                a_ref = msg.get("a") or msg.get("name") or msg.get("id") or "@robot"
+                b_ref = msg.get("b") or msg.get("against") or "@default"
+                la, a = store.resolve(a_ref, live)
+                lb, b = store.resolve(b_ref, live)
+                await self._reply(ws, {"type": "tune_diff", "robot": rid, "a": a_ref, "b": b_ref, "a_name": la,
+                                       "b_name": lb, **store.diff(a, b, bool(msg.get("all")))})
+            elif action == "export":
+                data = store.export(msg.get("id") or msg.get("name"), live)
+                await self._reply(ws, result(data=data, filename=f"{rid}-params-{re_slug(data['name'])}.json"))
+            elif action == "import":
+                snap, skipped = store.import_(msg.get("data"), msg.get("name"), bool(msg.get("force")))
+                await self._reply(ws, result(snapshot=snap, skipped=skipped))
+                self.broadcast(self._tune_snapshots(store))
+            elif action == "apply_result":
+                label, params, skipped = store.training_params(msg.get("job_id"), msg.get("file"))
+                if not self._robot_connected():
+                    raise TuneError("No robot connected: start the sim or connect to the robot first")
+                backup = store.save(f"before {label}", live, source="restore_backup") \
+                    if live and msg.get("backup", True) else None
+                applied, bad = self._apply_params(params, bool(msg.get("save")))
+                snap = store.save(label, params, source="training") if msg.get("snapshot", True) else None
+                await self._reply(ws, result(job=label, applied=applied, skipped=skipped + bad, params=params,
+                                             backup=backup, snapshot=snap, saved=bool(msg.get("save"))))
+                self.broadcast(self._tune_snapshots(store))
+            else:
+                raise TuneError(f"unknown tune action {action!r}")
+        except TuneError as e:
+            await self._reply(ws, {"type": "tune_result", "robot": rid, "action": action, "ok": False,
+                                   "error": str(e)})
+
+    def _tune_snapshots(self, store: TuneStore) -> Dict[str, Any]:
+        return {"type": "tune_snapshots", "robot": self.robot_id, "snapshots": store.list()}
+
+    def _apply_params(self, params: Dict[str, Any], save: bool) -> tuple:
+        """PARAM_SET every known param (+ PARAM_SAVE). -> (applied count, [skipped names])."""
+        if not self._robot_connected():
+            raise TuneError("No robot connected: start the sim or connect to the robot first")
+        applied, skipped = 0, []
+        for k, v in params.items():
+            try:
+                pid = registry.resolve_param(k, self.schema)
+            except (KeyError, ValueError):
+                skipped.append(str(k))
+                continue
+            self.robot_param_set(pid, _num(v))
+            applied += 1
+        if save and applied:
+            self.robot_param_save()
+        return applied, skipped
 
     async def _connect(self, target: str, addr: Optional[str]) -> None:
         if target == "none":
@@ -948,11 +1185,17 @@ class Studio:
             self.broadcast(self.places.message())
         elif t == "log":
             self.logbuf.add(msg.get("level", "info"), msg.get("text", ""), "phone", msg.get("t"))
+            if self.transport() == "via_phone":
+                self._setup_log(str(msg.get("text", "")))
         elif t == "phone":
             self.phone.update_status(msg)
             self.broadcast(self.phone.status())
         else:
             log.debug("phone sent unknown %r", t)
+
+
+def re_slug(name: str) -> str:
+    return re.sub(r"[^\w.-]+", "_", str(name)).strip("._")[:40] or "params"
 
 
 def _num(x: Any, default: float = 0.0) -> float:

@@ -59,8 +59,9 @@ Robot → client:
 - STATE `state` adds: **9 GETTING_UP, 10 RESTING (on the stand, motors off or holding), 11 LOWERING (rest-down
   in progress)**. FALLEN stays for "tipped and not on the stand".
 - `phase` enum (ACTUATORS): 0 none, 1 detect, 2 stand_push, 3 swing_up, 4 catch, 5 balance, 6 lower, 7 settle.
-- Skill ids: 1 balance, 2 get_up, 3 rest_down, 4 turn_left, 5 turn_right, 6 spin_in_place, 7 drive_straight;
-  ids ≥ 32 are robot-package custom. The robot advertises its installed skills via LOG/INFO extension or the
+- Skill ids: 1 balance, 2 get_up, 3 rest_down, 4 turn_left, 5 turn_right, 6 spin_in_place, 7 drive_straight,
+  **8 catch** (internal: the supervisor starts it on a fall; SKILL start of 8 → ACK 4; it shows in ACTUATORS
+  `skill_id` while the stand catches the body); ids ≥ 32 are robot-package custom. The robot advertises its installed skills via LOG/INFO extension or the
   Studio reads them from the robot package (`robots/<id>/skills/`).
 - New params (ids 26–31, Flamy): 26 `stand_rest_deg` (default 45, 1–60), 27 `stand_auto` (1), 28
   `getup_enable` (1), 29 `stand_speed_dps` (servo slew), 30 `getup_max_tries` (3), 31 `stand_trim_deg` (0).
@@ -83,7 +84,10 @@ robots/<id>/skills/<name>/
   policy.json  # weights + normalization (obs_mean/std, act_scale) or sequence keyframes / gains
   policy.h     # generated C header (float arrays) for firmware
 ```
-`robots/<id>/skills/index.yaml` lists installed (promoted) skills. Training writes candidates under
+`robots/<id>/skills/index.yaml` lists installed (promoted) skills. `kind: gains` on balance = PD/PI gains; on
+any other skill = overrides of the built-in controller's tuning constants by name (`skill_runtime.TUNABLE` =
+firmware `skills::Tuning`, e.g. GETUP_HANDOVER_DEG, SWING_ACCEL, REST_TOUCH_DEG). Act names include `cmd_v` (m/s,
+the balance loop's speed setpoint) so drive-type skills can be packages. Training writes candidates under
 `robots/<id>/training/runs/<job_id>/`; **promote** copies a candidate into `skills/<name>/`, bumps version,
 regenerates `policy.h`.
 

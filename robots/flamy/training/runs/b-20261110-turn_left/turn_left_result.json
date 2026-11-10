@@ -1,0 +1,175 @@
+{
+ "job_id": "b-20261110-turn_left",
+ "skill": "turn_left",
+ "run_dir": "/media/darell/backup/Perceptx/robots/flamy/training/runs/b-20261110-turn_left",
+ "candidate": "/media/darell/backup/Perceptx/robots/flamy/training/runs/b-20261110-turn_left/turn_left",
+ "best": {
+  "K": 7.8036469423758374,
+  "W": 2.912274111555335,
+  "lead": 0.004760567447905505,
+  "tol_deg": 2.356434854135496,
+  "rtol": 0.062137526387878395
+ },
+ "baseline_values": {
+  "K": 3.0,
+  "W": 1.6,
+  "lead": 0.0,
+  "tol_deg": 2.0,
+  "rtol": 0.6
+ },
+ "search": {
+  "algo": "cma-es",
+  "evals": 360,
+  "wall_s": 94.0,
+  "iters": 10,
+  "pop": 8,
+  "history": [
+   {
+    "gen": 0,
+    "mean_fitness": -11.31410573053617,
+    "mean_success": 1.0,
+    "pop_best": -10.726431986662027,
+    "sigma": 0.18876542179085454
+   },
+   {
+    "gen": 1,
+    "mean_fitness": -12.16307259278114,
+    "mean_success": 1.0,
+    "pop_best": -9.696791187786292,
+    "sigma": 0.22471547471620693
+   },
+   {
+    "gen": 2,
+    "mean_fitness": -8.398425320575349,
+    "mean_success": 1.0,
+    "pop_best": -6.671638415571845,
+    "sigma": 0.2563666695426571
+   },
+   {
+    "gen": 3,
+    "mean_fitness": -7.565528797927388,
+    "mean_success": 1.0,
+    "pop_best": -7.209957962992924,
+    "sigma": 0.260074358281061
+   },
+   {
+    "gen": 4,
+    "mean_fitness": -7.790227308113525,
+    "mean_success": 1.0,
+    "pop_best": -6.483804400729597,
+    "sigma": 0.25960048282301096
+   },
+   {
+    "gen": 5,
+    "mean_fitness": -7.401140156753023,
+    "mean_success": 1.0,
+    "pop_best": -7.071353849964552,
+    "sigma": 0.24322528582538808
+   },
+   {
+    "gen": 6,
+    "mean_fitness": -8.25931666484956,
+    "mean_success": 1.0,
+    "pop_best": -7.628632026471869,
+    "sigma": 0.2462204084694553
+   },
+   {
+    "gen": 7,
+    "mean_fitness": -7.082722853116863,
+    "mean_success": 1.0,
+    "pop_best": -6.701795321359799,
+    "sigma": 0.22955463117377406
+   },
+   {
+    "gen": 8,
+    "mean_fitness": -4.870294765846937,
+    "mean_success": 1.0,
+    "pop_best": -4.870294765846937,
+    "sigma": 0.1933004612785561
+   },
+   {
+    "gen": 9,
+    "mean_fitness": -7.240742252909954,
+    "mean_success": 1.0,
+    "pop_best": -6.922928627401282,
+    "sigma": 0.17114789446723724
+   }
+  ]
+ },
+ "eval_candidate": {
+  "turn_left@flat": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.1113,
+   "err_deg": -0.5158,
+   "goal_deg": 109.892,
+   "overshoot_deg": 0.0006,
+   "peak_servo_nm": 0.0038,
+   "phone_clear_mm": 231.15,
+   "pitch_std_deg": 0.4042,
+   "reward": -6.6807,
+   "t_done_s": 1.3128,
+   "phone_clear_min_mm": 230.3,
+   "peak_servo_max_nm": 0.005
+  },
+  "turn_left@rough": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.124,
+   "err_deg": -0.7334,
+   "goal_deg": 114.092,
+   "overshoot_deg": 0.1022,
+   "peak_servo_nm": 0.0045,
+   "phone_clear_mm": 231.126,
+   "pitch_std_deg": 0.5653,
+   "reward": -7.2641,
+   "t_done_s": 1.2654,
+   "phone_clear_min_mm": 230.4,
+   "peak_servo_max_nm": 0.006
+  }
+ },
+ "eval_baseline": {
+  "turn_left@flat": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.1293,
+   "err_deg": -2.0458,
+   "goal_deg": 109.892,
+   "overshoot_deg": 0.0,
+   "peak_servo_nm": 0.0033,
+   "phone_clear_mm": 231.158,
+   "pitch_std_deg": 0.4333,
+   "reward": -10.6815,
+   "t_done_s": 2.0165,
+   "phone_clear_min_mm": 230.5,
+   "peak_servo_max_nm": 0.005
+  },
+  "turn_left@rough": {
+   "n": 50,
+   "success_pct": 100.0,
+   "drift_m": 0.1368,
+   "err_deg": -2.0288,
+   "goal_deg": 114.092,
+   "overshoot_deg": 0.0,
+   "peak_servo_nm": 0.0038,
+   "phone_clear_mm": 230.978,
+   "pitch_std_deg": 0.5984,
+   "reward": -10.8793,
+   "t_done_s": 2.0385,
+   "phone_clear_min_mm": 229.4,
+   "peak_servo_max_nm": 0.006
+  }
+ },
+ "verdict": {
+  "candidate_success": 100.0,
+  "baseline_success": 100.0,
+  "candidate_reward": -6.972,
+  "baseline_reward": -10.78,
+  "worst_scenario_delta_pct": 0.0,
+  "beats_or_matches": true,
+  "beats": true
+ },
+ "runtime_ready": true,
+ "runtime_note": "ok",
+ "wall_s": 149.1
+}

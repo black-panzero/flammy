@@ -19,7 +19,9 @@ Observation vector for learned policies (names usable in skill.yaml `obs:`; SI u
 Action names usable in `act:`:
   wheel_accel [m/s²] (direct common wheel acceleration), wheel_speed [m/s] (direct), balance_trim [deg]
   (run the PD balance loop with this target offset), yaw_rate [rad/s] (differential, any wheel mode),
-  stand [rad] (absolute stand target), stand_rate [rad/s] (slew limit), done (> 0.5 finishes the skill)
+  stand [rad] (absolute stand target), stand_rate [rad/s] (slew limit), done (> 0.5 finishes the skill),
+  cmd_v [m/s] (speed setpoint of the balance loop: wheels balance, like drive_straight)
+A `kind: gains` package on any skill but balance overrides the built-in's tuning constants (TUNABLE) by name.
 """
 from __future__ import annotations
 
@@ -174,6 +176,10 @@ class Action:
 
 
 # ------------------------------------------------------------------ built-in controllers
+# Tuning constants a `kind: gains` package may override for the built-in with its id (firmware skills::Tuning).
+TUNABLE = ("STAND_FAST_DPS", "GETUP_TIMEOUT_S", "GETUP_SETTLE_S", "GETUP_SETTLE_MAX_S", "GETUP_SETTLE_RATE_DPS", "GETUP_HANDOVER_DEG", "GETUP_PUSH_STALL_S", "GETUP_OK_DEG", "GETUP_OK_RATE_DPS", "GETUP_OK_S", "GETUP_STOWED_DEG", "SWING_ACCEL", "SWING_CATCH_DEG", "SWING_MAX_DEG", "SWING_TIMEOUT_S", "SWING_SPEED_LIMIT", "SWING_BALANCE_SPEED_LIMIT", "CATCH_FAST_MAX_ALPHA", "CATCH_SLOW_DPS", "REST_TOUCH_DEG", "REST_LEAN_DEG", "REST_LEAN_S", "REST_TIMEOUT_S", "REST_OK_DEG", "REST_OK_RATE_DPS", "REST_OK_S", "CATCH_TIMEOUT_S", "CATCH_HOLD_S", "CATCH_OK_DEG", "TURN_RATE", "TURN_GAIN", "DRIVE_SPEED", "DRIVE_GAIN", "STAND_MAX_DEG")
+
+
 class Skill:
     skill_id = SK_NONE
     name = "none"
@@ -181,6 +187,18 @@ class Skill:
 
     def __init__(self, geom: StandGeometry):
         self.geom = geom
+        self.overrides: Dict[str, float] = {}
+
+    def k(self, name: str) -> float:
+        """Tuning constant: the package override, else the module value (training may patch the module)."""
+        v = self.overrides.get(name)
+        return globals()[name] if v is None else v
+
+    def tune(self, values: Dict[str, float]) -> None:
+        bad = [n for n in values if n not in TUNABLE]
+        if bad:
+            raise ValueError(f"unknown tuning constants {bad} (see skill_runtime.TUNABLE)")
+        self.overrides = {str(n): float(v) for n, v in values.items()}
 
     def start(self, o: Obs) -> None:
         pass
@@ -212,7 +230,7 @@ class GetUp(Skill):
         a = Action(phase=self.phase)
         self.phase_t += o.dt
         tilt = o.pitch - o.pitch_trim
-        if o.t > GETUP_TIMEOUT_S:
+        if o.t > self.k("GETUP_TIMEOUT_S"):
             a.status = FAILED
             return a
         if self.phase == PH_DETECT:
@@ -221,45 +239,45 @@ class GetUp(Skill):
                 a.stand = 0.0
             else:  # stand at least down to the floor at the current lean (props the body, no lift yet)
                 a.stand = max(o.stand_cmd, self.geom.q_touch_deg(min(o.pitch, 0.0)))
-            self.still_t = self.still_t + o.dt if abs(o.pitch_rate) < GETUP_SETTLE_RATE_DPS else 0.0
-            if abs(tilt) < GETUP_HANDOVER_DEG:          # already (held) upright
+            self.still_t = self.still_t + o.dt if abs(o.pitch_rate) < self.k("GETUP_SETTLE_RATE_DPS") else 0.0
+            if abs(tilt) < self.k("GETUP_HANDOVER_DEG"):          # already (held) upright
                 self._goto(PH_BALANCE)
                 a.reset_balance = True
-            elif self.still_t >= GETUP_SETTLE_S or self.phase_t > GETUP_SETTLE_MAX_S:
+            elif self.still_t >= self.k("GETUP_SETTLE_S") or self.phase_t > self.k("GETUP_SETTLE_MAX_S"):
                 self._goto(PH_SWING_UP if self.face_down else PH_STAND_PUSH)
         elif self.phase == PH_STAND_PUSH:
             a.wheels = W_OFF
-            a.stand = STAND_MAX_DEG
-            if tilt > -GETUP_HANDOVER_DEG:
+            a.stand = self.k("STAND_MAX_DEG")
+            if tilt > -self.k("GETUP_HANDOVER_DEG"):
                 self._goto(PH_BALANCE)
                 a.reset_balance = True
-            elif o.stand >= STAND_MAX_DEG - 3.0:
+            elif o.stand >= self.k("STAND_MAX_DEG") - 3.0:
                 self.stall_t += o.dt
-                if self.stall_t > GETUP_PUSH_STALL_S:
+                if self.stall_t > self.k("GETUP_PUSH_STALL_S"):
                     a.status = FAILED
             else:
                 self.stall_t = 0.0
         elif self.phase == PH_SWING_UP:
             a.stand = 0.0
-            a.wheels, a.accel, a.speed_limit = W_ACCEL, SWING_ACCEL, SWING_SPEED_LIMIT
-            if tilt > SWING_MAX_DEG:
+            a.wheels, a.accel, a.speed_limit = W_ACCEL, self.k("SWING_ACCEL"), self.k("SWING_SPEED_LIMIT")
+            if tilt > self.k("SWING_MAX_DEG"):
                 a.wheels, a.accel = W_OFF, 0.0
                 a.status = FAILED
-            elif tilt < SWING_CATCH_DEG:
+            elif tilt < self.k("SWING_CATCH_DEG"):
                 self._goto(PH_BALANCE)
                 a.reset_balance = True
-            elif self.phase_t > SWING_TIMEOUT_S:
+            elif self.phase_t > self.k("SWING_TIMEOUT_S"):
                 a.status = FAILED
         if self.phase == PH_BALANCE:
             a.wheels = W_BALANCE
-            a.speed_limit = SWING_BALANCE_SPEED_LIMIT if self.face_down else 0.0  # throw hands over at speed
+            a.speed_limit = self.k("SWING_BALANCE_SPEED_LIMIT") if self.face_down else 0.0  # throw hands over at speed
             a.stand = 0.0
-            a.stand_rate = STAND_FAST_DPS
+            a.stand_rate = self.k("STAND_FAST_DPS")
             if abs(tilt) > o.fall_angle and self.phase_t > 0.05:
                 a.status = FAILED
-            ok = abs(tilt) < GETUP_OK_DEG and abs(o.pitch_rate) < GETUP_OK_RATE_DPS and o.stand < GETUP_STOWED_DEG
+            ok = abs(tilt) < self.k("GETUP_OK_DEG") and abs(o.pitch_rate) < self.k("GETUP_OK_RATE_DPS") and o.stand < self.k("GETUP_STOWED_DEG")
             self.ok_t = self.ok_t + o.dt if ok else 0.0
-            if self.ok_t >= GETUP_OK_S:
+            if self.ok_t >= self.k("GETUP_OK_S"):
                 a.status = DONE
         a.phase = self.phase
         return a
@@ -274,7 +292,7 @@ class RestDown(Skill):
         self.stage = 0
         self.stage_t = 0.0
         self.ok_t = 0.0
-        self.q_touch = self.geom.q_touch_deg(-REST_TOUCH_DEG)
+        self.q_touch = self.geom.q_touch_deg(-self.k("REST_TOUCH_DEG"))
 
     def step(self, o: Obs) -> Action:
         a = Action()
@@ -284,8 +302,8 @@ class RestDown(Skill):
         if tilt > o.fall_angle:          # fell forward: let the supervisor catch / report it
             a.status = FAILED
             return a
-        if o.t > REST_TIMEOUT_S:
-            a.status = DONE if abs(o.pitch - target) < 3 * REST_OK_DEG else FAILED
+        if o.t > self.k("REST_TIMEOUT_S"):
+            a.status = DONE if abs(o.pitch - target) < 3 * self.k("REST_OK_DEG") else FAILED
             return a
         if self.stage == 0:                                   # stand out to the touch angle, keep balancing
             a.phase, a.wheels, a.stand = PH_LOWER, W_BALANCE, self.q_touch
@@ -293,20 +311,20 @@ class RestDown(Skill):
                 self.stage, self.stage_t = 1, 0.0
         elif self.stage == 1:                                 # lean back on the balance loop
             a.phase, a.wheels, a.stand = PH_LOWER, W_BALANCE, self.q_touch
-            a.trim = -REST_LEAN_DEG * min(1.0, self.stage_t / REST_LEAN_S)
-            if tilt < -0.6 * REST_LEAN_DEG or self.stage_t > 2 * REST_LEAN_S:
+            a.trim = -self.k("REST_LEAN_DEG") * min(1.0, self.stage_t / self.k("REST_LEAN_S"))
+            if tilt < -0.6 * self.k("REST_LEAN_DEG") or self.stage_t > 2 * self.k("REST_LEAN_S"):
                 self.stage, self.stage_t = 2, 0.0
         elif self.stage == 2:                                 # wheels hold: body tips back onto the foot
             a.phase, a.wheels, a.stand = PH_LOWER, W_HOLD, self.q_touch
-            if tilt < -(REST_TOUCH_DEG - 1.5) or self.stage_t > 1.5:
+            if tilt < -(self.k("REST_TOUCH_DEG") - 1.5) or self.stage_t > 1.5:
                 self.stage, self.stage_t = 3, 0.0
         else:                                                 # settle: lower to the rest angle, wheels free
             a.phase, a.wheels = PH_SETTLE, W_OFF
             a.stand = self.geom.q_touch_deg(target)
-            ok = abs(o.pitch - target) < REST_OK_DEG and abs(o.pitch_rate) < REST_OK_RATE_DPS \
+            ok = abs(o.pitch - target) < self.k("REST_OK_DEG") and abs(o.pitch_rate) < self.k("REST_OK_RATE_DPS") \
                 and abs(o.stand - a.stand) < 2.0
             self.ok_t = self.ok_t + o.dt if ok else 0.0
-            if self.ok_t >= REST_OK_S:
+            if self.ok_t >= self.k("REST_OK_S"):
                 a.status = DONE
         return a
 
@@ -323,20 +341,22 @@ class Catch(Skill):
     def step(self, o: Obs) -> Action:
         target = rest_pitch_deg(o.rest_deg)
         q_target = self.geom.q_touch_deg(target)
-        q_cap = min(q_target, self.geom.q_touch_deg(rest_pitch_deg(CATCH_FAST_MAX_ALPHA)))
-        if o.stand_cmd < q_cap - 0.5:      # fast out to the capped angle, then slowly to the rest angle
-            a = Action(phase=PH_CATCH, stand=q_cap, stand_rate=STAND_FAST_DPS)
+        q_cap = min(q_target, self.geom.q_touch_deg(rest_pitch_deg(self.k("CATCH_FAST_MAX_ALPHA"))))
+        if not self.back:                  # forward fall: the rear stand can't help and would lever the nose up
+            a = Action(phase=PH_CATCH, stand=0.0, stand_rate=self.k("STAND_FAST_DPS"))
+        elif o.stand_cmd < q_cap - 0.5:    # fast out to the capped angle, then slowly to the rest angle
+            a = Action(phase=PH_CATCH, stand=q_cap, stand_rate=self.k("STAND_FAST_DPS"))
         else:
-            a = Action(phase=PH_CATCH, stand=q_target, stand_rate=CATCH_SLOW_DPS)
-        a.wheels = W_HOLD if (o.t < CATCH_HOLD_S and self.back) else W_OFF
-        if o.t > CATCH_HOLD_S:
+            a = Action(phase=PH_CATCH, stand=q_target, stand_rate=self.k("CATCH_SLOW_DPS"))
+        a.wheels = W_HOLD if (o.t < self.k("CATCH_HOLD_S") and self.back) else W_OFF
+        if o.t > self.k("CATCH_HOLD_S"):
             a.phase = PH_SETTLE
-        on_stand = o.pitch < 0 and abs(o.pitch - target) < CATCH_OK_DEG
-        still = abs(o.pitch_rate) < REST_OK_RATE_DPS
+        on_stand = o.pitch < 0 and abs(o.pitch - target) < self.k("CATCH_OK_DEG")
+        still = abs(o.pitch_rate) < self.k("REST_OK_RATE_DPS")
         self.ok_t = self.ok_t + o.dt if (still and o.t > 0.2) else 0.0
-        if self.ok_t >= REST_OK_S:
+        if self.ok_t >= self.k("REST_OK_S"):
             a.status = DONE if on_stand else FAILED
-        elif o.t > CATCH_TIMEOUT_S:
+        elif o.t > self.k("CATCH_TIMEOUT_S"):
             a.status = DONE if on_stand else FAILED
         return a
 
@@ -361,9 +381,9 @@ class Turn(Skill):
     def step(self, o: Obs) -> Action:
         self.done += self.sign * math.radians(o.yaw_rate) * o.dt
         err = self.goal - self.done
-        w = clampf(TURN_GAIN * err, -TURN_RATE, TURN_RATE)
+        w = clampf(self.k("TURN_GAIN") * err, -self.k("TURN_RATE"), self.k("TURN_RATE"))
         a = Action(wheels=W_BALANCE, cmd_w=self.sign * w * 1000.0, phase=PH_BALANCE)
-        if err < math.radians(2.0) or o.t > 3.0 + self.goal / TURN_RATE * 2:
+        if err < math.radians(2.0) or o.t > 3.0 + self.goal / self.k("TURN_RATE") * 2:
             a.status, a.cmd_w = DONE, 0.0
         return a
 
@@ -381,9 +401,9 @@ class DriveStraight(Skill):
         self.dist += o.v_wheel / 1000.0 * o.dt
         self.yaw += math.radians(o.yaw_rate) * o.dt
         err = self.goal - self.dist
-        v = clampf(DRIVE_GAIN * err, -DRIVE_SPEED, DRIVE_SPEED)
+        v = clampf(self.k("DRIVE_GAIN") * err, -self.k("DRIVE_SPEED"), self.k("DRIVE_SPEED"))
         a = Action(wheels=W_BALANCE, cmd_v=v * 1000.0, cmd_w=-3.0 * self.yaw * 1000.0, phase=PH_BALANCE)
-        if abs(err) < 0.01 or o.t > 2.0 + abs(self.goal) / DRIVE_SPEED * 3:
+        if abs(err) < 0.01 or o.t > 2.0 + abs(self.goal) / self.k("DRIVE_SPEED") * 3:
             a.status, a.cmd_v, a.cmd_w = DONE, 0.0, 0.0
         return a
 
@@ -391,7 +411,7 @@ class DriveStraight(Skill):
 # ------------------------------------------------------------------ learned / package skills
 OBS_NAMES = ("pitch", "pitch_rate", "yaw_rate", "v_wheel", "stand", "stand_cmd", "t", "rest_pitch", "sin_pitch",
              "cos_pitch", "target", "progress", "accel_x", "accel_z")
-ACT_NAMES = ("wheel_accel", "wheel_speed", "balance_trim", "yaw_rate", "stand", "stand_rate", "done")
+ACT_NAMES = ("wheel_accel", "wheel_speed", "balance_trim", "yaw_rate", "stand", "stand_rate", "done", "cmd_v")
 
 
 def obs_vector(o: Obs, names, progress: float = 0.0) -> List[float]:
@@ -461,6 +481,21 @@ class Sequence:
         return list(fr[-1][1])
 
 
+def builtin_for(skill_id: int, geom: StandGeometry) -> Optional[Skill]:
+    """A fresh built-in controller for skill_id (None if there is none)."""
+    if skill_id == SK_GET_UP:
+        return GetUp(geom)
+    if skill_id == SK_REST_DOWN:
+        return RestDown(geom)
+    if skill_id == SK_CATCH:
+        return Catch(geom)
+    if skill_id in (SK_TURN_LEFT, SK_TURN_RIGHT, SK_SPIN):
+        return Turn(geom, skill_id)
+    if skill_id == SK_DRIVE_STRAIGHT:
+        return DriveStraight(geom)
+    return None
+
+
 class PackageSkill(Skill):
     """A skill from robots/<id>/skills/<name>/. Termination is shared with the built-in of the same id:
     get_up succeeds like GetUp's balance phase, rest_down like RestDown's settle, motion skills on `done`
@@ -488,14 +523,24 @@ class PackageSkill(Skill):
             self.gains = {str(k): float(v) for k, v in pj["gains"].items()}
         else:
             raise ValueError(f"unknown policy kind {self.kind!r}")
+        self.inner: Optional[Skill] = None
+        if self.kind == "gains" and self.skill_id != SK_BALANCE:   # tuned built-in
+            self.inner = builtin_for(self.skill_id, geom)
+            if self.inner is None:
+                raise ValueError(f"kind gains: no built-in controller for skill id {self.skill_id}")
+            self.inner.tune(self.gains)
 
     def start(self, o: Obs) -> None:
         self.ok_t = 0.0
         self.progress = 0.0
+        if self.inner is not None:
+            self.inner.start(o)
 
     def step(self, o: Obs) -> Action:
+        if self.inner is not None:
+            return self.inner.step(o)
         a = Action(phase=PH_BALANCE)
-        if self.kind == "gains":
+        if self.kind == "gains":       # balance gains: applied by the control loop while BALANCING
             a.wheels, a.status = W_BALANCE, DONE
             return a
         if self.skill_id in (SK_TURN_LEFT, SK_TURN_RIGHT, SK_SPIN):
@@ -508,8 +553,9 @@ class PackageSkill(Skill):
             a.wheels, a.accel = W_ACCEL, act["wheel_accel"]
         elif "wheel_speed" in act:
             a.wheels, a.speed = W_SPEED, act["wheel_speed"] * 1000.0
-        elif "balance_trim" in act:
-            a.wheels, a.trim = W_BALANCE, act["balance_trim"]
+        elif "balance_trim" in act or "cmd_v" in act:
+            a.wheels, a.trim = W_BALANCE, act.get("balance_trim", 0.0)
+            a.cmd_v = act.get("cmd_v", 0.0) * 1000.0
         else:
             a.wheels = W_OFF
         if "yaw_rate" in act:
@@ -655,14 +701,16 @@ class StandManager:
                                    RESTING_TRIM_MAX_DEG)
             return clampf(q_rest + self.trim, 0.0, STAND_MAX_DEG)
         self.trim = 0.0
+        if o.pitch - o.pitch_trim > o.fall_angle:          # face down: the rear stand would lever the nose up
+            return 0.0
         if override == 0:
             return 0.0
         if override == 1:
             return q_rest
-        if state in (4,):                                  # FALLEN: prop / stay out
+        if state in (4,):                                  # FALLEN (on its back): prop / stay out
             return q_rest
-        if state == 1:                                    # IDLE: deploy when lying, else leave it alone
-            return q_rest if abs(o.pitch - o.pitch_trim) > o.fall_angle else prev
+        if state == 1:                                    # IDLE: deploy when lying back, else leave it alone
+            return q_rest if o.pitch - o.pitch_trim < -o.fall_angle else prev
         if state in (2, 3, 6):                            # ARMED_WAIT, BALANCING, WHEELS_TEST: stowed
             return 0.0
         return prev
@@ -724,7 +772,15 @@ def policy_header(meta: dict, pj: dict, guard: Optional[str] = None) -> str:
     out.append(f"static const uint8_t {ident}_act[] = {{{idx(act, ACT_NAMES) or '0'}}};\n")
     gains = pj.get("gains") or {}
     gnames = ("kp_pitch", "ki_pitch", "kd_pitch", "kp_speed", "ki_speed")
-    out.append(arr("gains", [gains.get(k, float("nan")) for k in gnames]))
+    tuned = kind == "gains" and int(meta["id"]) != SK_BALANCE      # built-in tuning-constant overrides
+    out.append(arr("gains", [float("nan")] * len(gnames) if tuned else [gains.get(k, float("nan")) for k in gnames]))
+    if tuned:
+        bad = [n for n in gains if n not in TUNABLE]
+        if bad:
+            raise ValueError(f"unknown tuning constants {bad} (see skill_runtime.TUNABLE)")
+        names = sorted(gains)
+        out.append(f"static const char* const {ident}_tune_names[] = {{" + ", ".join(f'"{n}"' for n in names) + "};\n")
+        out.append(arr("tune_values", [gains[n] for n in names]))
     n_layers = len(pj.get("layers") or ([1] if kind == "linear" else []))
     n_frames = len(pj.get("keyframes") or [])
     lay = f"{ident}_layers" if kind in ("mlp", "linear") else "nullptr"
@@ -740,5 +796,7 @@ def policy_header(meta: dict, pj: dict, guard: Optional[str] = None) -> str:
         f"  {len(obs)}, {ident}_obs, {len(act)}, {ident}_act,\n"
         f"  {lay}, {n_layers if kind in ('mlp', 'linear') else 0}, {mean}, {std}, {scale}, {off},\n"
         f"  {kft}, {kfv}, {n_frames}, {1 if pj.get('interp') == 'step' else 0},\n"
-        f"  {ident}_gains,\n}};\n")
+        f"  {ident}_gains,\n"
+        + (f"  {ident}_tune_names, {ident}_tune_values, {len(gains)},\n" if tuned else "  nullptr, nullptr, 0,\n")
+        + "};\n")
     return "".join(out)

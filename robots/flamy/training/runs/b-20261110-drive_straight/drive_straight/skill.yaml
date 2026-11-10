@@ -1,0 +1,36 @@
+# Flamy skill package (docs/FLAMY_SKILLS_PLAN.md §3.4), written by training/skillpack.py
+id: 7
+name: drive_straight
+title: Drive straight
+kind: gains
+version: 0
+obs: []
+act: []
+rate_hz: 200
+requires: []
+status: candidate
+timeout_s: 12.0
+trained: {job_id: b-20261110-drive_straight, algo: cma-es, steps: 224, episodes: 224, iters: 8, pop: 6, wall_s: 65.5,
+  seed: 0, date: '2026-11-10'}
+baseline:
+  algo: hand-written built-in (skill_runtime)
+  values: {DRIVE_SPEED: 0.25, DRIVE_GAIN: 2.0}
+  eval:
+    drive_straight@flat: {n: 50, success_pct: 34.0, err_m: 0.0043, goal_m: 0.5663, heading_err_deg: 0.06, lateral_m: 0.0014,
+      peak_servo_nm: 0.0046, phone_clear_mm: 227.022, reward: -13.8468, t_done_s: 3.1445, phone_clear_min_mm: 226.4,
+      peak_servo_max_nm: 0.006}
+    drive_straight@rocks: {n: 50, success_pct: 14.0, err_m: -0.0275, goal_m: 0.5803, heading_err_deg: 5.9658, lateral_m: 0.0116,
+      peak_servo_nm: 0.0646, phone_clear_mm: 217.098, reward: -38.7266, t_done_s: 4.897, phone_clear_min_mm: 173.1,
+      peak_servo_max_nm: 0.751}
+verdict: {candidate_success: 22.0, baseline_success: 24.0, candidate_reward: -27.706, baseline_reward: -26.287,
+  worst_scenario_delta_pct: -6.0, beats_or_matches: false, beats: false}
+runtime_ready: false
+runtime_note: skill_runtime.PackageSkill treats kind 'gains' on a non-balance skill as an instant DONE; it needs
+  built-in constant overrides (see docs/SKILLS.md) before this can ship
+eval:
+  drive_straight@flat: {n: 50, success_pct: 28.0, err_m: 0.0739, goal_m: 0.5663, heading_err_deg: 0.0422, lateral_m: 0.0016,
+    peak_servo_nm: 0.0048, phone_clear_mm: 226.518, reward: -13.783, t_done_s: 2.0711, phone_clear_min_mm: 225.9,
+    peak_servo_max_nm: 0.007}
+  drive_straight@rocks: {n: 50, success_pct: 16.0, err_m: 0.0262, goal_m: 0.5803, heading_err_deg: 1.0942, lateral_m: 0.0159,
+    peak_servo_nm: 0.0976, phone_clear_mm: 213.166, reward: -41.6297, t_done_s: 3.9416, phone_clear_min_mm: 166.7,
+    peak_servo_max_nm: 0.746}

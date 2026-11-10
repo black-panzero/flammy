@@ -1,0 +1,151 @@
+{
+ "job_id": "b-20261110-drive_straight",
+ "skill": "drive_straight",
+ "run_dir": "/media/darell/backup/Perceptx/robots/flamy/training/runs/b-20261110-drive_straight",
+ "candidate": "/media/darell/backup/Perceptx/robots/flamy/training/runs/b-20261110-drive_straight/drive_straight",
+ "best": {
+  "DRIVE_SPEED": 0.3013663705181062,
+  "DRIVE_GAIN": 5.88954457985357
+ },
+ "baseline_values": {
+  "DRIVE_SPEED": 0.25,
+  "DRIVE_GAIN": 2.0
+ },
+ "search": {
+  "algo": "cma-es",
+  "evals": 224,
+  "wall_s": 65.5,
+  "iters": 8,
+  "pop": 6,
+  "history": [
+   {
+    "gen": 0,
+    "mean_fitness": -17.814111236869532,
+    "mean_success": 0.25,
+    "pop_best": -16.286914019033013,
+    "sigma": 0.20833124286007784
+   },
+   {
+    "gen": 1,
+    "mean_fitness": -18.545287059950148,
+    "mean_success": 0.0,
+    "pop_best": -17.50993751981378,
+    "sigma": 0.24714051459780775
+   },
+   {
+    "gen": 2,
+    "mean_fitness": -39.05436703116987,
+    "mean_success": 0.5,
+    "pop_best": -12.233100481094887,
+    "sigma": 0.24589901005609427
+   },
+   {
+    "gen": 3,
+    "mean_fitness": -23.286950365665575,
+    "mean_success": 0.0,
+    "pop_best": -22.510472996283994,
+    "sigma": 0.22256186439941647
+   },
+   {
+    "gen": 4,
+    "mean_fitness": -15.386552895357894,
+    "mean_success": 0.25,
+    "pop_best": -15.066111224161512,
+    "sigma": 0.18556211899532266
+   },
+   {
+    "gen": 5,
+    "mean_fitness": -17.028108604380478,
+    "mean_success": 0.0,
+    "pop_best": -13.726795224453653,
+    "sigma": 0.16315525719142981
+   },
+   {
+    "gen": 6,
+    "mean_fitness": -26.63015371069159,
+    "mean_success": 0.25,
+    "pop_best": -18.392809916274192,
+    "sigma": 0.17820747829365996
+   },
+   {
+    "gen": 7,
+    "mean_fitness": -53.56236471677292,
+    "mean_success": 0.25,
+    "pop_best": -25.220914281556894,
+    "sigma": 0.16278983821201767
+   }
+  ]
+ },
+ "eval_candidate": {
+  "drive_straight@flat": {
+   "n": 50,
+   "success_pct": 28.0,
+   "err_m": 0.0739,
+   "goal_m": 0.5663,
+   "heading_err_deg": 0.0422,
+   "lateral_m": 0.0016,
+   "peak_servo_nm": 0.0048,
+   "phone_clear_mm": 226.518,
+   "reward": -13.783,
+   "t_done_s": 2.0711,
+   "phone_clear_min_mm": 225.9,
+   "peak_servo_max_nm": 0.007
+  },
+  "drive_straight@rocks": {
+   "n": 50,
+   "success_pct": 16.0,
+   "err_m": 0.0262,
+   "goal_m": 0.5803,
+   "heading_err_deg": 1.0942,
+   "lateral_m": 0.0159,
+   "peak_servo_nm": 0.0976,
+   "phone_clear_mm": 213.166,
+   "reward": -41.6297,
+   "t_done_s": 3.9416,
+   "phone_clear_min_mm": 166.7,
+   "peak_servo_max_nm": 0.746
+  }
+ },
+ "eval_baseline": {
+  "drive_straight@flat": {
+   "n": 50,
+   "success_pct": 34.0,
+   "err_m": 0.0043,
+   "goal_m": 0.5663,
+   "heading_err_deg": 0.06,
+   "lateral_m": 0.0014,
+   "peak_servo_nm": 0.0046,
+   "phone_clear_mm": 227.022,
+   "reward": -13.8468,
+   "t_done_s": 3.1445,
+   "phone_clear_min_mm": 226.4,
+   "peak_servo_max_nm": 0.006
+  },
+  "drive_straight@rocks": {
+   "n": 50,
+   "success_pct": 14.0,
+   "err_m": -0.0275,
+   "goal_m": 0.5803,
+   "heading_err_deg": 5.9658,
+   "lateral_m": 0.0116,
+   "peak_servo_nm": 0.0646,
+   "phone_clear_mm": 217.098,
+   "reward": -38.7266,
+   "t_done_s": 4.897,
+   "phone_clear_min_mm": 173.1,
+   "peak_servo_max_nm": 0.751
+  }
+ },
+ "verdict": {
+  "candidate_success": 22.0,
+  "baseline_success": 24.0,
+  "candidate_reward": -27.706,
+  "baseline_reward": -26.287,
+  "worst_scenario_delta_pct": -6.0,
+  "beats_or_matches": false,
+  "beats": false
+ },
+ "runtime_ready": false,
+ "runtime_note": "skill_runtime.PackageSkill treats kind 'gains' on a non-balance skill as an instant DONE; it needs built-in constant overrides (see docs/SKILLS.md) before this can ship",
+ "wall_s": 149.6
+}

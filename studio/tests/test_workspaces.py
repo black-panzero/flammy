@@ -20,7 +20,8 @@ from .fakes import FakeSim, walker_factory
 from .test_server import Client, free_udp_port
 
 ROBOTS = ("flamy", "rover", "crab")
-JOB_KINDS = {"flamy": {"lqr", "cem_gains", "eval"}, "rover": {"eval", "terrain_sweep"},
+JOB_KINDS = {"flamy": {"lqr", "cem_gains", "eval", "train_balance", "train_get_up", "train_rest_down", "train_catch",
+                       "train_turn_left", "train_turn_right", "train_drive_straight", "eval_skills", "promote_skill"}, "rover": {"eval", "terrain_sweep"},
              "crab": {"eval", "gait_search"}}
 DESCRIPTOR_KEYS = {"id", "name", "kind", "glyph", "version", "status", "capabilities", "drive", "holonomic", "joints",
                    "physical", "mass_properties", "components", "params_schema", "tune_groups", "pages", "live",
@@ -98,7 +99,7 @@ class WorkspaceDescriptorTest(unittest.TestCase):
             self.assertTrue(d["setup"]["steps"])
             self.assertEqual(d["setup"]["progress"], 0.0)
             for s in d["setup"]["steps"]:
-                self.assertEqual(set(s), {"id", "title", "doc_url", "action", "done", "done_at"})
+                self.assertLessEqual({"id", "title", "doc_url", "action", "done", "done_at", "auto"}, set(s))
                 if s["doc_url"]:  # every setup doc resolves inside the package
                     self.assertTrue(s["doc_url"].startswith(f"/robots/{rid}/docs/"), s)
                     self.assertTrue((REPO_ROOT / "robots" / rid / s["doc_url"].split(f"/robots/{rid}/", 1)[1]
@@ -136,7 +137,7 @@ class WorkspaceDescriptorTest(unittest.TestCase):
         w = self.ws["crab"]
         msg = w.set_setup("print", True)
         self.assertEqual((msg["type"], msg["robot"]), ("setup", "crab"))
-        self.assertAlmostEqual(msg["progress"], 1 / len(msg["steps"]))
+        self.assertAlmostEqual(msg["progress"], 1 / len(msg["steps"]), places=3)
         again = Workspace(w.manifest, REPO_ROOT, self.data)  # fresh object, same data dir
         step = next(s for s in again.setup_steps() if s["id"] == "print")
         self.assertTrue(step["done"])

@@ -1,6 +1,7 @@
 #include "skills.h"
 
 #include <math.h>
+#include <string.h>
 
 namespace skills {
 
@@ -22,6 +23,57 @@ float approach(float x, float target, float step) {
   if (x < target) return minf(target, x + step);
   if (x > target) return maxf(target, x - step);
   return x;
+}
+
+// ---------------------------------------------------------------- tuning
+bool Tuning::set(const char* name, float value) {
+  struct Entry {
+    const char* name;
+    float Tuning::*field;
+  };
+  static const Entry kTable[] = {
+      {"STAND_FAST_DPS", &Tuning::STAND_FAST_DPS},
+      {"GETUP_TIMEOUT_S", &Tuning::GETUP_TIMEOUT_S},
+      {"GETUP_SETTLE_S", &Tuning::GETUP_SETTLE_S},
+      {"GETUP_SETTLE_MAX_S", &Tuning::GETUP_SETTLE_MAX_S},
+      {"GETUP_SETTLE_RATE_DPS", &Tuning::GETUP_SETTLE_RATE_DPS},
+      {"GETUP_HANDOVER_DEG", &Tuning::GETUP_HANDOVER_DEG},
+      {"GETUP_PUSH_STALL_S", &Tuning::GETUP_PUSH_STALL_S},
+      {"GETUP_OK_DEG", &Tuning::GETUP_OK_DEG},
+      {"GETUP_OK_RATE_DPS", &Tuning::GETUP_OK_RATE_DPS},
+      {"GETUP_OK_S", &Tuning::GETUP_OK_S},
+      {"GETUP_STOWED_DEG", &Tuning::GETUP_STOWED_DEG},
+      {"SWING_ACCEL", &Tuning::SWING_ACCEL},
+      {"SWING_CATCH_DEG", &Tuning::SWING_CATCH_DEG},
+      {"SWING_MAX_DEG", &Tuning::SWING_MAX_DEG},
+      {"SWING_TIMEOUT_S", &Tuning::SWING_TIMEOUT_S},
+      {"SWING_SPEED_LIMIT", &Tuning::SWING_SPEED_LIMIT},
+      {"SWING_BALANCE_SPEED_LIMIT", &Tuning::SWING_BALANCE_SPEED_LIMIT},
+      {"CATCH_FAST_MAX_ALPHA", &Tuning::CATCH_FAST_MAX_ALPHA},
+      {"CATCH_SLOW_DPS", &Tuning::CATCH_SLOW_DPS},
+      {"REST_TOUCH_DEG", &Tuning::REST_TOUCH_DEG},
+      {"REST_LEAN_DEG", &Tuning::REST_LEAN_DEG},
+      {"REST_LEAN_S", &Tuning::REST_LEAN_S},
+      {"REST_TIMEOUT_S", &Tuning::REST_TIMEOUT_S},
+      {"REST_OK_DEG", &Tuning::REST_OK_DEG},
+      {"REST_OK_RATE_DPS", &Tuning::REST_OK_RATE_DPS},
+      {"REST_OK_S", &Tuning::REST_OK_S},
+      {"CATCH_TIMEOUT_S", &Tuning::CATCH_TIMEOUT_S},
+      {"CATCH_HOLD_S", &Tuning::CATCH_HOLD_S},
+      {"CATCH_OK_DEG", &Tuning::CATCH_OK_DEG},
+      {"TURN_RATE", &Tuning::TURN_RATE},
+      {"TURN_GAIN", &Tuning::TURN_GAIN},
+      {"DRIVE_SPEED", &Tuning::DRIVE_SPEED},
+      {"DRIVE_GAIN", &Tuning::DRIVE_GAIN},
+      {"STAND_MAX_DEG", &Tuning::STAND_MAX_DEG},
+  };
+  for (const Entry& e : kTable) {
+    if (strcmp(e.name, name) == 0) {
+      this->*e.field = value;
+      return true;
+    }
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- geometry
@@ -53,7 +105,7 @@ Action GetUp::step(const Obs& o) {
   a.phase = phase_;
   phase_t_ += o.dt;
   const float tilt = o.pitch - o.pitch_trim;
-  if (o.t > GETUP_TIMEOUT_S) {
+  if (o.t > k.GETUP_TIMEOUT_S) {
     a.status = FAILED;
     return a;
   }
@@ -61,23 +113,23 @@ Action GetUp::step(const Obs& o) {
     a.wheels = W_OFF;
     a.has_stand = true;
     a.stand = face_down_ ? 0.0f : maxf(o.stand_cmd, geom->q_touch_deg(minf(o.pitch, 0.0f)));
-    still_t_ = fabsf(o.pitch_rate) < GETUP_SETTLE_RATE_DPS ? still_t_ + o.dt : 0.0f;
-    if (fabsf(tilt) < GETUP_HANDOVER_DEG) {
+    still_t_ = fabsf(o.pitch_rate) < k.GETUP_SETTLE_RATE_DPS ? still_t_ + o.dt : 0.0f;
+    if (fabsf(tilt) < k.GETUP_HANDOVER_DEG) {
       go(PH_BALANCE);
       a.reset_balance = true;
-    } else if (still_t_ >= GETUP_SETTLE_S || phase_t_ > GETUP_SETTLE_MAX_S) {
+    } else if (still_t_ >= k.GETUP_SETTLE_S || phase_t_ > k.GETUP_SETTLE_MAX_S) {
       go(face_down_ ? PH_SWING_UP : PH_STAND_PUSH);
     }
   } else if (phase_ == PH_STAND_PUSH) {
     a.wheels = W_OFF;
     a.has_stand = true;
-    a.stand = STAND_MAX_DEG;
-    if (tilt > -GETUP_HANDOVER_DEG) {
+    a.stand = k.STAND_MAX_DEG;
+    if (tilt > -k.GETUP_HANDOVER_DEG) {
       go(PH_BALANCE);
       a.reset_balance = true;
-    } else if (o.stand >= STAND_MAX_DEG - 3.0f) {
+    } else if (o.stand >= k.STAND_MAX_DEG - 3.0f) {
       stall_t_ += o.dt;
-      if (stall_t_ > GETUP_PUSH_STALL_S) a.status = FAILED;
+      if (stall_t_ > k.GETUP_PUSH_STALL_S) a.status = FAILED;
     } else {
       stall_t_ = 0;
     }
@@ -85,30 +137,30 @@ Action GetUp::step(const Obs& o) {
     a.has_stand = true;
     a.stand = 0;
     a.wheels = W_ACCEL;
-    a.accel = SWING_ACCEL;
-    a.speed_limit = SWING_SPEED_LIMIT;
-    if (tilt > SWING_MAX_DEG) {
+    a.accel = k.SWING_ACCEL;
+    a.speed_limit = k.SWING_SPEED_LIMIT;
+    if (tilt > k.SWING_MAX_DEG) {
       a.wheels = W_OFF;
       a.accel = 0;
       a.status = FAILED;
-    } else if (tilt < SWING_CATCH_DEG) {
+    } else if (tilt < k.SWING_CATCH_DEG) {
       go(PH_BALANCE);
       a.reset_balance = true;
-    } else if (phase_t_ > SWING_TIMEOUT_S) {
+    } else if (phase_t_ > k.SWING_TIMEOUT_S) {
       a.status = FAILED;
     }
   }
   if (phase_ == PH_BALANCE) {
     a.wheels = W_BALANCE;
-    a.speed_limit = face_down_ ? SWING_BALANCE_SPEED_LIMIT : 0.0f;  // the throw hands over at speed
+    a.speed_limit = face_down_ ? k.SWING_BALANCE_SPEED_LIMIT : 0.0f;  // the throw hands over at speed
     a.has_stand = true;
     a.stand = 0;
-    a.stand_rate = STAND_FAST_DPS;
+    a.stand_rate = k.STAND_FAST_DPS;
     if (fabsf(tilt) > o.fall_angle && phase_t_ > 0.05f) a.status = FAILED;
-    const bool ok = fabsf(tilt) < GETUP_OK_DEG && fabsf(o.pitch_rate) < GETUP_OK_RATE_DPS &&
-                    o.stand < GETUP_STOWED_DEG;
+    const bool ok = fabsf(tilt) < k.GETUP_OK_DEG && fabsf(o.pitch_rate) < k.GETUP_OK_RATE_DPS &&
+                    o.stand < k.GETUP_STOWED_DEG;
     ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
-    if (ok_t_ >= GETUP_OK_S) a.status = DONE;
+    if (ok_t_ >= k.GETUP_OK_S) a.status = DONE;
   }
   a.phase = phase_;
   return a;
@@ -118,7 +170,7 @@ Action GetUp::step(const Obs& o) {
 void RestDown::start(const Obs&) {
   stage_ = 0;
   stage_t_ = ok_t_ = 0;
-  q_touch_ = geom->q_touch_deg(-REST_TOUCH_DEG);
+  q_touch_ = geom->q_touch_deg(-k.REST_TOUCH_DEG);
 }
 
 Action RestDown::step(const Obs& o) {
@@ -130,8 +182,8 @@ Action RestDown::step(const Obs& o) {
     a.status = FAILED;
     return a;
   }
-  if (o.t > REST_TIMEOUT_S) {
-    a.status = fabsf(o.pitch - target) < 3 * REST_OK_DEG ? DONE : FAILED;
+  if (o.t > k.REST_TIMEOUT_S) {
+    a.status = fabsf(o.pitch - target) < 3 * k.REST_OK_DEG ? DONE : FAILED;
     return a;
   }
   a.has_stand = true;
@@ -144,21 +196,21 @@ Action RestDown::step(const Obs& o) {
     a.phase = PH_LOWER;
     a.wheels = W_BALANCE;
     a.stand = q_touch_;
-    a.trim = -REST_LEAN_DEG * minf(1.0f, stage_t_ / REST_LEAN_S);
-    if (tilt < -0.6f * REST_LEAN_DEG || stage_t_ > 2 * REST_LEAN_S) { stage_ = 2; stage_t_ = 0; }
+    a.trim = -k.REST_LEAN_DEG * minf(1.0f, stage_t_ / k.REST_LEAN_S);
+    if (tilt < -0.6f * k.REST_LEAN_DEG || stage_t_ > 2 * k.REST_LEAN_S) { stage_ = 2; stage_t_ = 0; }
   } else if (stage_ == 2) {
     a.phase = PH_LOWER;
     a.wheels = W_HOLD;
     a.stand = q_touch_;
-    if (tilt < -(REST_TOUCH_DEG - 1.5f) || stage_t_ > 1.5f) { stage_ = 3; stage_t_ = 0; }
+    if (tilt < -(k.REST_TOUCH_DEG - 1.5f) || stage_t_ > 1.5f) { stage_ = 3; stage_t_ = 0; }
   } else {
     a.phase = PH_SETTLE;
     a.wheels = W_OFF;
     a.stand = geom->q_touch_deg(target);
-    const bool ok = fabsf(o.pitch - target) < REST_OK_DEG && fabsf(o.pitch_rate) < REST_OK_RATE_DPS &&
+    const bool ok = fabsf(o.pitch - target) < k.REST_OK_DEG && fabsf(o.pitch_rate) < k.REST_OK_RATE_DPS &&
                     fabsf(o.stand - a.stand) < 2.0f;
     ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
-    if (ok_t_ >= REST_OK_S) a.status = DONE;
+    if (ok_t_ >= k.REST_OK_S) a.status = DONE;
   }
   return a;
 }
@@ -175,21 +227,24 @@ Action Catch::step(const Obs& o) {
   a.phase = PH_CATCH;
   a.has_stand = true;
   const float q_target = geom->q_touch_deg(target);
-  const float q_cap = minf(q_target, geom->q_touch_deg(rest_pitch_deg(CATCH_FAST_MAX_ALPHA)));
-  if (o.stand_cmd < q_cap - 0.5f) {  // fast out to the capped angle, then slowly to the rest angle
+  const float q_cap = minf(q_target, geom->q_touch_deg(rest_pitch_deg(k.CATCH_FAST_MAX_ALPHA)));
+  if (!back_) {  // forward fall: the rear stand can't help and would lever the nose up
+    a.stand = 0;
+    a.stand_rate = k.STAND_FAST_DPS;
+  } else if (o.stand_cmd < q_cap - 0.5f) {  // fast out to the capped angle, then slowly to the rest angle
     a.stand = q_cap;
-    a.stand_rate = STAND_FAST_DPS;
+    a.stand_rate = k.STAND_FAST_DPS;
   } else {
     a.stand = q_target;
-    a.stand_rate = CATCH_SLOW_DPS;
+    a.stand_rate = k.CATCH_SLOW_DPS;
   }
-  a.wheels = (o.t < CATCH_HOLD_S && back_) ? W_HOLD : W_OFF;
-  if (o.t > CATCH_HOLD_S) a.phase = PH_SETTLE;
-  const bool on_stand = o.pitch < 0 && fabsf(o.pitch - target) < CATCH_OK_DEG;
-  const bool still = fabsf(o.pitch_rate) < REST_OK_RATE_DPS;
+  a.wheels = (o.t < k.CATCH_HOLD_S && back_) ? W_HOLD : W_OFF;
+  if (o.t > k.CATCH_HOLD_S) a.phase = PH_SETTLE;
+  const bool on_stand = o.pitch < 0 && fabsf(o.pitch - target) < k.CATCH_OK_DEG;
+  const bool still = fabsf(o.pitch_rate) < k.REST_OK_RATE_DPS;
   ok_t_ = (still && o.t > 0.2f) ? ok_t_ + o.dt : 0.0f;
-  if (ok_t_ >= REST_OK_S) a.status = on_stand ? DONE : FAILED;
-  else if (o.t > CATCH_TIMEOUT_S) a.status = on_stand ? DONE : FAILED;
+  if (ok_t_ >= k.REST_OK_S) a.status = on_stand ? DONE : FAILED;
+  else if (o.t > k.CATCH_TIMEOUT_S) a.status = on_stand ? DONE : FAILED;
   return a;
 }
 
@@ -205,12 +260,12 @@ void Turn::start(const Obs& o) {
 Action Turn::step(const Obs& o) {
   done_ += sign_ * o.yaw_rate * DEG * o.dt;
   const float err = goal_ - done_;
-  const float w = clampf(TURN_GAIN * err, -TURN_RATE, TURN_RATE);
+  const float w = clampf(k.TURN_GAIN * err, -k.TURN_RATE, k.TURN_RATE);
   Action a;
   a.wheels = W_BALANCE;
   a.cmd_w = sign_ * w * 1000.0f;
   a.phase = PH_BALANCE;
-  if (err < 2.0f * DEG || o.t > 3.0f + goal_ / TURN_RATE * 2) {
+  if (err < 2.0f * DEG || o.t > 3.0f + goal_ / k.TURN_RATE * 2) {
     a.status = DONE;
     a.cmd_w = 0;
   }
@@ -226,13 +281,13 @@ Action DriveStraight::step(const Obs& o) {
   dist_ += o.v_wheel / 1000.0f * o.dt;
   yaw_ += o.yaw_rate * DEG * o.dt;
   const float err = goal_ - dist_;
-  const float v = clampf(DRIVE_GAIN * err, -DRIVE_SPEED, DRIVE_SPEED);
+  const float v = clampf(k.DRIVE_GAIN * err, -k.DRIVE_SPEED, k.DRIVE_SPEED);
   Action a;
   a.wheels = W_BALANCE;
   a.cmd_v = v * 1000.0f;
   a.cmd_w = -3.0f * yaw_ * 1000.0f;
   a.phase = PH_BALANCE;
-  if (fabsf(err) < 0.01f || o.t > 2.0f + fabsf(goal_) / DRIVE_SPEED * 3) {
+  if (fabsf(err) < 0.01f || o.t > 2.0f + fabsf(goal_) / k.DRIVE_SPEED * 3) {
     a.status = DONE;
     a.cmd_v = a.cmd_w = 0;
   }
@@ -361,7 +416,11 @@ Action PolicySkill::step(const Obs& o) {
     if (p.act[i] < ACTN_COUNT) { have[p.act[i]] = true; v[p.act[i]] = y[i]; }
   if (have[ACTN_WHEEL_ACCEL]) { a.wheels = W_ACCEL; a.accel = v[ACTN_WHEEL_ACCEL]; }
   else if (have[ACTN_WHEEL_SPEED]) { a.wheels = W_SPEED; a.speed = v[ACTN_WHEEL_SPEED] * 1000.0f; }
-  else if (have[ACTN_BALANCE_TRIM]) { a.wheels = W_BALANCE; a.trim = v[ACTN_BALANCE_TRIM]; }
+  else if (have[ACTN_BALANCE_TRIM] || have[ACTN_CMD_V]) {
+    a.wheels = W_BALANCE;
+    a.trim = have[ACTN_BALANCE_TRIM] ? v[ACTN_BALANCE_TRIM] : 0.0f;
+    a.cmd_v = have[ACTN_CMD_V] ? v[ACTN_CMD_V] * 1000.0f : 0.0f;  // m/s -> mm/s balance speed setpoint
+  }
   else a.wheels = W_OFF;
   if (have[ACTN_YAW_RATE]) a.cmd_w = v[ACTN_YAW_RATE] * 1000.0f;
   if (have[ACTN_STAND]) { a.has_stand = true; a.stand = clampf(v[ACTN_STAND] * RAD, 0.0f, STAND_MAX_DEG); }
@@ -396,9 +455,19 @@ void Runtime::begin(const StandGeometry& g, const Policy* const* policies, size_
     all[i]->geom = &geom_;
     all[i]->id = ids[i];
   }
-  n_pkg_ = 0;
+  for (int i = 0; i < 7; ++i) all[i]->k = Tuning();
+  n_pkg_ = n_tuned_ = n_unknown_ = 0;
   for (size_t i = 0; policies && i < n && n_pkg_ < MAX_PACKAGES; ++i) {
     if (!policies[i]) continue;
+    const Policy& p = *policies[i];
+    if (p.kind == POLICY_GAINS && p.id != SK_BALANCE) {  // tuned built-in, not a policy of its own
+      Skill* b = find(p.id);
+      if (!b) { ++n_unknown_; continue; }
+      for (uint8_t t = 0; t < p.n_tune; ++t)
+        if (!b->k.set(p.tune_names[t], p.tune_values[t])) ++n_unknown_;
+      ++n_tuned_;
+      continue;
+    }
     pkg_[n_pkg_].geom = &geom_;
     pkg_[n_pkg_].bind(policies[i]);
     ++n_pkg_;
@@ -478,10 +547,11 @@ float StandManager::target(uint8_t state, uint8_t override_mode, float override_
     return clampf(q_rest + trim_, 0.0f, STAND_MAX_DEG);
   }
   trim_ = 0;
+  if (o.pitch - o.pitch_trim > o.fall_angle) return 0;  // face down: the rear stand would lever the nose up
   if (override_mode == 0) return 0;
   if (override_mode == 1) return q_rest;
-  if (state == ST_FALLEN) return q_rest;
-  if (state == ST_IDLE) return fabsf(o.pitch - o.pitch_trim) > o.fall_angle ? q_rest : prev;
+  if (state == ST_FALLEN) return q_rest;  // on its back: prop / stay out
+  if (state == ST_IDLE) return o.pitch - o.pitch_trim < -o.fall_angle ? q_rest : prev;
   if (state == ST_ARMED_WAIT || state == ST_BALANCING || state == ST_WHEELS_TEST) return 0;
   return prev;
 }

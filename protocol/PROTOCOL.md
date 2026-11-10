@@ -168,7 +168,9 @@ IDLE --ARM(1), upright--> ARMED_WAIT --upright 0.5 s--> BALANCING   (as before)
 ```
 
 "IDLE-lying" = disarmed with |pitch| > `fall_angle_deg` (e.g. after a reboot on the stand). A robot held at a
-small tilt still goes to ARMED_WAIT. ARM(0) during RESTING/FALLEN just disarms; ARM(0) during GETTING_UP aborts the
+small tilt still goes to ARMED_WAIT; if it then lies beyond `fall_angle_deg` while armed (it fell back over before
+balancing), ARMED_WAIT goes to GETTING_UP. The stand never deploys while the robot lies face down (pitch >
+`fall_angle_deg`): the rear leg would lever the nose up (ESTOP excepted, which always deploys). ARM(0) during RESTING/FALLEN just disarms; ARM(0) during GETTING_UP aborts the
 skill and the stand catches the body (RESTING). With `stand_auto` = 0 a fall goes to FALLEN and ARM(0) to IDLE, as on
 robots without a stand.
 
@@ -177,7 +179,8 @@ robots without a stand.
 6 lower (rest_down: leaning back onto the stand), 7 settle (lowering to the rest angle, then motors off).
 
 Skill ids: 1 balance, 2 get_up, 3 rest_down, 4 turn_left, 5 turn_right, 6 spin_in_place, 7 drive_straight, 8 catch
-(internal: started by the supervisor on a fall, SKILL start of 8 is refused); ids ≥ 32 are robot-package custom skills
+(internal: started by the supervisor on a fall and reported in ACTUATORS `skill_id` during the catch; SKILL start of
+8 → ACK 4 unknown skill); ids ≥ 32 are robot-package custom skills
 (`robots/<id>/skills/`, see docs/FLAMY_SKILLS_PLAN.md §3.4). SKILL start rules: 1 balance = ARM(1); 2 get_up from
 RESTING/FALLEN/IDLE-lying; 3 rest_down from BALANCING (= ARM(0) with a stand); 4–7 only while BALANCING, arg = turn
 angle in cdeg (4/5/6, default 9000 / 9000 / 36000) or distance in mm (7, default 500), they end by themselves and

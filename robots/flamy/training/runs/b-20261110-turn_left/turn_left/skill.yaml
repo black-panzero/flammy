@@ -1,0 +1,34 @@
+# Flamy skill package (docs/FLAMY_SKILLS_PLAN.md §3.4), written by training/skillpack.py
+id: 4
+name: turn_left
+title: Turn left
+kind: mlp
+version: 0
+obs: [target, progress, yaw_rate]
+act: [yaw_rate, done]
+rate_hz: 200
+requires: []
+status: candidate
+timeout_s: 8.0
+trained: {job_id: b-20261110-turn_left, algo: cma-es, steps: 360, episodes: 360, iters: 10, pop: 8, wall_s: 94.0,
+  seed: 0, date: '2026-11-10'}
+baseline:
+  algo: hand-written built-in (skill_runtime)
+  values: {K: 3.0, W: 1.6, lead: 0.0, tol_deg: 2.0, rtol: 0.6}
+  eval:
+    turn_left@flat: {n: 50, success_pct: 100.0, drift_m: 0.1293, err_deg: -2.0458, goal_deg: 109.892, overshoot_deg: 0.0,
+      peak_servo_nm: 0.0033, phone_clear_mm: 231.158, pitch_std_deg: 0.4333, reward: -10.6815, t_done_s: 2.0165,
+      phone_clear_min_mm: 230.5, peak_servo_max_nm: 0.005}
+    turn_left@rough: {n: 50, success_pct: 100.0, drift_m: 0.1368, err_deg: -2.0288, goal_deg: 114.092, overshoot_deg: 0.0,
+      peak_servo_nm: 0.0038, phone_clear_mm: 230.978, pitch_std_deg: 0.5984, reward: -10.8793, t_done_s: 2.0385,
+      phone_clear_min_mm: 229.4, peak_servo_max_nm: 0.006}
+verdict: {candidate_success: 100.0, baseline_success: 100.0, candidate_reward: -6.972, baseline_reward: -10.78,
+  worst_scenario_delta_pct: 0.0, beats_or_matches: true, beats: true}
+runtime_ready: true
+eval:
+  turn_left@flat: {n: 50, success_pct: 100.0, drift_m: 0.1113, err_deg: -0.5158, goal_deg: 109.892, overshoot_deg: 0.0006,
+    peak_servo_nm: 0.0038, phone_clear_mm: 231.15, pitch_std_deg: 0.4042, reward: -6.6807, t_done_s: 1.3128, phone_clear_min_mm: 230.3,
+    peak_servo_max_nm: 0.005}
+  turn_left@rough: {n: 50, success_pct: 100.0, drift_m: 0.124, err_deg: -0.7334, goal_deg: 114.092, overshoot_deg: 0.1022,
+    peak_servo_nm: 0.0045, phone_clear_mm: 231.126, pitch_std_deg: 0.5653, reward: -7.2641, t_done_s: 1.2654, phone_clear_min_mm: 230.4,
+    peak_servo_max_nm: 0.006}

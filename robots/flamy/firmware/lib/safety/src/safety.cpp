@@ -497,7 +497,9 @@ void Supervisor::tick(const TickIn& in) {
   const bool upright = imu_valid && tilt_from_trim < UPRIGHT_DEG;
   switch (state_) {
     case ST_ARMED_WAIT:
-      if (upright) {
+      if (cfg_.getup_enable && lying()) {  // armed while held, but it fell back over: get up by itself
+        start_getup();
+      } else if (upright) {
         if (!upright_timing_) { upright_timing_ = true; upright_since_ = now; }
         if (since(now, upright_since_) >= (int32_t)ARM_UPRIGHT_MS) {
           enter(ST_BALANCING);

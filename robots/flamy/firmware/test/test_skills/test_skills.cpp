@@ -10,6 +10,7 @@
 #include "fwp1.h"
 #include "safety.h"
 #include "skills.h"
+#include "skills_generated.h"  // the installed robots/flamy/skills packages
 
 using namespace fwp1;
 
@@ -555,6 +556,118 @@ static void test_stand_manager(void) {
   TEST_ASSERT_TRUE(m.trim() <= skills::RESTING_TRIM_MAX_DEG);
 }
 
+// ------------------------------------------------------------ follow-up fixes (B's runtime gaps)
+static void test_gains_package_tunes_the_builtin(void) {
+  const skills::Policy* pols[] = {&fixture_get_up_policy, &fixture_gains_policy};
+  skills::Runtime rt;
+  rt.begin(skills::StandGeometry(), pols, 2);
+  TEST_ASSERT_EQUAL_INT(1, rt.tuned_builtins());
+  TEST_ASSERT_EQUAL_INT(0, rt.unknown_tunings());
+  const skills::Tuning& k = rt.tuning(SK_GET_UP);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 4.5, k.GETUP_HANDOVER_DEG);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 18.0, k.SWING_ACCEL);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, skills::SWING_CATCH_DEG, k.SWING_CATCH_DEG);  // untouched default
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, skills::REST_TOUCH_DEG, rt.tuning(SK_REST_DOWN).REST_TOUCH_DEG);
+  TEST_ASSERT_TRUE(rt.balance_gains() != nullptr);  // the balance gains package still applies as before
+  // the tuned built-in runs (not an instant DONE) and uses the override: hands over below 4.5 deg, not 7
+  skills::Obs o;
+  o.pitch = -6.0f;  // between the new and the default handover angle
+  rt.start(SK_GET_UP, o);
+  skills::Action a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(skills::RUNNING, a.status);
+  TEST_ASSERT_EQUAL_INT(PH_DETECT, a.phase);
+  for (int i = 0; i < 100; ++i) a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(PH_STAND_PUSH, a.phase);   // default 7 would already have handed over at -6
+  o.pitch = -4.0f;
+  a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(PH_BALANCE, a.phase);
+  // name lookup
+  skills::Tuning t;
+  TEST_ASSERT_TRUE(t.set("REST_LEAN_S", 0.3f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.3, t.REST_LEAN_S);
+  TEST_ASSERT_FALSE(t.set("NOT_A_CONSTANT", 1.0f));
+  // begin() again without packages restores the defaults
+  rt.begin(skills::StandGeometry());
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, skills::GETUP_HANDOVER_DEG, rt.tuning(SK_GET_UP).GETUP_HANDOVER_DEG);
+}
+
+static void test_cmd_v_action(void) {
+  const skills::Policy* pols[] = {&fixture_cmdv_policy};
+  skills::Runtime rt;
+  rt.begin(skills::StandGeometry(), pols, 1);
+  skills::Obs o;
+  TEST_ASSERT_TRUE(rt.start(35, o));
+  skills::Action a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(skills::W_BALANCE, a.wheels);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 300.0, a.cmd_v);  // 0.3 m/s -> mm/s
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 100.0, a.cmd_w);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, a.trim);
+}
+
+static void test_face_down_no_stand_and_armed_wait_lying(void) {
+  skills::StandGeometry g;
+  skills::StandManager m(&g);
+  skills::Obs o;
+  o.pitch = 47;  // on the nose bumper
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, m.target(ST_IDLE, STAND_AUTO, 0, o, 30));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, m.target(ST_FALLEN, STAND_AUTO, 0, o, 30));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, m.target(ST_IDLE, STAND_DEPLOY, 0, o, 30));
+  o.pitch = -60;  // on its back: still propped
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, g.q_touch_deg(-45), m.target(ST_FALLEN, STAND_AUTO, 0, o, 0));
+  // catch on a forward fall keeps the stand in
+  skills::Runtime rt;
+  rt.begin(g);
+  o = skills::Obs();
+  o.pitch = 42;
+  rt.start(SK_CATCH, o);
+  skills::Action a = rt.step(o);
+  TEST_ASSERT_TRUE(a.has_stand);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, a.stand);
+  // the stuck-state bug: levered to ~37 deg as ARM arrived (ARMED_WAIT), then fell back onto the nose
+  Rig r;
+  r.pitch = 37;
+  r.tick(10);
+  r.u8(SRC_STUDIO, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
+  r.pitch = 47;
+  r.tick();
+  TEST_ASSERT_EQUAL_INT(ST_GETTING_UP, r.s.state());
+  TEST_ASSERT_EQUAL_INT(SK_GET_UP, r.s.skill_request());
+  // without get-up (no stand) ARMED_WAIT keeps waiting for a hand, as before
+  Rig n(false);
+  n.pitch = 30;
+  n.tick(10);
+  n.u8(SRC_STUDIO, T_ARM, 1);
+  n.pitch = 60;
+  n.tick(50);
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, n.s.state());
+}
+
+static void test_installed_skills_load(void) {
+  skills::Runtime rt;
+  rt.begin(skills::StandGeometry(), skills::GENERATED_POLICIES, skills::N_GENERATED_POLICIES);
+  TEST_ASSERT_EQUAL_INT(0, rt.unknown_tunings());
+  int tuned = 0;
+  for (size_t i = 0; i < skills::N_GENERATED_POLICIES; ++i) {
+    const skills::Policy* p = skills::GENERATED_POLICIES[i];
+    TEST_ASSERT_TRUE(p != nullptr && rt.known(p->id));
+    if (p->kind == skills::POLICY_GAINS && p->id != SK_BALANCE) {
+      ++tuned;
+      for (uint8_t t = 0; t < p->n_tune; ++t) {  // every override really landed in the built-in
+        skills::Tuning probe = rt.tuning(p->id);
+        TEST_ASSERT_TRUE(probe.set(p->tune_names[t], p->tune_values[t]));
+      }
+    }
+  }
+  TEST_ASSERT_EQUAL_INT(tuned, rt.tuned_builtins());
+  // a tuned get_up still runs (not an instant DONE)
+  skills::Obs o;
+  o.pitch = -45;
+  o.stand = o.stand_cmd = 50;
+  rt.start(SK_GET_UP, o);
+  TEST_ASSERT_EQUAL_INT(skills::RUNNING, rt.step(o).status);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_fall_catch_resting);
@@ -571,5 +684,9 @@ int main(int, char**) {
   RUN_TEST(test_catch_and_turn);
   RUN_TEST(test_policies_match_python);
   RUN_TEST(test_stand_manager);
+  RUN_TEST(test_gains_package_tunes_the_builtin);
+  RUN_TEST(test_cmd_v_action);
+  RUN_TEST(test_face_down_no_stand_and_armed_wait_lying);
+  RUN_TEST(test_installed_skills_load);
   return UNITY_END();
 }

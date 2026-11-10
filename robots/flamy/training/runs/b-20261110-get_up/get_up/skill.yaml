@@ -1,0 +1,40 @@
+# Flamy skill package (docs/FLAMY_SKILLS_PLAN.md §3.4), written by training/skillpack.py
+id: 2
+name: get_up
+title: Get up
+kind: gains
+version: 0
+obs: []
+act: []
+rate_hz: 200
+requires: [stand]
+status: candidate
+timeout_s: 9.0
+trained: {job_id: b-20261110-get_up, algo: cma-es, steps: 576, episodes: 576, iters: 8, pop: 8, wall_s: 129.6, seed: 0,
+  date: '2026-11-10'}
+baseline:
+  algo: hand-written built-in (skill_runtime)
+  values: {GETUP_HANDOVER_DEG: 7.0, SWING_ACCEL: 20.0, SWING_CATCH_DEG: 15.0, GETUP_SETTLE_S: 0.25}
+  eval:
+    get_up_rest@flat: {n: 50, success_pct: 100.0, alpha0: 33.128, drift_m: 0.1295, peak_servo_nm: 1.8519, phone_clear_mm: 132.558,
+      reward: 90.4053, t_up_s: 1.5261, tries: 0.0, phone_clear_min_mm: 60.6, peak_servo_max_nm: 2.03}
+    get_up_rest@rough: {n: 50, success_pct: 100.0, alpha0: 34.73, drift_m: 0.113, peak_servo_nm: 1.8866, phone_clear_mm: 136.276,
+      reward: 90.6132, t_up_s: 1.5299, tries: 0.0, phone_clear_min_mm: 65.9, peak_servo_max_nm: 2.057}
+    get_up_nose@flat: {n: 50, success_pct: 68.0, drift_m: 0.9374, peak_servo_nm: 0.6401, phone_clear_mm: 126.402,
+      reward: 27.3507, t_up_s: 4.1427, tries: 1.06, phone_clear_min_mm: 11.6, peak_servo_max_nm: 0.645}
+    get_up_guard@flat: {n: 50, success_pct: 98.0, drift_m: 0.0293, peak_servo_nm: 0.6195, phone_clear_mm: 25.656,
+      reward: 49.0, t_up_s: 7.7642, tries: 2.82, phone_clear_min_mm: 21.0, peak_servo_max_nm: 0.664}
+verdict: {candidate_success: 94.5, baseline_success: 91.5, candidate_reward: 70.302, baseline_reward: 64.342, worst_scenario_delta_pct: 0.0,
+  beats_or_matches: true, beats: true}
+runtime_ready: false
+runtime_note: skill_runtime.PackageSkill treats kind 'gains' on a non-balance skill as an instant DONE; it needs
+  built-in constant overrides (see docs/SKILLS.md) before this can ship
+eval:
+  get_up_rest@flat: {n: 50, success_pct: 100.0, alpha0: 33.128, drift_m: 0.1179, peak_servo_nm: 1.851, phone_clear_mm: 132.558,
+    reward: 91.3365, t_up_s: 1.3902, tries: 0.0, phone_clear_min_mm: 60.6, peak_servo_max_nm: 2.03}
+  get_up_rest@rough: {n: 50, success_pct: 100.0, alpha0: 34.73, drift_m: 0.0995, peak_servo_nm: 1.8853, phone_clear_mm: 136.276,
+    reward: 91.5222, t_up_s: 1.406, tries: 0.0, phone_clear_min_mm: 65.9, peak_servo_max_nm: 2.057}
+  get_up_nose@flat: {n: 50, success_pct: 80.0, drift_m: 0.739, peak_servo_nm: 0.6678, phone_clear_mm: 131.326, reward: 49.3487,
+    t_up_s: 3.099, tries: 0.6, phone_clear_min_mm: 10.7, peak_servo_max_nm: 1.044}
+  get_up_guard@flat: {n: 50, success_pct: 98.0, drift_m: 0.0268, peak_servo_nm: 0.6195, phone_clear_mm: 25.656,
+    reward: 49.0, t_up_s: 7.7577, tries: 2.82, phone_clear_min_mm: 21.0, peak_servo_max_nm: 0.664}

@@ -1,0 +1,12 @@
+{
+ "kind": "gains",
+ "obs": [],
+ "act": [],
+ "gains": {
+  "CATCH_FAST_MAX_ALPHA": 45.0,
+  "CATCH_SLOW_DPS": 40.0,
+  "CATCH_HOLD_S": 0.6
+ },
+ "applies_to": "builtin",
+ "note": "tuning-constant overrides for the built-in catch controller"
+}

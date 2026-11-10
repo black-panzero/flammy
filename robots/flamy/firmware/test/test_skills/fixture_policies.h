@@ -25,6 +25,7 @@ static const skills::Policy fixture_mlp_policy = {
   fixture_mlp_layers, 2, fixture_mlp_mean, fixture_mlp_std, fixture_mlp_scale, fixture_mlp_offset,
   nullptr, nullptr, 0, 0,
   fixture_mlp_gains,
+  nullptr, nullptr, 0,
 };
 // GENERATED from robots/flamy/skills/fixture_seq/policy.json by skill_runtime.policy_header(). Do not edit.
 #pragma once
@@ -42,6 +43,7 @@ static const skills::Policy fixture_seq_policy = {
   nullptr, 0, nullptr, nullptr, nullptr, nullptr,
   fixture_seq_kf_t, fixture_seq_kf_v, 3, 0,
   fixture_seq_gains,
+  nullptr, nullptr, 0,
 };
 // GENERATED from robots/flamy/skills/fixture_gains/policy.json by skill_runtime.policy_header(). Do not edit.
 #pragma once
@@ -57,4 +59,41 @@ static const skills::Policy fixture_gains_policy = {
   nullptr, 0, nullptr, nullptr, nullptr, nullptr,
   nullptr, nullptr, 0, 0,
   fixture_gains_gains,
+  nullptr, nullptr, 0,
+};
+// GENERATED from robots/flamy/skills/fixture_get_up/policy.json by skill_runtime.policy_header(). Do not edit.
+#pragma once
+#include <math.h>
+#include "skill_policy.h"
+
+static const uint8_t fixture_get_up_obs[] = {0};
+static const uint8_t fixture_get_up_act[] = {0};
+static const float fixture_get_up_gains[] = {NAN, NAN, NAN, NAN, NAN};
+static const char* const fixture_get_up_tune_names[] = {"GETUP_HANDOVER_DEG", "SWING_ACCEL"};
+static const float fixture_get_up_tune_values[] = {4.5f, 18.0f};
+static const skills::Policy fixture_get_up_policy = {
+  2, "fixture_get_up", skills::POLICY_GAINS, 8.0f,
+  0, fixture_get_up_obs, 0, fixture_get_up_act,
+  nullptr, 0, nullptr, nullptr, nullptr, nullptr,
+  nullptr, nullptr, 0, 0,
+  fixture_get_up_gains,
+  fixture_get_up_tune_names, fixture_get_up_tune_values, 2,
+};
+// GENERATED from robots/flamy/skills/fixture_cmdv/policy.json by skill_runtime.policy_header(). Do not edit.
+#pragma once
+#include <math.h>
+#include "skill_policy.h"
+
+static const float fixture_cmdv_kf_t[] = {0.0f};
+static const float fixture_cmdv_kf_v[] = {0.3f, 0.1f};
+static const uint8_t fixture_cmdv_obs[] = {0};
+static const uint8_t fixture_cmdv_act[] = {7, 3};
+static const float fixture_cmdv_gains[] = {NAN, NAN, NAN, NAN, NAN};
+static const skills::Policy fixture_cmdv_policy = {
+  35, "fixture_cmdv", skills::POLICY_SEQUENCE, 8.0f,
+  0, fixture_cmdv_obs, 2, fixture_cmdv_act,
+  nullptr, 0, nullptr, nullptr, nullptr, nullptr,
+  fixture_cmdv_kf_t, fixture_cmdv_kf_v, 1, 0,
+  fixture_cmdv_gains,
+  nullptr, nullptr, 0,
 };
