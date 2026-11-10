@@ -95,6 +95,87 @@ class EndToEndSim(unittest.IsolatedAsyncioTestCase):
             await ws.close()
             task.cancel()
 
+    async def _ui(self):
+        for _ in range(100):
+            try:
+                return await connect(f"ws://127.0.0.1:{self.ws_port}/ui")
+            except OSError:
+                await asyncio.sleep(0.1)
+        self.fail("server did not come up")
+
+    async def test_fall_rest_arm_get_up_drive(self) -> None:
+        """The user's bug: after a fall, disarm + arm must get Flamy back up (kickstand, PROTOCOL.md)."""
+        ws = await self._ui()
+        msgs = []
+
+        async def rx():
+            async for raw in ws:
+                msgs.append(json.loads(raw))
+
+        def last(t):
+            for m in reversed(msgs):
+                if m["type"] == t:
+                    return m
+            return None
+
+        async def until(pred, timeout, what):
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                st = last("state")
+                if st and pred(st):
+                    return st
+                await asyncio.sleep(0.05)
+            self.fail(f"timed out waiting for {what}; last state {last('state')}")
+
+        task = asyncio.create_task(rx())
+        try:
+            await until(lambda s: True, 10, "telemetry")
+            await ws.send(json.dumps({"type": "arm", "on": True}))
+            await ws.send(json.dumps({"type": "mode", "mode": "balance"}))
+            await until(lambda s: s["state_name"] == "balancing", 6, "balancing")
+            await asyncio.sleep(1.0)
+            # push it over backwards: the stand catches it -> resting, motors off
+            await ws.send(json.dumps({"type": "sim", "action": "push", "force_n": -6.0, "duration_s": 0.3}))
+            st = await until(lambda s: s["state_name"] == "resting", 8, "resting on the stand")
+            self.assertLess(st["pitch_deg"], -30)
+            act = last("actuators")
+            self.assertIsNotNone(act, "no actuators relayed")
+            self.assertGreater(act["stand_deg"], 30)
+            self.assertIsNotNone(last("imu"))
+            # disarm, arm -> it gets up by itself
+            await ws.send(json.dumps({"type": "arm", "on": False}))
+            await asyncio.sleep(0.5)
+            await ws.send(json.dumps({"type": "arm", "on": True}))
+            await until(lambda s: s["state_name"] == "getting_up", 3, "getting_up")
+            st = await until(lambda s: s["state_name"] == "balancing", 15, "balancing after get-up")
+            phases = {m["phase_name"] for m in msgs if m["type"] == "actuators"}
+            self.assertTrue({"catch", "stand_push", "balance"} <= phases, phases)
+            await asyncio.sleep(1.0)
+            self.assertLess(abs(last("actuators")["stand_deg"]), 10)   # stand stowed again
+            joints = last("joints")
+            self.assertIsNotNone(joints)
+            self.assertEqual(joints["names"], ["stand_joint"])
+            # manual control again
+            x0 = last("state")["x_mm"]
+            t_end = time.monotonic() + 2.0
+            while time.monotonic() < t_end:
+                await ws.send(json.dumps({"type": "drive", "v": 0.2, "w": 0.0}))
+                await asyncio.sleep(0.05)
+            st = last("state")
+            self.assertEqual(st["state_name"], "balancing", st)
+            self.assertGreater(st["x_mm"], x0 + 100)
+            # disarm while balancing -> rest down onto the stand
+            await asyncio.sleep(0.8)
+            await ws.send(json.dumps({"type": "arm", "on": False}))
+            await until(lambda s: s["state_name"] == "lowering", 3, "lowering")
+            st = await until(lambda s: s["state_name"] == "resting", 15, "resting after rest_down")
+            self.assertLess(st["pitch_deg"], -30)
+            logs = [m["text"] for m in msgs if m["type"] == "log" and m.get("source") == "robot"]
+            self.assertTrue(any("got up" in t for t in logs), logs[-10:])
+        finally:
+            await ws.close()
+            task.cancel()
+
 
 if __name__ == "__main__":
     unittest.main()

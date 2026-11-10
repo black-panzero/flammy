@@ -35,16 +35,35 @@ except ImportError:  # plain script / training: find studio/ from the repo
     sys.path.insert(0, os.path.join(_REPO, "studio"))
     from perceptx_studio import protocol  # type: ignore
 
+def _load_sibling(name):
+    """robots/flamy/sim/<name>.py, imported by path (the sim itself is imported by path, not as a package)."""
+    import importlib.util
+    key = f"perceptx_robot_flamy_{name}"
+    if key in sys.modules:
+        return sys.modules[key]
+    spec = importlib.util.spec_from_file_location(key, os.path.join(_HERE, f"{name}.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[key] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+SR = _load_sibling("skill_runtime")
+SK_NONE, SK_BALANCE, SK_GET_UP, SK_REST_DOWN, SK_TURN_LEFT, SK_TURN_RIGHT, SK_SPIN, SK_DRIVE_STRAIGHT, SK_CATCH = range(9)
+SKILLS_DIR = os.path.join(_PKG, "skills")
+
 P = protocol
 G = 9.80665
 CONTROL_HZ = 200
-FW_VERSION = "sim-0.2.0"
+FW_VERSION = "sim-0.3.0"
 NOMINAL_PHONE_G = 174.0
 
 S_BOOT, S_IDLE, S_ARMED_WAIT, S_BALANCING, S_FALLEN, S_ESTOP, S_WHEELS_TEST, S_CALIBRATING = range(8)
+S_GETTING_UP, S_RESTING, S_LOWERING = 9, 10, 11
+STAND_STOW, STAND_DEPLOY, STAND_AUTO = 0, 1, 2
 M_IDLE, M_BALANCE, M_WHEELS_TEST, M_CALIBRATE = range(4)
 F_IMU, F_LOW_BATT, F_CMD_TIMEOUT, F_TILT, F_MOTOR, F_BROWNOUT = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
-ACK_OK, ACK_REFUSED, ACK_BAD_PAYLOAD, ACK_NOT_OWNER = 0, 1, 2, 3
+ACK_OK, ACK_REFUSED, ACK_BAD_PAYLOAD, ACK_NOT_OWNER, ACK_UNKNOWN_SKILL = 0, 1, 2, 3, 4
 
 # firmware constants (safety.h, controller.h, flamy_config.h, imu_mpu6050.h)
 UPRIGHT_DEG = 5.0
@@ -85,11 +104,21 @@ SIM_DEFAULTS = dict(
     com_dz_m=0.0,              # CoM height error vs CAD
     com_dx_m=0.0,              # CoM fore-aft error vs CAD (shows up as needed pitch trim)
     vbat_start_mv=12300.0,
+    servo_speed_dps=400.0,     # hobby servo's own no-load speed (MG996R ~0.15 s/60 deg at 6 V)
 )
 
 
 def clampf(x, lo, hi):
     return lo if x < lo else (hi if x > hi else x)
+
+
+def wrap180(d):
+    """imu_math::wrap180: angle difference in (-180, 180]."""
+    while d > 180.0:
+        d -= 360.0
+    while d <= -180.0:
+        d += 360.0
+    return d
 
 
 def approach(x, target, max_step):
@@ -107,6 +136,7 @@ class ComplementaryFilter:
     def __init__(self):
         self.pitch = 0.0
         self.rate = 0.0
+        self.trust = 0.0
         self.initialised = False
 
     @staticmethod
@@ -130,8 +160,9 @@ class ComplementaryFilter:
         self.rate = gy
         gyro_pitch = self.pitch + self.rate * dt
         acc_pitch = self.accel_pitch_deg(a[0], a[2])
-        k = (1.0 - alpha) * self.accel_trust(*a)
-        self.pitch = (1.0 - k) * gyro_pitch + k * acc_pitch
+        self.trust = self.accel_trust(*a)
+        k = (1.0 - alpha) * self.trust
+        self.pitch = wrap180(gyro_pitch + k * wrap180(acc_pitch - gyro_pitch))   # valid lying down (±180)
         return self.pitch
 
     def invalidate(self):
@@ -192,10 +223,13 @@ def yaw_differential(g, cmd_w_mrad, yaw_rate_dps):
 
 
 class Supervisor:
-    """safety::Supervisor (time in integer ms)."""
+    """safety::Supervisor (time in integer ms). States 9-11 + skills: protocol/PROTOCOL.md "Kickstand, get-up
+    and skills". skill_known(id) -> bool says which skills the runtime can run (ACK 4 otherwise)."""
 
-    def __init__(self, cfg_fn):
+    def __init__(self, cfg_fn, skill_known=None):
         self.cfg = cfg_fn          # callable -> dict of current params
+        self.skill_known = skill_known or (lambda sid: sid in (SK_BALANCE, SK_GET_UP, SK_REST_DOWN, SK_TURN_LEFT,
+                                                                  SK_TURN_RIGHT, SK_SPIN, SK_DRIVE_STRAIGHT))
         self.begin(0)
 
     def begin(self, now):
@@ -215,32 +249,55 @@ class Supervisor:
         self.upright_since = 0
         self.low_timing = self.high_timing = False
         self.low_since = self.high_since = 0
+        self.pitch = 0.0
+        self.skill_req = SK_NONE
+        self.skill_arg = 0
+        self.skill_epoch = 0
+        self.getup_tries = 0
+        self.stand_override = STAND_AUTO
+        self.stand_rest_override = 0.0
         self.event = ""
+        self.event_level = 1
+        self.events: List[Tuple[int, str]] = []
         self.enter(S_IDLE)
-        self.event = "boot complete"
+        self._ev("boot complete")
 
-    def enter(self, st):
+    def _ev(self, text, level=1):
+        self.event, self.event_level = text, level
+        self.events.append((level, text))
+        del self.events[:-16]
+
+    def enter(self, st, keep_controller=False):
         if st == self.state:
             return
         self.state = st
         self.upright_timing = False
-        if st == S_BALANCING:
+        self.skill_req = SK_NONE
+        if st == S_BALANCING and not keep_controller:
             self.reset_req = True
         if st not in (S_BALANCING, S_WHEELS_TEST):
             self.cmd_v = self.cmd_w = 0.0
             self.target_v = self.target_w = 0.0
             self.drive_active = False
 
+    def request_skill(self, sid, arg=0):
+        self.skill_req, self.skill_arg = sid, arg
+        self.skill_epoch += 1
+
     def disarm_to(self, st):
         self.armed = False
         self.enter(st)
 
     def motors_enabled(self):
-        return self.state in (S_BALANCING, S_WHEELS_TEST)
+        return self.state in (S_BALANCING, S_WHEELS_TEST, S_GETTING_UP, S_LOWERING)
 
     def take_reset_request(self):
         r, self.reset_req = self.reset_req, False
         return r
+
+    def lying(self):
+        c = self.cfg()
+        return abs(self.pitch - c["pitch_trim_deg"]) > c["fall_angle_deg"]
 
     def seen_recently(self, now, src, window):
         if src > 5 or not self.seen[src]:
@@ -259,14 +316,27 @@ class Supervisor:
             self.enter(S_IDLE)
             return
         if self.mode == M_BALANCE:
-            if self.state not in (S_BALANCING, S_FALLEN):
+            if self.state not in (S_BALANCING, S_FALLEN, S_GETTING_UP, S_LOWERING, S_RESTING):
                 self.enter(S_ARMED_WAIT)
         elif self.mode == M_WHEELS_TEST:
             self.enter(S_WHEELS_TEST)
         else:
             self.disarm_to(S_IDLE)
 
+    def start_getup(self):
+        self.getup_tries = 0
+        self.faults &= ~F_TILT & 0xFF
+        self.enter(S_GETTING_UP)
+        self.request_skill(SK_GET_UP)
+        self._ev("getting up")
+
+    def start_lowering(self, sid, why):
+        self.enter(S_LOWERING)
+        self.request_skill(sid)
+        self._ev(why)
+
     def do_arm(self, now, src, on):
+        c = self.cfg()
         if not on:
             if self.owner not in (0, src):
                 return True, ACK_NOT_OWNER
@@ -275,31 +345,48 @@ class Supervisor:
                 return True, ACK_OK
             if self.state == S_CALIBRATING:
                 return True, ACK_OK
-            self.disarm_to(S_IDLE)
-            self.event = "disarmed"
+            self.armed = False
+            if self.state == S_BALANCING and c["stand_auto"] >= 0.5:
+                self.start_lowering(SK_REST_DOWN, "disarmed: resting down on the stand")
+            elif self.state == S_GETTING_UP:
+                self.start_lowering(SK_CATCH, "get-up aborted: back onto the stand")
+            elif self.state in (S_LOWERING, S_RESTING):
+                self._ev("disarmed")
+            else:
+                self.disarm_to(S_IDLE)
+                self._ev("disarmed")
             return True, ACK_OK
         if self.owner != src:
             if self.owner != 0 and not self.claim_allowed(now, src, False):
-                self.event = "arm refused: phone has priority"
+                self._ev("arm refused: phone has priority")
                 return True, ACK_NOT_OWNER
             self.owner = src
         if self.faults & (F_IMU | F_MOTOR):
-            self.event = "arm refused: IMU/motor fault"
+            self._ev("arm refused: IMU/motor fault")
             return True, ACK_REFUSED
         if self.faults & F_LOW_BATT:
-            self.event = "arm refused: low battery"
+            self._ev("arm refused: low battery")
             return True, ACK_REFUSED
         if self.state == S_CALIBRATING:
-            self.event = "arm refused: calibrating"
+            self._ev("arm refused: calibrating")
             return True, ACK_REFUSED
         self.faults &= ~(F_TILT | F_CMD_TIMEOUT | F_BROWNOUT) & 0xFF
         if self.mode not in (M_BALANCE, M_WHEELS_TEST):
             self.mode = M_BALANCE
+        was_armed = self.armed
         self.armed = True
         if self.state == S_ESTOP:
             self.state = S_IDLE
+        lying_rest = self.state in (S_RESTING, S_FALLEN) or (self.state == S_IDLE and self.lying())
+        if self.mode == M_BALANCE and c["getup_enable"] >= 0.5 and lying_rest:
+            self.start_getup()
+            return True, ACK_OK
+        if self.state == S_LOWERING:
+            if not was_armed:
+                self._ev("armed: getting up once resting")
+            return True, ACK_OK
         self.apply_mode_state()
-        self.event = "armed"
+        self._ev("armed")
         return True, ACK_OK
 
     def do_mode(self, now, src, m):
@@ -307,19 +394,22 @@ class Supervisor:
             return True, ACK_BAD_PAYLOAD
         if self.owner not in (0, src):
             return True, ACK_NOT_OWNER
+        if self.state in (S_GETTING_UP, S_LOWERING):
+            self._ev("mode refused: skill running")
+            return True, ACK_REFUSED
         if m == M_CALIBRATE:
             if self.state in (S_BALANCING, S_ESTOP):
-                self.event = "calibrate refused: disarm first"
+                self._ev("calibrate refused: disarm first")
                 return True, ACK_REFUSED
             self.mode = m
             self.armed = False
             self.enter(S_CALIBRATING)
-            self.event = "calibrating IMU: keep the robot still"
+            self._ev("calibrating IMU: keep the robot still")
             return True, ACK_OK
         if self.state == S_CALIBRATING:
             return True, ACK_REFUSED
-        if m == M_WHEELS_TEST and self.state in (S_BALANCING, S_FALLEN):
-            self.event = "wheels test refused while balancing: disarm first"
+        if m == M_WHEELS_TEST and self.state in (S_BALANCING, S_FALLEN, S_RESTING):
+            self._ev("wheels test refused while balancing: disarm first")
             return True, ACK_REFUSED
         self.mode = m
         if m == M_IDLE:
@@ -327,11 +417,82 @@ class Supervisor:
         self.apply_mode_state()
         return True, ACK_OK
 
+    def _owner_ok(self, now, src):
+        """STAND / SKILL: owner only; with no owner yet the sender becomes it (like ARM)."""
+        if self.owner == src:
+            return True
+        if self.owner == 0 and self.claim_allowed(now, src, False):
+            self.owner = src
+            return True
+        return False
+
+    def do_stand(self, now, src, payload):
+        if len(payload) != 3:
+            return True, ACK_BAD_PAYLOAD
+        m, ang = struct.unpack("<Bh", payload)
+        if m > STAND_AUTO or not (ang == 0 or 100 <= ang <= 6000):
+            return True, ACK_BAD_PAYLOAD
+        if not self._owner_ok(now, src):
+            return True, ACK_NOT_OWNER
+        if self.state == S_ESTOP:
+            return True, ACK_REFUSED
+        if m == STAND_STOW and self.state in (S_RESTING, S_LOWERING, S_GETTING_UP):
+            self._ev("stand stow refused: the robot is resting on it")
+            return True, ACK_REFUSED
+        self.stand_override = m
+        self.stand_rest_override = ang / 100.0
+        self._ev(("stand: stow", "stand: deploy", "stand: auto")[m])
+        return True, ACK_OK
+
+    def do_skill(self, now, src, payload):
+        if len(payload) != 4:
+            return True, ACK_BAD_PAYLOAD
+        sid, action, arg = struct.unpack("<BBh", payload)
+        if not self._owner_ok(now, src):
+            return True, ACK_NOT_OWNER
+        if sid == SK_CATCH or not self.skill_known(sid):
+            return True, ACK_UNKNOWN_SKILL
+        if action == 0:
+            if self.skill_req == sid and self.state == S_BALANCING:
+                self.skill_req = SK_NONE
+                self._ev(f"skill {sid} stopped")
+            elif self.state == S_GETTING_UP and sid == SK_GET_UP:
+                return self.do_arm(now, src, 0)
+            elif self.state == S_LOWERING:
+                return True, ACK_REFUSED
+            return True, ACK_OK
+        if action != 1:
+            return True, ACK_BAD_PAYLOAD
+        if sid == SK_BALANCE:
+            return self.do_arm(now, src, 1)
+        if sid == SK_GET_UP:
+            if self.state == S_BALANCING or self.state == S_GETTING_UP:
+                return True, ACK_OK
+            if self.state in (S_ESTOP, S_CALIBRATING) or self.faults & (F_IMU | F_MOTOR | F_LOW_BATT):
+                return True, ACK_REFUSED
+            if self.state in (S_RESTING, S_FALLEN) or self.lying():
+                self.armed = True
+                self.mode = M_BALANCE
+                self.start_getup()
+                return True, ACK_OK
+            return True, ACK_REFUSED
+        if self.state != S_BALANCING:
+            return True, ACK_REFUSED
+        if sid == SK_REST_DOWN:
+            self.armed = False
+            self.start_lowering(SK_REST_DOWN, "resting down on the stand")
+            return True, ACK_OK
+        self.request_skill(sid, arg)
+        self.target_v = self.target_w = 0.0
+        self.drive_active = False
+        self._ev(f"skill {sid} started")
+        return True, ACK_OK
+
     def on_frame(self, now, src, typ, payload: bytes) -> Tuple[bool, int]:
         if typ == P.ESTOP:
             self.armed = False
             self.enter(S_ESTOP)
-            self.event = "ESTOP"
+            self._ev("ESTOP")
             if src <= 5:
                 self.last_rx[src] = now
                 self.seen[src] = True
@@ -363,7 +524,14 @@ class Supervisor:
             ttl = min(ttl, MAX_TTL_MS)
             self.drive_expiry = now + ttl
             self.drive_active = ttl > 0
+            if (v or w) and self.state == S_BALANCING and self.skill_req >= SK_TURN_LEFT:
+                self.skill_req = SK_NONE          # the operator takes over from a motion skill
+                self._ev("skill cancelled by DRIVE")
             return False, ACK_OK
+        if typ == P.STAND:
+            return self.do_stand(now, src, payload)
+        if typ == P.SKILL:
+            return self.do_skill(now, src, payload)
         if typ in (P.ARM, P.MODE, P.CLAIM):
             if n != 1:
                 return True, ACK_BAD_PAYLOAD
@@ -375,12 +543,12 @@ class Supervisor:
             if self.owner == src:
                 return True, ACK_OK
             if not self.claim_allowed(now, src, b != 0):
-                self.event = "claim refused: phone has priority (use force)"
+                self._ev("claim refused: phone has priority (use force)")
                 return True, ACK_REFUSED
             self.owner = src
             self.target_v = self.target_w = 0.0
             self.drive_active = False
-            self.event = "ownership transferred"
+            self._ev("ownership transferred")
             return True, ACK_OK
         return False, ACK_OK
 
@@ -392,14 +560,58 @@ class Supervisor:
         self.armed = False
         if ok:
             self.faults &= ~F_IMU & 0xFF
-            self.event = "IMU calibration done"
+            self._ev("IMU calibration done")
         else:
-            self.event = "IMU calibration failed: robot moved"
+            self._ev("IMU calibration failed: robot moved", 2)
+
+    def skill_finished(self, sid, ok):
+        """The runtime finished the requested skill `sid` (ok = success)."""
+        if sid != self.skill_req or sid == SK_NONE:
+            return
+        c = self.cfg()
+        if sid == SK_GET_UP and self.state == S_GETTING_UP:
+            if ok:
+                self.armed = True
+                self.faults &= ~F_TILT & 0xFF
+                self.enter(S_BALANCING, keep_controller=True)
+                self._ev("got up: balancing")
+                return
+            self.getup_tries += 1
+            if self.getup_tries < int(c["getup_max_tries"]):
+                self.skill_epoch += 1               # same skill again
+                self._ev(f"get-up attempt {self.getup_tries} failed: retrying", 2)
+            else:
+                self.armed = False
+                self.faults |= F_TILT
+                self.enter(S_FALLEN)
+                self._ev(f"get-up failed after {self.getup_tries} tries: help me up", 2)
+            return
+        if sid in (SK_REST_DOWN, SK_CATCH) and self.state == S_LOWERING:
+            if ok:
+                if self.armed and c["getup_enable"] >= 0.5:
+                    self.start_getup()
+                else:
+                    self.armed = False
+                    self.enter(S_RESTING)
+                    self._ev("resting on the stand")
+            elif sid == SK_REST_DOWN:
+                self.request_skill(SK_CATCH)
+                self._ev("rest-down lost the body: catching", 2)
+            else:
+                self.armed = False
+                self.faults |= F_TILT
+                self.enter(S_FALLEN)
+                self._ev("fallen: not on the stand", 2)
+            return
+        if self.state == S_BALANCING:
+            self.skill_req = SK_NONE
+            self._ev(f"skill {sid} {'done' if ok else 'failed'}")
 
     def tick(self, now, dt, pitch, vbat_mv, imu_ok=True):
         if self.state == S_BOOT:
             return
         c = self.cfg()
+        self.pitch = pitch
         dt = dt if 0 < dt < 0.1 else 0.005
         if vbat_mv >= VBAT_PRESENT_MV:
             if vbat_mv < c["vbat_low_mv"]:
@@ -408,7 +620,7 @@ class Supervisor:
                     self.low_timing, self.low_since = True, now
                 if not (self.faults & F_LOW_BATT) and now - self.low_since >= LOW_BATT_HOLD_MS:
                     self.faults |= F_LOW_BATT
-                    self.event = "low battery"
+                    self._ev("low battery", 2)
             elif vbat_mv > c["vbat_low_mv"] + LOW_BATT_HYST_MV:
                 self.low_timing = False
                 if not self.high_timing:
@@ -419,7 +631,7 @@ class Supervisor:
             self.low_timing = self.high_timing = False
         if self.owner != 0 and self.seen[self.owner] and now - self.last_rx[self.owner] > c["cmd_timeout_ms"]:
             if not (self.faults & F_CMD_TIMEOUT):
-                self.event = "command timeout: setpoint 0"
+                self._ev("command timeout: setpoint 0")
             self.faults |= F_CMD_TIMEOUT
         upright = imu_ok and abs(pitch - c["pitch_trim_deg"]) < UPRIGHT_DEG
         if self.state == S_ARMED_WAIT:
@@ -428,14 +640,18 @@ class Supervisor:
                     self.upright_timing, self.upright_since = True, now
                 if now - self.upright_since >= ARM_UPRIGHT_MS:
                     self.enter(S_BALANCING)
-                    self.event = "balancing"
+                    self._ev("balancing")
             else:
                 self.upright_timing = False
         elif self.state == S_BALANCING:
             if abs(pitch) > c["fall_angle_deg"]:
                 self.faults |= F_TILT
-                self.enter(S_FALLEN)
-                self.event = "fallen: motors off"
+                if c["stand_auto"] >= 0.5:
+                    self.armed = False
+                    self.start_lowering(SK_CATCH, "fallen: catching on the stand")
+                else:
+                    self.enter(S_FALLEN)
+                    self._ev("fallen: motors off")
         elif self.state == S_FALLEN:
             if self.armed and upright:
                 if not self.upright_timing:
@@ -443,11 +659,11 @@ class Supervisor:
                 if now - self.upright_since >= REARM_UPRIGHT_MS:
                     self.faults &= ~F_TILT & 0xFF
                     self.enter(S_BALANCING)
-                    self.event = "recovered: balancing"
+                    self._ev("recovered: balancing")
             else:
                 self.upright_timing = False
         tv = tw = 0.0
-        active = self.motors_enabled()
+        active = self.state in (S_BALANCING, S_WHEELS_TEST)
         if active and self.drive_active and now - self.drive_expiry < 0 and not (self.faults & F_CMD_TIMEOUT):
             tv, tw = self.target_v, self.target_w
         else:
@@ -513,6 +729,21 @@ class FlamySim:
         self._kv = float(m.actuator_gainprm[self._la, 0])
         self._sa, self._sg = m.sensor("imu_accel"), m.sensor("imu_gyro")
         self._tire_geoms = [m.geom("left_tire").id, m.geom("right_tire").id]
+        jnames = [m.joint(i).name for i in range(m.njnt)]
+        anames = [m.actuator(i).name for i in range(m.nu)]
+        self.has_stand = "stand_joint" in jnames and "stand_servo" in anames
+        if self.has_stand:          # A1's kickstand (docs/FLAMY_SKILLS_PLAN.md §3.1)
+            self._sj = m.joint("stand_joint")
+            self._sa_id = m.actuator("stand_servo").id
+            self._sq = int(self._sj.qposadr[0])
+            self._sdof = int(self._sj.dofadr[0])
+            rng = m.jnt_range[self._sj.id]
+            self._stand_max = math.degrees(float(rng[1])) if m.jnt_limited[self._sj.id] else SR.STAND_MAX_DEG
+            self.geom = self._stand_geometry()
+        else:
+            self._stand_max = 0.0
+            self.geom = SR.StandGeometry()
+        self.runtime = SR.SkillRuntime(self.geom, SKILLS_DIR, log=lambda t: self._log(2, t))
         self._key = 0 if m.nkey > 0 else None
         self._m0 = float(m.body_mass[self._bid])
         self._ipos0 = m.body_ipos[self._bid].copy()
@@ -528,7 +759,65 @@ class FlamySim:
             except Exception:
                 self.viewer = None
         self.saved_params = dict(self.params)
+        self._logs: List[Tuple[int, str]] = []
         self.reset()
+
+    def _log(self, level: int, text: str) -> None:
+        self._logs.append((level, text))
+        del self._logs[:-32]
+
+    def drain_logs(self) -> List[Tuple[int, str]]:
+        """LOG frames the virtual firmware wants broadcast (supervisor events, skill loader)."""
+        out, self._logs = self._logs, []
+        return out
+
+    def _stand_geometry(self) -> "SR.StandGeometry":
+        """Fit the 2-D stand model (skill_runtime.StandGeometry) to the MJCF by forward kinematics."""
+        m = self.m
+        d = mujoco.MjData(m)
+        bid = self._sj.bodyid
+        foot = None
+        for i in range(m.nsite):
+            if m.site_bodyid[i] == bid and "foot" in m.site(i).name:
+                foot = ("site", i)
+        geoms = [i for i in range(m.ngeom) if m.geom_bodyid[i] == bid]
+        if foot is None and geoms:  # farthest geom from the joint = foot
+            foot = ("geom", max(geoms, key=lambda i: float(np.linalg.norm(m.geom_pos[i]))))
+        foot_r = 0.0
+        round_geoms = (int(mujoco.mjtGeom.mjGEOM_SPHERE), int(mujoco.mjtGeom.mjGEOM_CAPSULE))
+        if foot and foot[0] == "geom" and int(m.geom_type[foot[1]]) in round_geoms:
+            foot_r = float(m.geom_size[foot[1], 0])
+        elif foot and foot[0] == "site":
+            for i in geoms:
+                if int(m.geom_type[i]) in round_geoms and m.geom_contype[i] | m.geom_conaffinity[i] and \
+                        np.linalg.norm(m.geom_pos[i] - m.site_pos[foot[1]]) < 1e-3:
+                    foot_r = float(m.geom_size[i, 0])
+
+        def foot_in_base(q):
+            d.qpos[:] = 0
+            d.qpos[3] = 1.0
+            d.qpos[self._sq] = q
+            mujoco.mj_kinematics(m, d)
+            R = d.xmat[self._bid].reshape(3, 3)
+            w = d.site_xpos[foot[1]] if foot[0] == "site" else d.geom_xpos[foot[1]]
+            return R.T @ (w - d.xpos[self._bid])
+
+        d.qpos[:] = 0
+        d.qpos[3] = 1.0
+        mujoco.mj_kinematics(m, d)
+        R = d.xmat[self._bid].reshape(3, 3)
+        piv = R.T @ (d.xanchor[self._sj.id] - d.xpos[self._bid])
+        f0, f1 = foot_in_base(0.0), foot_in_base(0.5)
+        v0 = f0 - piv
+        L = float(math.hypot(v0[0], v0[2]))
+        phi0 = math.atan2(-v0[0], v0[2])
+        v1 = f1 - piv
+        phi1 = math.atan2(-v1[0], v1[2])
+        if wrap180(math.degrees(phi1 - phi0)) < 0:
+            raise ValueError("stand_joint: positive angle must swing the leg back (PLAN §3.1)")
+        wheel_r = float(m.geom_size[self._tire_geoms[0], 0])
+        return SR.StandGeometry(pivot_x=float(piv[0]), pivot_z=float(piv[2]), leg=L, phi0=phi0, foot_r=foot_r,
+                                wheel_r=wheel_r)
 
     # ------------------------------------------------------------------ configuration
     def set_param(self, key, value) -> float:
@@ -640,6 +929,24 @@ class FlamySim:
         self._motor_on = False
         d.ctrl[:] = 0
         self._set_motor(False)
+        # kickstand servo + skills
+        self.sup.skill_known = self.runtime.known
+        self.runtime.stop()
+        self.stand_mgr = SR.StandManager(self.geom)
+        self.stand_cmd = 0.0                # deg, firmware's slewed command (= estimate on hardware)
+        self._servo_pos = 0.0               # deg, servo's own internal position (speed-limited)
+        self._run_req = (SK_NONE, 0)
+        self.phase = SR.PH_NONE
+        self.thrust = [0.0, 0.0]
+        self.duty = [0.0, 0.0]
+        self._prev_cmd = [0.0, 0.0]
+        self._direct_v = 0.0
+        self.acc_g = np.array([0.0, 0.0, 1.0])
+        self.gyro_dps = np.zeros(3)
+        self._ev_seen = 0
+        if self.has_stand:
+            d.qpos[self._sq] = 0.0
+            mujoco.mj_forward(m, d)
 
     # ------------------------------------------------------------------ helpers
     def _set_motor(self, on: bool):
@@ -698,7 +1005,7 @@ class FlamySim:
         if send_ack:
             ack(status)
         n = len(payload)
-        balancing = self.sup.state == S_BALANCING
+        balancing = self.sup.state in (S_BALANCING, S_GETTING_UP, S_LOWERING)
         if msg_type == P.HELLO:
             if n != 17:
                 ack(ACK_BAD_PAYLOAD)
@@ -778,6 +1085,10 @@ class FlamySim:
             a = min(1.0, h / max(self.sim_cfg["motor_tau_s"], 1e-4))
             self._ctrl += (self._gen / r_mm - self._ctrl) * a
         d.ctrl[self._la], d.ctrl[self._ra] = self._ctrl
+        if self.has_stand:   # hobby servo: tracks (command + horn trim) at its own speed
+            tgt = clampf(self.stand_cmd + self.p("stand_trim_deg"), 0.0, self._stand_max)
+            self._servo_pos = approach(self._servo_pos, tgt, self.sim_cfg["servo_speed_dps"] * h)
+            d.ctrl[self._sa_id] = math.radians(self._servo_pos)
         T0, wz = self.sim_cfg["stall_torque_nm"], self.sim_cfg["torque_zero_speed_rad_s"]
         for act, jnt in ((self._la, self._lw), (self._ra, self._rw)):
             om = abs(float(d.qvel[jnt.dofadr[0]]))
@@ -805,6 +1116,7 @@ class FlamySim:
         raw_dps = np.degrees(gyr) + self.rng.normal(0, self.sim_cfg["gyro_noise_dps"], 3) + self.sim_cfg["gyro_bias_dps"]
         body_g = raw_dps - self._gyro_bias
         a_g = acc / G
+        self.acc_g, self.gyro_dps = a_g, body_g
         self.filt.update(a_g, float(body_g[1]), cfg["comp_alpha"], dt)
         self.pitch = self.filt.pitch
         self.pitch_rate = float(body_g[1])
@@ -830,19 +1142,69 @@ class FlamySim:
                 self.sup.calibration_done(ok)
         else:
             self._cal_running = False
-        # 4. drive
+        # 4. skills (lib/skills runtime) + drive
         vl_meas, vr_meas = float(self._gen[0]), float(self._gen[1])
-        if state == S_BALANCING:
+        obs = self._obs(cfg, a_g, dt)
+        act = None
+        req = (self.sup.skill_req, self.sup.skill_epoch)
+        if req != self._run_req:
+            self._run_req = req
+            if req[0] in (SK_NONE, SK_BALANCE):
+                self.runtime.stop()
+            else:
+                obs.arg = float(self.sup.skill_arg)
+                self.runtime.start(req[0], obs)
+        if self.runtime.active is not None:
+            obs.arg = float(self.sup.skill_arg)
+            act = self.runtime.step(obs)
+            if act.status != SR.RUNNING:
+                self.sup.skill_finished(req[0], act.status == SR.DONE)
+                state = self.sup.state
+        self.phase = act.phase if act is not None else (SR.PH_BALANCE if state == S_BALANCING else SR.PH_NONE)
+        cmds = (0.0, 0.0)
+        if state in (S_BALANCING, S_GETTING_UP, S_LOWERING):
+            self._held = False
+        if state == S_BALANCING or (state in (S_GETTING_UP, S_LOWERING) and act is not None
+                                    and act.wheels == SR.W_BALANCE):
             if reset_req:
                 self.ctrl.reset(0.0)
-            self._held = False
-            vl, vr = self.ctrl.step(cfg, self.pitch, self.pitch_rate, self.yaw_rate, 0.5 * (vl_meas + vr_meas),
-                                    cmd_v, cmd_w, dt)
+            elif act is not None and act.reset_balance:   # wheels just took over: start from their speed
+                self.ctrl.reset(0.5 * (vl_meas + vr_meas))
+            g = cfg
+            gains = self.runtime.balance_gains() if state == S_BALANCING else {}
+            if gains or (act is not None and (act.trim or act.speed_limit)):
+                g = dict(cfg, **gains)
+                g["pitch_trim_deg"] = cfg["pitch_trim_deg"] + (act.trim if act is not None else 0.0)
+                if act is not None and act.speed_limit:
+                    g["max_speed_mm_s"] = max(cfg["max_speed_mm_s"], act.speed_limit)
+            cv, cw = cmd_v, cmd_w
+            if act is not None and state == S_BALANCING:      # motion skill drives the setpoint
+                cv, cw = act.cmd_v, act.cmd_w
+            elif act is not None:
+                cv, cw = 0.0, act.cmd_w
+            vl, vr = self.ctrl.step(g, self.pitch, self.pitch_rate, self.yaw_rate, 0.5 * (vl_meas + vr_meas),
+                                    cv, cw, dt)
             self.a_cmd = self.ctrl.a_cmd
             self._enable_and_set(vl, vr)
+            cmds = (vl, vr)
+        elif state in (S_GETTING_UP, S_LOWERING) and act is not None and act.wheels in (SR.W_HOLD, SR.W_ACCEL,
+                                                                                         SR.W_SPEED):
+            vlim = act.speed_limit or cfg["max_speed_mm_s"]
+            if act.wheels == SR.W_HOLD:
+                self._direct_v = 0.0
+            elif act.wheels == SR.W_ACCEL:
+                self._direct_v = clampf(self._direct_v + act.accel * 1000.0 * dt, -vlim, vlim)
+            else:
+                self._direct_v = clampf(act.speed, -vlim, vlim)
+            dv = act.cmd_w * 0.001 * cfg["track_mm"] * 0.5
+            cmds = (self._direct_v - dv, self._direct_v + dv)
+            self._enable_and_set(*cmds)
+            self.ctrl.reset(0.0)
+            self.a_cmd = act.accel if act.wheels == SR.W_ACCEL else 0.0
         elif state == S_WHEELS_TEST:
             dv = cmd_w * 0.001 * cfg["track_mm"] * 0.5
-            self._enable_and_set(cmd_v - dv, cmd_v + dv)
+            cmds = (cmd_v - dv, cmd_v + dv)
+            self._enable_and_set(*cmds)
             self.ctrl.reset(0.0)
             self.a_cmd = 0.0
         else:
@@ -850,6 +1212,27 @@ class FlamySim:
                 self._set_motor(False)
             self.ctrl.reset(0.0)
             self.a_cmd = 0.0
+            self._direct_v = 0.0
+        if not (act is not None and act.wheels in (SR.W_ACCEL, SR.W_SPEED, SR.W_HOLD)):
+            self._direct_v = 0.0
+        for i in range(2):   # ACTUATORS: per-wheel accel command and normalised command
+            self.thrust[i] = (cmds[i] - self._prev_cmd[i]) / dt / 1000.0 if self._motor_on else 0.0
+            self.duty[i] = clampf(cmds[i] / cfg["max_speed_mm_s"], -1.0, 1.0) if self._motor_on else 0.0
+        self._prev_cmd = list(cmds) if self._motor_on else [0.0, 0.0]
+        # 4b. kickstand servo command (slew-limited, firmware src/stand_servo.cpp)
+        if self.has_stand:
+            if act is not None and act.stand is not None:
+                tgt, rate = act.stand, (act.stand_rate or cfg["stand_speed_dps"])
+            else:
+                tgt = self.stand_mgr.target(state, self.sup.stand_override, self.sup.stand_rest_override, obs,
+                                            self.stand_cmd)
+                rate = SR.STAND_FAST_DPS if state == S_ESTOP else cfg["stand_speed_dps"]
+            tgt = clampf(tgt, 0.0, min(self._stand_max, SR.STAND_MAX_DEG))
+            self.stand_cmd = approach(self.stand_cmd, tgt, rate * dt)
+        # supervisor events -> LOG frames
+        for lvl, text in self.sup.events:
+            self._log(lvl, text)
+        self.sup.events.clear()
         # 5. odometry: wheel travel for distance, gyro for heading
         ds = 0.5 * (vl_meas + vr_meas) * dt
         self.heading += self.yaw_rate * dt
@@ -861,6 +1244,17 @@ class FlamySim:
         self.x += ds * math.cos(hd)
         self.y += ds * math.sin(hd)
         self.v_left, self.v_right = vl_meas, vr_meas
+
+    def stand_deg(self) -> float:
+        """Measured stand joint angle (deg, 0 = stowed); the firmware reports its slewed command instead."""
+        return math.degrees(float(self.d.qpos[self._sq])) if self.has_stand else 0.0
+
+    def _obs(self, cfg, a_g, dt) -> "SR.Obs":
+        return SR.Obs(pitch=self.pitch, pitch_rate=self.pitch_rate, yaw_rate=self.yaw_rate,
+                      v_wheel=0.5 * float(self._gen[0] + self._gen[1]), stand=self.stand_deg(),
+                      stand_cmd=self.stand_cmd, rest_deg=cfg["stand_rest_deg"], pitch_trim=cfg["pitch_trim_deg"],
+                      fall_angle=cfg["fall_angle_deg"], stand_speed=cfg["stand_speed_dps"], accel_x=float(a_g[0]),
+                      accel_z=float(a_g[2]), dt=dt)
 
     def _enable_and_set(self, vl, vr):
         if not self._motor_on:
@@ -880,9 +1274,49 @@ class FlamySim:
             heading_deg=self.heading, vbat_mv=int(self.vbat), state=self.sup.state, faults=self.sup.faults,
             owner=self.sup.owner, cmd_v=self.sup.cmd_v, cmd_w=self.sup.cmd_w, loop_us=int(1e6 / CONTROL_HZ))
 
+    def imu(self) -> "protocol.Imu":
+        a, g = self.acc_g, self.gyro_dps
+        return P.Imu(t_ms=self._now_ms() & 0xFFFFFFFF, ax=float(a[0]), ay=float(a[1]), az=float(a[2]),
+                     gx=float(g[0]), gy=float(g[1]), gz=float(g[2]), pitch=self.pitch,
+                     roll=math.degrees(math.atan2(float(a[1]), float(a[2]))), accel_trust=self.filt.trust)
+
+    def actuators(self) -> "protocol.Actuators":
+        rt = self.runtime
+        return P.Actuators(t_ms=self._now_ms() & 0xFFFFFFFF, thrust_l=self.thrust[0], thrust_r=self.thrust[1],
+                           duty_l=self.duty[0], duty_r=self.duty[1], stand_deg=self.stand_deg(),
+                           stand_cmd_deg=self.stand_cmd, phase=self.phase, skill_id=rt.active_id,
+                           skill_t_ms=min(65535, int(rt.t * 1000)))
+
     def joints(self) -> List[float]:
-        """No articulated joints to report (SIM_INTERFACE.md): Flamy sends no JOINTS."""
-        return []
+        """Manifest `joints: [stand_joint]` (rad, 0 = stowed); [] on a model without the stand."""
+        return [float(self.d.qpos[self._sq])] if self.has_stand else []
+
+    def skills(self) -> List[dict]:
+        return self.runtime.listing()
+
+    def place_resting(self, rest_deg: Optional[float] = None) -> None:
+        """Test/scenario helper: put the robot on its deployed stand (motors off, IDLE-lying)."""
+        if not self.has_stand:
+            raise RuntimeError("model has no stand_joint")
+        rest = self.p("stand_rest_deg") if rest_deg is None else rest_deg
+        pitch = SR.rest_pitch_deg(rest)
+        q = self.geom.q_touch_deg(pitch)
+        d = self.d
+        th = math.radians(pitch)
+        d.qpos[3:7] = [math.cos(th / 2), 0, math.sin(th / 2), 0]
+        d.qpos[2] = self.geom.wheel_r + 0.001
+        d.qpos[self._sq] = math.radians(q)
+        d.qvel[:] = 0
+        mujoco.mj_forward(self.m, d)
+        self.stand_cmd = self._servo_pos = q
+        self._held = False
+        self.filt.pitch, self.filt.initialised = pitch, True
+        self.pitch = pitch
+        self.sup.pitch = pitch
+        self.sup.armed = False
+        self.sup.enter(S_RESTING)
+        self.runtime.stop()
+        self._set_motor(False)
 
     def set_terrain(self, name: str) -> None:
         """Flamy runs on the flat floor only (SIM_INTERFACE.md: no-op if unsupported)."""

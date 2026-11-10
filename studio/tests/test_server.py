@@ -81,7 +81,7 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
     async def test_hello_and_welcome(self) -> None:
         hello = await self.ui.wait(lambda m: m["type"] == "hello")
         self.assertEqual(hello["robots"][0]["id"], "flamy")
-        self.assertEqual(len(hello["params_schema"]), 25)
+        self.assertEqual(len(hello["params_schema"]), 31)  # FWP1 1-25 + kickstand 26-31
         self.assertEqual(set(hello["params_schema"][0]), {"id", "name", "default", "min", "max"})
         for t in ("link", "sim", "phone", "recording", "places"):
             self.assertTrue(self.ui.of(t), t)
@@ -111,6 +111,51 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         await self.ui.send(type="estop")
         await self.ui.wait(lambda m: m["type"] == "state" and m["state_name"] == "estop")
         await self.ui.wait(lambda m: m["type"] == "log" and m["text"] == "E-STOP")
+
+    async def test_imu_actuators_relay_and_record(self) -> None:
+        await self.ui.send(type="record", on=True)
+        rec = await self.ui.wait(lambda m: m["type"] == "recording" and m["active"])
+        imu = await self.ui.wait(lambda m: m["type"] == "imu")
+        act = await self.ui.wait(lambda m: m["type"] == "actuators")
+        for k in ("t_ms", "ax", "ay", "az", "gx", "gy", "gz", "pitch", "roll", "accel_trust", "robot", "rx_hz"):
+            self.assertIn(k, imu)
+        self.assertAlmostEqual(imu["az"], 1.0)
+        self.assertAlmostEqual(imu["pitch"], -2.0)
+        for k in ("thrust_l", "thrust_r", "duty_l", "duty_r", "stand_deg", "stand_cmd_deg", "phase", "phase_name",
+                  "skill_id", "skill", "skill_t_ms"):
+            self.assertIn(k, act)
+        self.assertEqual((act["phase_name"], act["skill"], act["stand_deg"]), ("balance", "none", 12.5))
+        n0, t0 = len(self.ui.of("imu")), time.monotonic()
+        await asyncio.sleep(1.0)
+        self.assertLessEqual((len(self.ui.of("imu")) - n0) / (time.monotonic() - t0), 32)
+        await self.ui.send(type="record", on=False)
+        await self.ui.wait(lambda m: m["type"] == "recording" and not m["active"] and m["file"])
+        kinds = {json.loads(l)["kind"] for l in Path(rec["file"]).read_text().splitlines()}
+        self.assertTrue({"imu", "actuators", "state"} <= kinds, kinds)
+        # a fresh UI gets the last ones in the welcome
+        ui2 = Client(await connect(self.url + "/ui"))
+        await ui2.wait(lambda m: m["type"] == "actuators")
+        await ui2.close()
+
+    async def test_stand_and_skill_commands(self) -> None:
+        await self.ui.wait(lambda m: m["type"] == "link" and m["connected"])
+        sim = self.studio.sim.sim
+        await self.ui.send(type="stand", mode="deploy", angle_deg=30)
+        await self.ui.send(type="stand", mode="auto")
+        await self.ui.send(type="skill", skill="turn_left", action="start", arg=45)
+        await self.ui.send(type="skill", skill="drive_straight", arg=0.4)
+        await self.ui.send(type="skill", skill="get_up", action="stop")
+        end = time.monotonic() + 3
+        while (len(sim.stand_cmds) < 2 or len(sim.skill_cmds) < 3) and time.monotonic() < end:
+            await asyncio.sleep(0.05)
+        self.assertEqual(sim.stand_cmds, [(1, 3000), (2, 0)])
+        self.assertEqual(sim.skill_cmds, [(4, 1, 4500), (7, 1, 400), (2, 0, 0)])
+        await self.ui.send(type="skill", skill="moonwalk")
+        await self.ui.wait(lambda m: m["type"] == "log" and "unknown skill" in m["text"])
+        await self.ui.send(type="stand", mode="deploy", angle_deg=75)
+        await self.ui.wait(lambda m: m["type"] == "log" and "outside 1..60" in m["text"])
+        await self.ui.send(type="skill", skill=40)
+        await self.ui.wait(lambda m: m["type"] == "log" and "robot" in m["text"] and "skill" in m["text"])
 
     async def test_param_set_by_name(self) -> None:
         await self.ui.send(type="param_set", name="kp_pitch", value=0.5)

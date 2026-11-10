@@ -1,0 +1,228 @@
+// Skill runtime: get up, rest down, catch a fall, turn, drive straight — and
+// learned skills compiled in from robots/flamy/skills (skills_generated.h).
+//
+// One skill runs at a time at the 200 Hz control rate. A skill maps an Obs to
+// an Action (wheel mode, stand target, phase, status); src/control.cpp applies
+// it. StandManager decides where the kickstand goes when no skill drives it.
+//
+// Line-by-line twin of robots/flamy/sim/skill_runtime.py — keep them in sync
+// (constants, phases, thresholds). Pure C++, deterministic, no heap.
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "skill_policy.h"
+
+namespace skills {
+
+// ---------------------------------------------------------------- tuning (skill_runtime.py)
+constexpr float STAND_MAX_DEG = 125.0f;
+constexpr float STAND_FAST_DPS = 400.0f;
+constexpr float GETUP_TIMEOUT_S = 9.0f;
+constexpr float GETUP_SETTLE_S = 0.25f;
+constexpr float GETUP_SETTLE_MAX_S = 1.5f;
+constexpr float GETUP_SETTLE_RATE_DPS = 25.0f;
+constexpr float GETUP_HANDOVER_DEG = 7.0f;
+constexpr float GETUP_PUSH_STALL_S = 1.2f;
+constexpr float GETUP_OK_DEG = 4.0f;
+constexpr float GETUP_OK_RATE_DPS = 40.0f;
+constexpr float GETUP_OK_S = 0.4f;
+constexpr float GETUP_STOWED_DEG = 8.0f;
+constexpr float SWING_ACCEL = 20.0f;            // face-down: forward wheel throw (cad/stand_feasibility.py)
+constexpr float SWING_CATCH_DEG = 15.0f;        // ... until the tilt is below this, then balance
+constexpr float SWING_MAX_DEG = 65.0f;          // nose + guard, wheels in the air: unrecoverable
+constexpr float SWING_TIMEOUT_S = 1.2f;
+constexpr float SWING_SPEED_LIMIT = 1400.0f;    // mm/s during the throw
+constexpr float SWING_BALANCE_SPEED_LIMIT = 2000.0f;  // mm/s while the balance loop catches the thrown body
+constexpr float CATCH_FAST_MAX_ALPHA = 45.0f;   // catch: full speed only up to the alpha-45 stand angle ...
+constexpr float CATCH_SLOW_DPS = 40.0f;         // ... then slew to the rest angle
+constexpr float REST_TOUCH_DEG = 8.0f;
+constexpr float REST_LEAN_DEG = 4.0f;
+constexpr float REST_LEAN_S = 0.6f;
+constexpr float REST_TIMEOUT_S = 9.0f;
+constexpr float REST_OK_DEG = 6.0f;
+constexpr float REST_OK_RATE_DPS = 12.0f;
+constexpr float REST_OK_S = 0.3f;
+constexpr float CATCH_TIMEOUT_S = 4.0f;
+constexpr float CATCH_HOLD_S = 0.6f;
+constexpr float CATCH_OK_DEG = 14.0f;
+constexpr float RESTING_TRIM_DPS = 6.0f;
+constexpr float RESTING_TRIM_MAX_DEG = 20.0f;
+constexpr float TURN_RATE = 1.6f;
+constexpr float TURN_GAIN = 3.0f;
+constexpr float DRIVE_SPEED = 0.25f;
+constexpr float DRIVE_GAIN = 2.0f;
+
+enum Wheels : uint8_t { W_OFF = 0, W_HOLD, W_BALANCE, W_ACCEL, W_SPEED };
+enum Status : uint8_t { RUNNING = 0, DONE = 1, FAILED = 2 };
+
+// 2-D kickstand kinematics (skill_runtime.StandGeometry), metres / radians.
+struct StandGeometry {
+  float pivot_x = -0.033f;
+  float pivot_z = 0.020f;
+  float leg = 0.160611f;
+  float phi0 = 0.0872777f;
+  float foot_r = 0.006f;
+  float wheel_r = 0.045f;
+  float foot_height(float q_rad, float pitch_rad) const;
+  float q_touch_deg(float pitch_deg) const;
+};
+
+float rest_pitch_deg(float rest_deg);
+
+struct Obs {
+  float t = 0;             // s in skill (set by the runtime)
+  float pitch = 0;         // deg
+  float pitch_rate = 0;    // deg/s
+  float yaw_rate = 0;      // deg/s
+  float v_wheel = 0;       // mm/s
+  float stand = 0;         // deg measured / estimated
+  float stand_cmd = 0;     // deg commanded
+  float rest_deg = 45;
+  float pitch_trim = 0;
+  float fall_angle = 40;
+  float stand_speed = 120;
+  float accel_x = 0, accel_z = 1;  // g
+  float arg = 0;           // skill arg (cdeg / mm)
+  float dt = 0.005f;
+};
+
+struct Action {
+  uint8_t wheels = W_OFF;
+  float trim = 0;          // deg (W_BALANCE)
+  float accel = 0;         // m/s² (W_ACCEL)
+  float speed = 0;         // mm/s (W_SPEED)
+  float speed_limit = 0;   // mm/s cap for W_ACCEL / W_SPEED / W_BALANCE (0 = param max_speed_mm_s)
+  float cmd_v = 0;         // mm/s
+  float cmd_w = 0;         // mrad/s
+  bool has_stand = false;
+  float stand = 0;         // deg target when has_stand
+  float stand_rate = 0;    // deg/s, 0 = param
+  bool reset_balance = false;
+  uint8_t phase = 0;       // fwp1::Phase
+  uint8_t status = RUNNING;
+};
+
+class Skill {
+ public:
+  virtual ~Skill() {}
+  virtual void start(const Obs& o) = 0;
+  virtual Action step(const Obs& o) = 0;
+  uint8_t id = 0;
+  const StandGeometry* geom = nullptr;
+};
+
+class GetUp : public Skill {
+ public:
+  void start(const Obs& o) override;
+  Action step(const Obs& o) override;
+ private:
+  void go(uint8_t ph) { phase_ = ph; phase_t_ = 0; }
+  uint8_t phase_ = 0;
+  float still_t_ = 0, phase_t_ = 0, ok_t_ = 0, stall_t_ = 0;
+  bool face_down_ = false;
+};
+
+class RestDown : public Skill {
+ public:
+  void start(const Obs& o) override;
+  Action step(const Obs& o) override;
+ private:
+  int stage_ = 0;
+  float stage_t_ = 0, ok_t_ = 0, q_touch_ = 0;
+};
+
+class Catch : public Skill {
+ public:
+  void start(const Obs& o) override;
+  Action step(const Obs& o) override;
+ private:
+  float ok_t_ = 0;
+  bool back_ = true;
+};
+
+class Turn : public Skill {
+ public:
+  void start(const Obs& o) override;
+  Action step(const Obs& o) override;
+ private:
+  float sign_ = 1, goal_ = 0, done_ = 0;
+};
+
+class DriveStraight : public Skill {
+ public:
+  void start(const Obs& o) override;
+  Action step(const Obs& o) override;
+ private:
+  float goal_ = 0, dist_ = 0, yaw_ = 0;
+};
+
+class PolicySkill : public Skill {
+ public:
+  void bind(const Policy* p) { pol_ = p; id = p->id; }
+  void start(const Obs& o) override;
+  Action step(const Obs& o) override;
+  const Policy* policy() const { return pol_; }
+ private:
+  const Policy* pol_ = nullptr;
+  float ok_t_ = 0, progress_ = 0;
+};
+
+// Evaluate an MLP policy: out[n_act] from obs vector x[n_obs]. Returns false on bad shapes.
+bool mlp_eval(const Policy& p, const float* x, float* out);
+// Sequence keyframes at time t: out[n_act].
+void sequence_eval(const Policy& p, float t, float* out);
+// Observation vector (ObsIndex order -> SI units) for a policy.
+void obs_vector(const Policy& p, const Obs& o, float progress, float* x);
+
+constexpr int MAX_PACKAGES = 8;
+
+class Runtime {
+ public:
+  // policies: compiled-in package skills (replace the built-in with the same id).
+  void begin(const StandGeometry& g, const Policy* const* policies = nullptr, size_t n = 0);
+  bool known(uint8_t id) const;
+  bool start(uint8_t id, Obs o);
+  void stop();
+  Action step(Obs o);
+  uint8_t active_id() const { return active_ ? active_id_ : 0; }
+  float t() const { return t_; }
+  uint8_t status() const { return status_; }
+  // Gains of a promoted balance package (NaN entries = keep params); nullptr if none.
+  const float* balance_gains() const;
+  const StandGeometry& geometry() const { return geom_; }
+
+ private:
+  Skill* find(uint8_t id);
+  StandGeometry geom_;
+  GetUp get_up_;
+  RestDown rest_down_;
+  Catch catch_;
+  Turn turn_left_, turn_right_, spin_;
+  DriveStraight drive_;
+  PolicySkill pkg_[MAX_PACKAGES];
+  int n_pkg_ = 0;
+  Skill* active_ = nullptr;
+  uint8_t active_id_ = 0;
+  float t_ = 0;
+  uint8_t status_ = RUNNING;
+};
+
+// Kickstand target when no skill drives it (skill_runtime.StandManager).
+class StandManager {
+ public:
+  explicit StandManager(const StandGeometry* g = nullptr) : geom_(g) {}
+  void set_geometry(const StandGeometry* g) { geom_ = g; }
+  // state: fwp1 RobotState; override_mode: fwp1::StandMode; override_rest 0 = param.
+  float target(uint8_t state, uint8_t override_mode, float override_rest, const Obs& o, float prev);
+  float trim() const { return trim_; }
+ private:
+  const StandGeometry* geom_;
+  float trim_ = 0;
+};
+
+// Slew-limited stand command (deg), shared by the firmware servo driver and tests.
+float approach(float x, float target, float step);
+
+}  // namespace skills

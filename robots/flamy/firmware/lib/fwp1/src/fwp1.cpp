@@ -396,6 +396,98 @@ bool parse_info(const uint8_t* p, size_t len, Info* info) {
   return true;
 }
 
+size_t build_stand(uint8_t* p, uint8_t mode, double angle_cdeg) {
+  p[0] = mode;
+  put_i16(p + 1, clamp_i16(angle_cdeg));
+  return STAND_LEN;
+}
+
+size_t build_skill(uint8_t* p, uint8_t skill_id, uint8_t action, double arg) {
+  p[0] = skill_id;
+  p[1] = action;
+  put_i16(p + 2, clamp_i16(arg));
+  return SKILL_LEN;
+}
+
+bool parse_stand(const uint8_t* p, size_t len, Stand* s) {
+  if (len != STAND_LEN) return false;
+  s->mode = p[0];
+  s->angle_cdeg = get_i16(p + 1);
+  return true;
+}
+
+bool parse_skill(const uint8_t* p, size_t len, Skill* s) {
+  if (len != SKILL_LEN) return false;
+  s->skill_id = p[0];
+  s->action = p[1];
+  s->arg = get_i16(p + 2);
+  return true;
+}
+
+static double clamp1(double x) { return x < -1.0 ? -1.0 : (x > 1.0 ? 1.0 : x); }
+
+size_t build_imu(uint8_t* p, const Imu& m) {
+  put_u32(p, m.t_ms);
+  put_i16(p + 4, clamp_i16(m.ax * 1000.0));
+  put_i16(p + 6, clamp_i16(m.ay * 1000.0));
+  put_i16(p + 8, clamp_i16(m.az * 1000.0));
+  put_i16(p + 10, clamp_i16(m.gx * 10.0));
+  put_i16(p + 12, clamp_i16(m.gy * 10.0));
+  put_i16(p + 14, clamp_i16(m.gz * 10.0));
+  put_i16(p + 16, clamp_i16(m.pitch * 100.0));
+  put_i16(p + 18, clamp_i16(m.roll * 100.0));
+  // Python: max(0, min(255, int(round(trust * 255))))
+  double t = nearbyint(m.accel_trust * 255.0);
+  if (t != t || t < 0) t = 0;
+  if (t > 255) t = 255;
+  p[20] = (uint8_t)t;
+  return IMU_LEN;
+}
+
+bool parse_imu(const uint8_t* p, size_t len, Imu* m) {
+  if (len != IMU_LEN) return false;
+  m->t_ms = get_u32(p);
+  m->ax = get_i16(p + 4) / 1000.0;
+  m->ay = get_i16(p + 6) / 1000.0;
+  m->az = get_i16(p + 8) / 1000.0;
+  m->gx = get_i16(p + 10) / 10.0;
+  m->gy = get_i16(p + 12) / 10.0;
+  m->gz = get_i16(p + 14) / 10.0;
+  m->pitch = get_i16(p + 16) / 100.0;
+  m->roll = get_i16(p + 18) / 100.0;
+  m->accel_trust = p[20] / 255.0;
+  return true;
+}
+
+size_t build_actuators(uint8_t* p, const Actuators& a) {
+  put_u32(p, a.t_ms);
+  put_i16(p + 4, clamp_i16(a.thrust_l * 1000.0));
+  put_i16(p + 6, clamp_i16(a.thrust_r * 1000.0));
+  put_i16(p + 8, clamp_i16(clamp1(a.duty_l) * 1000.0));
+  put_i16(p + 10, clamp_i16(clamp1(a.duty_r) * 1000.0));
+  put_i16(p + 12, clamp_i16(a.stand_deg * 100.0));
+  put_i16(p + 14, clamp_i16(a.stand_cmd_deg * 100.0));
+  p[16] = a.phase;
+  p[17] = a.skill_id;
+  put_u16(p + 18, clamp_u16(a.skill_t_ms));
+  return ACTUATORS_LEN;
+}
+
+bool parse_actuators(const uint8_t* p, size_t len, Actuators* a) {
+  if (len != ACTUATORS_LEN) return false;
+  a->t_ms = get_u32(p);
+  a->thrust_l = get_i16(p + 4) / 1000.0;
+  a->thrust_r = get_i16(p + 6) / 1000.0;
+  a->duty_l = get_i16(p + 8) / 1000.0;
+  a->duty_r = get_i16(p + 10) / 1000.0;
+  a->stand_deg = get_i16(p + 12) / 100.0;
+  a->stand_cmd_deg = get_i16(p + 14) / 100.0;
+  a->phase = p[16];
+  a->skill_id = p[17];
+  a->skill_t_ms = get_u16(p + 18);
+  return true;
+}
+
 bool parse_ack(const uint8_t* p, size_t len, Ack* a) {
   if (len != ACK_LEN) return false;
   a->acked_type = p[0];

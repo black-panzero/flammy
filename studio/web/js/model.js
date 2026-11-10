@@ -24,6 +24,94 @@ export const tele = {
 };
 export function now() { return (performance.now() - tele.t0) / 1000; }
 
+// IMU / ACTUATORS (docs/FLAMY_SKILLS_PLAN.md §3.2, §3.5): own time base, 20 s at up to 50 Hz.
+const NI = 1000;
+export const imu = {
+  t: new Ring(NI), ax: new Ring(NI), ay: new Ring(NI), az: new Ring(NI), gx: new Ring(NI), gy: new Ring(NI), gz: new Ring(NI),
+  pitch: new Ring(NI), roll: new Ring(NI), trust: new Ring(NI),
+  thrustL: new Ring(NI), thrustR: new Ring(NI), actT: new Ring(NI),
+  latest: null, act: null, version: 0, actVersion: 0,
+};
+const IMU_RINGS = ['t', 'ax', 'ay', 'az', 'gx', 'gy', 'gz', 'pitch', 'roll', 'trust', 'thrustL', 'thrustR', 'actT'];
+const num = (...vs) => { for (const v of vs) if (v != null && Number.isFinite(Number(v))) return Number(v); return null; };
+// The server relays these scaled to SI-ish units (§3.5); raw FWP1 integers are tolerated too.
+const unscale = (v, lim, k) => (v == null ? null : Math.abs(v) > lim ? v / k : v);
+export function normImu(m) {
+  const g = (k) => unscale(num(m[k], m[k + '_g']), 16, 1000);              // mg -> g
+  const r = (k) => unscale(num(m[k], m[k + '_dps']), 2500, 10);             // 0.1 °/s -> °/s
+  const a = (k) => unscale(num(m[k], m[k + '_deg']), 400, 100);             // 0.01° -> °
+  const tr = num(m.accel_trust);
+  return { t_ms: num(m.t_ms), ax: g('ax'), ay: g('ay'), az: g('az'), gx: r('gx'), gy: r('gy'), gz: r('gz'),
+    pitch: a('pitch'), roll: a('roll'), trust: tr == null ? null : tr > 1 ? tr / 255 : tr };
+}
+export const PHASES = ['none', 'detect', 'stand_push', 'swing_up', 'catch', 'balance', 'lower', 'settle'];
+export const SKILL_IDS = { balance: 1, get_up: 2, rest_down: 3, turn_left: 4, turn_right: 5, spin_in_place: 6, drive_straight: 7 };
+const SKILL_NAMES = Object.fromEntries(Object.entries(SKILL_IDS).map(([k, v]) => [v, k]));
+export function normAct(m) {
+  const th = (k) => unscale(num(m[k], m[k + '_m_s2']), 200, 1000);          // mm/s² -> m/s²
+  const du = (k) => unscale(num(m[k]), 1.5, 1000);                          // ‰ -> −1…1
+  const st = (deg, cdeg) => num(m[deg]) ?? unscale(num(m[cdeg]), 360, 100); // stand_deg, else stand_cdeg (° per §3.5, or cdeg)
+  let phase = m.phase;
+  if (typeof phase === 'string') phase = Math.max(0, PHASES.indexOf(phase));
+  const sid = num(m.skill_id) ?? (typeof m.skill === 'string' ? SKILL_IDS[m.skill] ?? null : num(m.skill));
+  return { t_ms: num(m.t_ms), thrust_l: th('thrust_l'), thrust_r: th('thrust_r'), duty_l: du('duty_l'), duty_r: du('duty_r'),
+    stand: st('stand_deg', 'stand_cdeg'), stand_cmd: st('stand_cmd_deg', 'stand_cmd_cdeg'), phase: Number(phase) || 0,
+    skill_id: sid || 0, skill: (typeof m.skill === 'string' ? m.skill : SKILL_NAMES[sid]) || null, skill_t_ms: num(m.skill_t_ms) };
+}
+
+// How the robot got upright (or lay down): phase marks of the current / last get-up and rest-down.
+//   {kind: 'getup'|'rest', start (s, model clock), wall (unix s), marks: {phase: s}, end, ok, tries}
+const recovery = { cur: null, lastGetup: null, lastRest: null };
+store.set('recovery', { cur: null, lastGetup: null, lastRest: null });
+function recBegin(kind) {
+  const t = now();
+  recovery.cur = { kind, start: t, wall: Date.now() / 1000, marks: {}, end: null, ok: null };
+  if (kind === 'getup') recovery.lastGetup = recovery.cur; else recovery.lastRest = recovery.cur;
+}
+function recEnd(ok) {
+  if (!recovery.cur) return;
+  recovery.cur.end = now(); recovery.cur.ok = ok;
+  recovery.cur = null;
+}
+function recPublish() { store.set('recovery', { cur: recovery.cur, lastGetup: recovery.lastGetup && { ...recovery.lastGetup, marks: { ...recovery.lastGetup.marks } }, lastRest: recovery.lastRest && { ...recovery.lastRest, marks: { ...recovery.lastRest.marks } } }); }
+let recState = null, recPhase = 0;
+function recOnState(name) {
+  if (name === recState) return;
+  const prev = recState; recState = name;
+  if (name === 'getting_up' && recovery.cur?.kind !== 'getup') recBegin('getup');
+  else if (name === 'lowering' && recovery.cur?.kind !== 'rest') recBegin('rest');
+  else if (recovery.cur?.kind === 'getup' && prev === 'getting_up') recEnd(name === 'balancing' || name === 'armed_wait');
+  else if (recovery.cur?.kind === 'rest' && prev === 'lowering') recEnd(name === 'resting');
+  recPublish();
+}
+function recOnPhase(p) {
+  if (p === recPhase) return;
+  recPhase = p;
+  if (p >= 1 && p <= 5 && recovery.cur?.kind !== 'getup' && p !== 5) recBegin('getup');
+  if ((p === 6 || p === 7) && recovery.cur?.kind !== 'rest') recBegin('rest');
+  if (recovery.cur && p) { recovery.cur.marks[p] ??= now(); }
+  if (recovery.cur?.kind === 'getup' && p === 5) recovery.cur.marks[5] ??= now();
+  recPublish();
+}
+
+// Training arena (§3.5): the scene once per run, frames at ≤ 30 Hz, episodes folded from the frames.
+export const arena = { scene: null, latest: null, version: 0, episodes: [], cur: null, trace: [], sceneVersion: 0 };
+function onArenaFrame(m) {
+  const ep = Number(m.episode ?? 0), r = Number(m.reward ?? 0), t = Number(m.t ?? 0);
+  if (!arena.cur || arena.cur.episode !== ep) {
+    if (arena.cur) { arena.cur.done = true; arena.episodes.push(arena.cur); if (arena.episodes.length > 400) arena.episodes.splice(0, 100); }
+    arena.cur = { episode: ep, ret: r, t0: t, t1: t, steps: 0, phase: m.phase ?? null, wall: Date.now() / 1000, terrain: m.terrain, success: null };
+    arena.trace = [];
+  }
+  const c = arena.cur;
+  c.ret = r; c.t1 = t; c.steps++; c.phase = m.phase ?? c.phase;
+  if (m.success != null) c.success = !!m.success;
+  if (Array.isArray(m.agents) && m.agents.length) c.agents = m.agents.length;
+  arena.trace.push([t - c.t0, r]); if (arena.trace.length > 2000) arena.trace.splice(0, 500);
+  arena.latest = m; arena.version++;
+}
+export function resetArena() { arena.latest = null; arena.episodes = []; arena.cur = null; arena.trace = []; arena.version++; }
+
 export const logs = { items: [], version: 0, max: 20000 };
 const LEVELS = ['debug', 'info', 'warn', 'error'];
 export function normLevel(l) {
@@ -69,6 +157,11 @@ store.on('robotId', (id) => {
   tele.trailX.length = 0; tele.trailY.length = 0;
   if (st) { tele.trailX.push(...st.trailX); tele.trailY.push(...st.trailY); }
   tele.latest = st?.latest || null; tele.joints = st?.joints || null;
+  for (const k of IMU_RINGS) imu[k].clear();
+  imu.latest = null; imu.act = null; imu.version++; imu.actVersion++;
+  recovery.cur = recovery.lastGetup = recovery.lastRest = null; recState = null; recPhase = 0; recPublish();
+  arena.scene = null; arena.sceneVersion++; resetArena();
+  store.set('skills', null); store.set('arena', null); store.set('hasImu', false); store.set('hasAct', false);
   tele.version++; tele.jointsVersion++;
   lastRobotKey = '';
   if (st?.params) { store.set('params', st.params); store.set('saved', st.saved); } else resetParams();
@@ -135,6 +228,37 @@ export function handle(msg) {
       tele.jointsVersion++;
       break;
     case 'state': onState(msg); break;
+    case 'imu': {
+      if (msg.robot && msg.robot !== activeId()) break;
+      const v = normImu(msg), t = now();
+      imu.t.push(t);
+      for (const k of ['ax', 'ay', 'az', 'gx', 'gy', 'gz', 'pitch', 'roll', 'trust']) imu[k].push(v[k] ?? NaN);
+      imu.latest = v; imu.version++;
+      if (!store.get('hasImu')) store.set('hasImu', true);
+      break;
+    }
+    case 'actuators': {
+      if (msg.robot && msg.robot !== activeId()) break;
+      const v = normAct(msg);
+      imu.actT.push(now()); imu.thrustL.push(v.thrust_l ?? NaN); imu.thrustR.push(v.thrust_r ?? NaN);
+      imu.act = v; imu.actVersion++;
+      recOnPhase(v.phase);
+      if (!store.get('hasAct')) store.set('hasAct', true);
+      break;
+    }
+    case 'skills': {
+      const list = Array.isArray(msg.skills) ? msg.skills : [];
+      store.set('skills', {
+        robot: msg.robot || activeId(),
+        installed: msg.installed || list.filter(k => (k.status || 'promoted') === 'promoted'),
+        candidates: msg.candidates || list.filter(k => k.status === 'candidate'),
+        t: Date.now() / 1000,
+      });
+      break;
+    }
+    case 'arena': store.set('arena', { ...(store.get('arena') || {}), ...msg }); break;
+    case 'arena_scene': arena.scene = msg; arena.sceneVersion++; store.set('arenaScene', arena.sceneVersion); break;
+    case 'arena_frame': onArenaFrame(msg); break;
     case 'link': store.set('link', msg); break;
     case 'info': store.set('info', msg); break;
     case 'param': {
@@ -211,6 +335,7 @@ function onState(s) {
     tele.trailX.push(x); tele.trailY.push(y);
     if (tele.trailX.length > 3000) { tele.trailX.splice(0, 500); tele.trailY.splice(0, 500); }
   }
+  recOnState(s.state_name);
   tele.rxTimes.push(t); while (tele.rxTimes.length && tele.rxTimes[0] < t - 1) tele.rxTimes.shift();
   s._target = target;
   tele.latest = s; tele.version++;

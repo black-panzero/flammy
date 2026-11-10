@@ -129,6 +129,14 @@ final class AppModel {
                 self.studio.send(["type": "param", "id": id, "name": ParamSpec.byID[id]?.name ?? "p\(id)", "value": value])
             case .log(let level, let text):
                 self.studio.send(["type": "log", "level": level, "text": text, "source": "robot", "t": Date().timeIntervalSince1970])
+            case .imu(let m):   // STUDIO_API.md `imu` (same fields as protocol.to_dict)
+                self.studio.send(["type": "imu", "t_ms": m.tMs, "ax": m.ax, "ay": m.ay, "az": m.az, "gx": m.gx, "gy": m.gy,
+                                  "gz": m.gz, "pitch": m.pitch, "roll": m.roll, "accel_trust": m.accelTrust])
+            case .actuators(let a):
+                self.studio.send(["type": "actuators", "t_ms": a.tMs, "thrust_l": a.thrustL, "thrust_r": a.thrustR,
+                                  "duty_l": a.dutyL, "duty_r": a.dutyR, "stand_deg": a.standDeg,
+                                  "stand_cmd_deg": a.standCmdDeg, "phase": a.phase, "phase_name": a.phaseName,
+                                  "skill_id": a.skillID, "skill": a.skillName, "skill_t_ms": a.skillTMs])
             default: break
             }
         }
@@ -187,6 +195,18 @@ final class AppModel {
             if let id, let value = c.double("value") { link.setParam(id, Float(value)) }
         case "param_save":
             link.saveParams()
+        case "stand":   // STUDIO_API.md: mode stow/deploy/auto, angle_deg = rest angle from the ground
+            let modes: [String: FWP1.StandMode] = ["stow": .stow, "deploy": .deploy, "auto": .auto]
+            if let mode = c.string("mode").flatMap({ modes[$0] }) {
+                _ = link.sendMessage(.standCommand(mode, restDeg: c.double("angle_deg") ?? 0))
+            }
+        case "skill":   // skill name, action start/stop, arg in deg (turns) or m (drive_straight)
+            let ids = FWP1.skillNames.filter { $0.value != "none" && $0.value != "catch" }
+            if let name = c.string("skill"), let id = ids.first(where: { $0.value == name })?.key {
+                let arg = c.double("arg") ?? 0
+                let wire = name == "drive_straight" ? arg * 1000 : (name.hasPrefix("turn") || name == "spin_in_place" ? arg * 100 : arg)
+                _ = link.sendMessage(.skillCommand(id: id, start: c.string("action") != "stop", arg: wire))
+            }
         case "mission":
             if c.string("action") == "abort" { brain.stopEverything(reason: "Stopped from Studio") }
             else if let text = c.string("text") { brain.hear(text) }

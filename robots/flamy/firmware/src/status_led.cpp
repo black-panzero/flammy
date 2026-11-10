@@ -60,6 +60,9 @@ void StatusLed::update(uint8_t state, uint8_t faults, uint32_t now) {
       case ST_ESTOP:       r = 120; g = 0; b = 0;  pat = 0; break;
       case ST_WHEELS_TEST: r = 0;  g = 0;  b = 80; pat = 1; break;
       case ST_CALIBRATING: r = 60; g = 0;  b = 60; pat = 2; break;
+      case ST_GETTING_UP:  r = 0;  g = 60; b = 20; pat = 2; break;  // green blink
+      case ST_LOWERING:    r = 40; g = 20; b = 0;  pat = 2; break;
+      case ST_RESTING:     r = 30; g = 15; b = 0;  pat = 1; break;  // like idle
     }
     if ((faults & F_LOW_BATT) && state != ST_ESTOP) { r = 90; g = 60; b = 0; pat = 2; }
   }

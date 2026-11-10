@@ -108,9 +108,11 @@ void service_dumps() {
   }
 }
 
+// Motors may be running (balancing or a get-up / rest-down skill): no flash writes.
 bool robot_balancing() {
   SupLock l;
-  return g_sup.state() == ST_BALANCING;
+  const uint8_t st = g_sup.state();
+  return st == ST_BALANCING || st == ST_GETTING_UP || st == ST_LOWERING;
 }
 
 void handle_frame(const uint8_t* buf, size_t n, ReplyTo to, uint32_t now) {
@@ -220,6 +222,49 @@ void send_state(uint32_t now) {
   build_state(p, s);
   size_t n = make(f, T_STATE, p, STATE_LEN);
   send_all(f, n, now);
+
+  Imu m;
+  m.t_ms = t.t_ms;
+  m.ax = t.ax;
+  m.ay = t.ay;
+  m.az = t.az;
+  m.gx = t.gx;
+  m.gy = t.gy;
+  m.gz = t.gz;
+  m.pitch = t.pitch_deg;
+  m.roll = t.roll_deg;
+  m.accel_trust = t.accel_trust;
+  uint8_t pi[IMU_LEN];
+  build_imu(pi, m);
+  n = make(f, T_IMU, pi, IMU_LEN);
+  send_all(f, n, now);
+
+  Actuators a;
+  a.t_ms = t.t_ms;
+  a.thrust_l = t.thrust_l;
+  a.thrust_r = t.thrust_r;
+  a.duty_l = t.duty_l;
+  a.duty_r = t.duty_r;
+  a.stand_deg = t.stand_deg;
+  a.stand_cmd_deg = t.stand_cmd_deg;
+  a.phase = t.phase;
+  a.skill_id = t.skill_id;
+  a.skill_t_ms = t.skill_t_ms;
+  uint8_t pa[ACTUATORS_LEN];
+  build_actuators(pa, a);
+  n = make(f, T_ACTUATORS, pa, ACTUATORS_LEN);
+  send_all(f, n, now);
+}
+
+// JOINTS (manifest joints: [stand_joint]) at <= 20 Hz, estimated stand angle in rad.
+void send_joints(uint32_t now) {
+  if (PIN_STAND < 0) return;
+  const Telemetry t = telemetry_read();
+  const double rad = t.stand_deg * 0.017453292519943295;
+  uint8_t p[1 + 2], f[MAX_FRAME];
+  size_t pl = build_joints(p, &rad, 1);
+  size_t n = make(f, T_JOINTS, p, pl);
+  send_all(f, n, now);
 }
 
 void drain_logs(uint32_t now) {
@@ -244,14 +289,16 @@ void watch_supervisor() {
   static uint32_t seen = 0;
   const char* ev;
   uint32_t n;
+  int level;
   {
     SupLock l;
     n = g_sup.event_counter();
     ev = g_sup.last_event();  // points to a string literal: safe after unlock
+    level = g_sup.last_event_level();
   }
   if (n != seen) {
     seen = n;
-    log_post(LOG_INFO, "%s", ev);
+    log_post(level >= safety::EVENT_WARN ? LOG_WARN : LOG_INFO, "%s", ev);
   }
 }
 
@@ -263,7 +310,8 @@ void stall_watchdog(uint32_t now) {
   static uint32_t last_tick = 0;
   static bool tripped = false;
   const Telemetry t = telemetry_read();
-  const bool moving = t.state == ST_BALANCING || t.state == ST_WHEELS_TEST;
+  const bool moving = t.state == ST_BALANCING || t.state == ST_WHEELS_TEST ||
+                      t.state == ST_GETTING_UP || t.state == ST_LOWERING;
   if (t.tick != last_tick || !moving) {
     last_tick = t.tick;
     g_wd_last_change = now;
@@ -321,7 +369,7 @@ void comms_task(void*) {
   link_udp::begin(g_device_name);
 
   uint8_t buf[MAX_FRAME + 8];
-  uint32_t next_telem = 0, next_batt = 0, next_led = 0;
+  uint32_t next_telem = 0, next_batt = 0, next_led = 0, next_joints = 0;
   for (;;) {
     const uint32_t now = millis();
     size_t n;
@@ -343,6 +391,10 @@ void comms_task(void*) {
       const float hz = g_params.get(params::TELEM_HZ);
       next_telem = now + (uint32_t)(1000.0f / (hz > 0 ? hz : 50.0f));
       send_state(now);
+    }
+    if ((int32_t)(now - next_joints) >= 0) {
+      next_joints = now + 50;
+      send_joints(now);
     }
     if ((int32_t)(now - next_batt) >= 0) {
       next_batt = now + 100;

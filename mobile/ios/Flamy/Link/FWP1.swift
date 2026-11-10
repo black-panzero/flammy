@@ -19,8 +19,10 @@ enum FWP1 {
     enum MessageType: UInt8, Sendable, CaseIterable {
         case heartbeat = 0x01, hello = 0x02
         case drive = 0x10, estop = 0x11, arm = 0x12, mode = 0x13, claim = 0x14, drive3 = 0x15
+        case stand = 0x16, skill = 0x17
         case paramSet = 0x20, paramGet = 0x21, paramSave = 0x22, wifiSet = 0x23, emoteLED = 0x24
         case state = 0x80, param = 0x81, info = 0x82, log = 0x83, ack = 0x84, joints = 0x85
+        case imu = 0x86, actuators = 0x87
 
         /// Snake-case name used by the Python reference and the Studio JSON API.
         var wireName: String {
@@ -44,6 +46,10 @@ enum FWP1 {
             case .log: "log"
             case .ack: "ack"
             case .joints: "joints"
+            case .stand: "stand"
+            case .skill: "skill"
+            case .imu: "imu"
+            case .actuators: "actuators"
             }
         }
     }

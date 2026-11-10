@@ -31,7 +31,7 @@ static bool load() {
 static void test_vectors_file_loads(void) {
   TEST_ASSERT_TRUE_MESSAGE(load(), "cannot read/parse protocol/test_vectors.json");
   TEST_ASSERT_EQUAL_STRING("FWP1", g_root["protocol"].str.c_str());
-  TEST_ASSERT_TRUE(g_root["vectors"].arr.size() >= 20);
+  TEST_ASSERT_TRUE(g_root["vectors"].arr.size() >= 25);
 }
 
 static void test_crc_check_value(void) {
@@ -155,6 +155,26 @@ static size_t build_from_decoded(const mj::Value& v, uint8_t* p, std::string& wh
       return build_info(p, board, motor, (uint8_t)d["caps"].num, d["fw"].str.c_str(), d["name"].str.c_str());
     }
     case T_LOG: return build_log(p, (uint8_t)d["level"].num, d["text"].str.c_str());
+    case T_STAND: return build_stand(p, (uint8_t)d["mode"].num, d["angle_cdeg"].num);
+    case T_SKILL: return build_skill(p, (uint8_t)d["skill_id"].num, (uint8_t)d["action"].num, d["arg"].num);
+    case T_IMU: {
+      Imu m;
+      m.t_ms = (uint32_t)d["t_ms"].num;
+      m.ax = d["ax"].num; m.ay = d["ay"].num; m.az = d["az"].num;
+      m.gx = d["gx"].num; m.gy = d["gy"].num; m.gz = d["gz"].num;
+      m.pitch = d["pitch"].num; m.roll = d["roll"].num; m.accel_trust = d["accel_trust"].num;
+      return build_imu(p, m);
+    }
+    case T_ACTUATORS: {
+      Actuators a;
+      a.t_ms = (uint32_t)d["t_ms"].num;
+      a.thrust_l = d["thrust_l"].num; a.thrust_r = d["thrust_r"].num;
+      a.duty_l = d["duty_l"].num; a.duty_r = d["duty_r"].num;
+      a.stand_deg = d["stand_deg"].num; a.stand_cmd_deg = d["stand_cmd_deg"].num;
+      a.phase = (uint8_t)d["phase"].num; a.skill_id = (uint8_t)d["skill_id"].num;
+      a.skill_t_ms = d["skill_t_ms"].num;
+      return build_actuators(p, a);
+    }
     case T_ACK:
       return build_ack(p, (uint8_t)d["acked_type"].num, (uint8_t)d["acked_seq"].num, (uint8_t)d["status"].num);
   }
@@ -292,6 +312,42 @@ static void test_every_vector_decodes(void) {
         TEST_ASSERT_EQUAL_INT((int)d["level"].num, f.payload[0]);
         std::string text((const char*)f.payload + 1, f.len - 1);
         TEST_ASSERT_EQUAL_STRING(d["text"].str.c_str(), text.c_str());
+      } break;
+      case T_STAND: {
+        Stand st;
+        TEST_ASSERT_TRUE(parse_stand(f.payload, f.len, &st));
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["mode"].num, st.mode, nm);
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["angle_cdeg"].num, st.angle_cdeg, nm);
+        TEST_ASSERT_FALSE(parse_stand(f.payload, f.len - 1, &st));
+      } break;
+      case T_SKILL: {
+        Skill sk;
+        TEST_ASSERT_TRUE(parse_skill(f.payload, f.len, &sk));
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["skill_id"].num, sk.skill_id, nm);
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["action"].num, sk.action, nm);
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["arg"].num, sk.arg, nm);
+      } break;
+      case T_IMU: {
+        Imu m;
+        TEST_ASSERT_TRUE(parse_imu(f.payload, f.len, &m));
+        TEST_ASSERT_EQUAL_INT_MESSAGE((long long)d["t_ms"].num, m.t_ms, nm);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["ax"].num, m.ax);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["az"].num, m.az);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["gy"].num, m.gy);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["pitch"].num, m.pitch);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["roll"].num, m.roll);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["accel_trust"].num, m.accel_trust);
+      } break;
+      case T_ACTUATORS: {
+        Actuators a;
+        TEST_ASSERT_TRUE(parse_actuators(f.payload, f.len, &a));
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["thrust_l"].num, a.thrust_l);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["duty_l"].num, a.duty_l);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["stand_deg"].num, a.stand_deg);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["stand_cmd_deg"].num, a.stand_cmd_deg);
+        TEST_ASSERT_EQUAL_INT((int)d["phase"].num, a.phase);
+        TEST_ASSERT_EQUAL_INT((int)d["skill_id"].num, a.skill_id);
+        TEST_ASSERT_FLOAT_WITHIN(1e-9, d["skill_t_ms"].num, a.skill_t_ms);
       } break;
       case T_ACK: {
         Ack a;

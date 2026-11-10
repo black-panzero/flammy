@@ -327,6 +327,118 @@
           -0.5
         ]
       }
+    },
+    {
+      "name": "stand_deploy",
+      "type": 22,
+      "seq": 15,
+      "src": 2,
+      "payload_hex": "019411",
+      "frame_hex": "f101160f0203019411e6cd",
+      "decoded": {
+        "type": "stand",
+        "seq": 15,
+        "src": 2,
+        "mode": 1,
+        "mode_name": "deploy",
+        "angle_cdeg": 4500
+      }
+    },
+    {
+      "name": "skill_turn_left",
+      "type": 23,
+      "seq": 16,
+      "src": 1,
+      "payload_hex": "0401d8dc",
+      "frame_hex": "f101171001040401d8dc2534",
+      "decoded": {
+        "type": "skill",
+        "seq": 16,
+        "src": 1,
+        "skill_id": 4,
+        "skill": "turn_left",
+        "action": 1,
+        "arg": -9000
+      }
+    },
+    {
+      "name": "imu",
+      "type": 134,
+      "seq": 206,
+      "src": 3,
+      "payload_hex": "44e2010038fd0f00c102f4ff9bfe040053ee9600c8",
+      "frame_hex": "f10186ce031544e2010038fd0f00c102f4ff9bfe040053ee9600c8d44f",
+      "decoded": {
+        "type": "imu",
+        "seq": 206,
+        "src": 3,
+        "t_ms": 123460,
+        "ax": -0.712,
+        "ay": 0.015,
+        "az": 0.705,
+        "gx": -1.2,
+        "gy": -35.7,
+        "gz": 0.4,
+        "pitch": -45.25,
+        "roll": 1.5,
+        "accel_trust": 0.7843137254901961
+      }
+    },
+    {
+      "name": "actuators",
+      "type": 135,
+      "seq": 207,
+      "src": 3,
+      "payload_hex": "49e201003cf6e204b3fef4016a18b5ff02024605",
+      "frame_hex": "f10187cf031449e201003cf6e204b3fef4016a18b5ff02024605506d",
+      "decoded": {
+        "type": "actuators",
+        "seq": 207,
+        "src": 3,
+        "t_ms": 123465,
+        "thrust_l": -2.5,
+        "thrust_r": 1.25,
+        "duty_l": -0.333,
+        "duty_r": 0.5,
+        "stand_deg": 62.5,
+        "stand_cmd_deg": -0.75,
+        "phase": 2,
+        "skill_id": 2,
+        "skill_t_ms": 1350,
+        "phase_name": "stand_push",
+        "skill": "get_up"
+      }
+    },
+    {
+      "name": "state_resting",
+      "type": 128,
+      "seq": 208,
+      "src": 4,
+      "payload_hex": "6300000012cb000000000000000000000000000000000000e02e0a0000000000008813",
+      "frame_hex": "f10180d004236300000012cb000000000000000000000000000000000000e02e0a000000000000881353da",
+      "decoded": {
+        "type": "state",
+        "seq": 208,
+        "src": 4,
+        "t_ms": 99,
+        "pitch_deg": -135.5,
+        "pitch_rate_dps": 0.0,
+        "yaw_rate_dps": 0.0,
+        "v_left": 0,
+        "v_right": 0,
+        "x_mm": 0,
+        "y_mm": 0,
+        "heading_deg": 0.0,
+        "vbat_mv": 12000,
+        "state": 10,
+        "faults": 0,
+        "owner": 0,
+        "cmd_v": 0,
+        "cmd_w": 0,
+        "loop_us": 5000,
+        "state_name": "resting",
+        "fault_names": []
+      }
     }
   ]
 }

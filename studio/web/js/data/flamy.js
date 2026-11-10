@@ -28,6 +28,13 @@ export const PARAMS = [
   [25, 'deadband_dc', 0.06, 0, 0.5, 'duty', 'hardware', 'DC deadband', 0.005],
   [14, 'comp_alpha', 0.9938, 0.5, 0.999, '', 'filters', 'Gyro weight α', 0.001],
   [20, 'telem_hz', 50, 5, 100, 'Hz', 'filters', 'Telemetry rate', 1],
+  // kickstand + get-up (docs/FLAMY_SKILLS_PLAN.md §3.2)
+  [26, 'stand_rest_deg', 45, 1, 60, '°', 'stand', 'Rest angle (from ground)', 1],
+  [27, 'stand_auto', 1, 0, 1, '', 'stand', 'Catch falls with the stand', 1],
+  [28, 'getup_enable', 1, 0, 1, '', 'stand', 'Get up on arm', 1],
+  [29, 'stand_speed_dps', 180, 10, 600, '°/s', 'stand', 'Stand servo speed', 5],
+  [30, 'getup_max_tries', 3, 1, 10, '', 'stand', 'Get-up tries', 1],
+  [31, 'stand_trim_deg', 0, -10, 10, '°', 'stand', 'Stand trim', 0.1],
 ].map(([id, name, def, min, max, unit, group, label, step]) => ({ id, name, default: def, min, max, unit, group, label, step }));
 
 export const PARAM_BY_NAME = Object.fromEntries(PARAMS.map(p => [p.name, p]));
@@ -40,9 +47,10 @@ export const GROUPS = [
   { id: 'limits', name: 'Limits', note: 'Safety envelope enforced by firmware.' },
   { id: 'hardware', name: 'Hardware', note: 'Geometry and drive configuration.' },
   { id: 'filters', name: 'Filters', note: 'IMU fusion and telemetry.' },
+  { id: 'stand', name: 'Stand & get-up', note: 'Rear kickstand servo: catches falls, holds the rest angle, pushes Flamy back up.' },
 ];
 
-export const STATES = ['boot', 'idle', 'armed_wait', 'balancing', 'fallen', 'estop', 'wheels_test', 'calibrating', 'active'];
+export const STATES = ['boot', 'idle', 'armed_wait', 'balancing', 'fallen', 'estop', 'wheels_test', 'calibrating', 'active', 'getting_up', 'resting', 'lowering'];
 export const STATE_UI = {
   boot: { label: 'Booting', tone: '' },
   idle: { label: 'Idle', tone: '' },
@@ -53,7 +61,12 @@ export const STATE_UI = {
   wheels_test: { label: 'Wheels test', tone: 'warn' },
   calibrating: { label: 'Calibrating IMU', tone: 'warn' },
   active: { label: 'Active', tone: 'ok' },  // armed and moving (rover, crab)
+  getting_up: { label: 'Getting up', tone: 'warn' },
+  resting: { label: 'Resting on stand', tone: '' },
+  lowering: { label: 'Lowering', tone: 'warn' },
 };
+/** States in which the motors are live (top bar, Overview, palette). */
+export const ARMED_STATES = ['balancing', 'armed_wait', 'wheels_test', 'active', 'calibrating', 'getting_up'];
 
 export const FLAMY = {
   id: 'flamy', name: 'Flamy', kind: 'two_wheel_balancer', version: '0.1.0', status: 'active',

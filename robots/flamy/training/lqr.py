@@ -82,7 +82,8 @@ def linearize(phone_delta_g=0.0, mjcf=MJCF):
     # sagittal reduction. tangent-space state: [dq (nv), dqdot (nv)]; free joint dq: 0..2 pos, 3..5 rot
     idx = [4, nv + 4, nv + 0, nv + 6, nv + 7]          # pitch, pitch rate, vx, wl, wr
     Ar = Ad[np.ix_(idx, idx)]
-    Br = Bd[idx].sum(axis=1, keepdims=True)              # common wheel speed command (rad/s)
+    wheels = [m.actuator(n).id for n in ("left_motor", "right_motor")]   # not the stand servo
+    Br = Bd[idx][:, wheels].sum(axis=1, keepdims=True)   # common wheel speed command (rad/s)
     return Ar, Br, m
 
 

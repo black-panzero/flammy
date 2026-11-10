@@ -15,8 +15,14 @@
 #include "controller.h"
 #include "fwp1.h"
 #include "imu_mpu6050.h"
+#include "motor_math.h"
 #include "motors.h"
 #include "shared.h"
+#include "skills.h"
+#include "skills_generated.h"
+#include "stand_servo.h"
+
+#define GENERATED_POLICIES_PTR (skills::N_GENERATED_POLICIES ? skills::GENERATED_POLICIES : nullptr)
 
 namespace {
 
@@ -27,6 +33,11 @@ control::BalanceController g_ctrl;
 Motors* g_motors = nullptr;
 bool g_calib_running = false;
 float g_new_bias[3] = {0, 0, 0};
+skills::Runtime g_skills;
+skills::StandManager g_stand_mgr;
+StandServo g_stand;
+
+bool skill_known(uint8_t id) { return g_skills.known(id); }
 
 inline float P(uint8_t id) { return g_params.get(id); }
 
@@ -55,6 +66,9 @@ safety::Config safety_from_params() {
   c.max_accel_mm_s2 = P(params::MAX_ACCEL_MM_S2);
   c.vbat_low_mv = P(params::VBAT_LOW_MV);
   c.pitch_trim_deg = P(params::PITCH_TRIM_DEG);
+  c.stand_auto = g_params.flag(params::STAND_AUTO) && g_stand.present();
+  c.getup_enable = g_params.flag(params::GETUP_ENABLE) && g_stand.present();
+  c.getup_max_tries = (int)(P(params::GETUP_MAX_TRIES) + 0.5f);
   return c;
 }
 
@@ -91,8 +105,14 @@ uint8_t control_begin() {
     log_post(fwp1::LOG_ERROR, "motor backend init failed");
   }
   g_motors->enable(false);
+  g_skills.begin(skills::StandGeometry(), GENERATED_POLICIES_PTR, skills::N_GENERATED_POLICIES);
+  g_stand_mgr.set_geometry(&g_skills.geometry());
+  if (g_stand.begin(PIN_STAND)) log_post(fwp1::LOG_INFO, "kickstand servo on GPIO %d", PIN_STAND);
+  else log_post(fwp1::LOG_WARN, "no kickstand servo (PIN_STAND %d): falls go to FALLEN", PIN_STAND);
   return faults;
 }
+
+void control_attach_supervisor() { g_sup.set_skill_known(skill_known); }
 
 bool control_has_encoders() { return g_motors && g_motors->has_encoders(); }
 
@@ -110,6 +130,9 @@ void control_task(void*) {
   bool odo_init = false;
   bool imu_ok = g_imu.ok();
   imu_math::Body body = {0, 0, 1, 0, 0, 0};
+  uint32_t run_epoch = 0;
+  uint8_t run_req = 0;
+  float direct_v = 0, prev_l = 0, prev_r = 0;
 
   for (;;) {
     vTaskDelayUntil(&last_wake, period);
@@ -137,8 +160,10 @@ void control_task(void*) {
     tin.imu_ok = imu_ok;
     tin.vbat_mv = g_vbat_mv;
     tin.motor_ok = g_motor_ok;
-    uint8_t state, faults, owner;
-    float cmd_v, cmd_w;
+    uint8_t state, faults, owner, skill_req, stand_override;
+    float cmd_v, cmd_w, stand_rest_override;
+    int16_t skill_arg;
+    uint32_t skill_epoch;
     bool reset_req, calibrating;
     {
       SupLock l;
@@ -151,6 +176,11 @@ void control_task(void*) {
       cmd_w = g_sup.cmd_w();
       reset_req = g_sup.take_reset_request();
       calibrating = g_sup.calibration_requested();
+      skill_req = g_sup.skill_request();
+      skill_arg = g_sup.skill_arg();
+      skill_epoch = g_sup.skill_epoch();
+      stand_override = g_sup.stand_override();
+      stand_rest_override = g_sup.stand_rest_override_deg();
     }
 
     // 3. Gyro calibration (motors are off in CALIBRATING)
@@ -176,12 +206,61 @@ void control_task(void*) {
       g_calib_running = false;
     }
 
-    // 4. Drive
+    // 4. Skills (lib/skills, = robots/flamy/sim/flamy_sim.py _control) + drive
     const MotorConfig mc = motor_from_params();
     float vl_meas = 0, vr_meas = 0;
     g_motors->get_speeds(mc, &vl_meas, &vr_meas);
-    if (state == fwp1::ST_BALANCING) {
+    skills::Obs obs;
+    obs.pitch = pitch;
+    obs.pitch_rate = pitch_rate;
+    obs.yaw_rate = yaw_rate;
+    obs.v_wheel = 0.5f * (vl_meas + vr_meas);
+    obs.stand = g_stand.estimate_deg();
+    obs.stand_cmd = g_stand.command_deg();
+    obs.rest_deg = P(params::STAND_REST_DEG);
+    obs.pitch_trim = P(params::PITCH_TRIM_DEG);
+    obs.fall_angle = P(params::FALL_ANGLE_DEG);
+    obs.stand_speed = P(params::STAND_SPEED_DPS);
+    obs.accel_x = body.ax;
+    obs.accel_z = body.az;
+    obs.arg = skill_arg;
+    obs.dt = dt;
+    if (skill_req != run_req || skill_epoch != run_epoch) {
+      run_req = skill_req;
+      run_epoch = skill_epoch;
+      if (skill_req == fwp1::SK_NONE || skill_req == fwp1::SK_BALANCE) g_skills.stop();
+      else g_skills.start(skill_req, obs);
+    }
+    bool have_act = false;
+    skills::Action act;
+    if (g_skills.active_id()) {
+      act = g_skills.step(obs);
+      have_act = true;
+      if (act.status != skills::RUNNING) {
+        SupLock l;
+        g_sup.skill_finished(skill_req, act.status == skills::DONE);
+        state = g_sup.state();
+      }
+    }
+    const uint8_t phase =
+        have_act ? act.phase : (state == fwp1::ST_BALANCING ? fwp1::PH_BALANCE : fwp1::PH_NONE);
+    const bool skill_state = state == fwp1::ST_GETTING_UP || state == fwp1::ST_LOWERING;
+    float out_l = 0, out_r = 0, a_out = 0;
+    bool on = false;
+    if (state == fwp1::ST_BALANCING || (skill_state && have_act && act.wheels == skills::W_BALANCE)) {
       if (reset_req) g_ctrl.reset(0.0f);
+      else if (have_act && act.reset_balance) g_ctrl.reset(0.5f * (vl_meas + vr_meas));  // wheels take over
+      control::Gains g = gains_from_params();
+      if (have_act && act.speed_limit > g.max_speed_mm_s) g.max_speed_mm_s = act.speed_limit;
+      const float* bg = state == fwp1::ST_BALANCING ? g_skills.balance_gains() : nullptr;
+      if (bg) {  // promoted balance skill (kind gains); NaN = keep the param
+        if (bg[0] == bg[0]) g.kp_pitch = bg[0];
+        if (bg[1] == bg[1]) g.ki_pitch = bg[1];
+        if (bg[2] == bg[2]) g.kd_pitch = bg[2];
+        if (bg[3] == bg[3]) g.kp_speed = bg[3];
+        if (bg[4] == bg[4]) g.ki_speed = bg[4];
+      }
+      if (have_act) g.pitch_trim_deg += act.trim;
       control::Input in;
       in.pitch_deg = pitch;
       in.pitch_rate_dps = pitch_rate;
@@ -189,18 +268,74 @@ void control_task(void*) {
       in.v_meas_mm_s = 0.5f * (vl_meas + vr_meas);
       in.cmd_v_mm_s = cmd_v;
       in.cmd_w_mrad_s = cmd_w;
-      const control::Output o = g_ctrl.step(gains_from_params(), in, dt);
-      g_motors->enable(true);
-      g_motors->set_wheels(mc, o.v_left_mm_s, o.v_right_mm_s, o.a_cmd, dt);
+      if (have_act && state == fwp1::ST_BALANCING) {  // motion skill drives the setpoint
+        in.cmd_v_mm_s = act.cmd_v;
+        in.cmd_w_mrad_s = act.cmd_w;
+      } else if (have_act) {
+        in.cmd_v_mm_s = 0;
+        in.cmd_w_mrad_s = act.cmd_w;
+      }
+      const control::Output o = g_ctrl.step(g, in, dt);
+      out_l = o.v_left_mm_s;
+      out_r = o.v_right_mm_s;
+      a_out = o.a_cmd;
+      on = true;
+    } else if (skill_state && have_act &&
+               (act.wheels == skills::W_HOLD || act.wheels == skills::W_ACCEL || act.wheels == skills::W_SPEED)) {
+      const float vmax = act.speed_limit > 0 ? act.speed_limit : P(params::MAX_SPEED_MM_S);
+      if (act.wheels == skills::W_HOLD) direct_v = 0;
+      else if (act.wheels == skills::W_ACCEL) direct_v = control::clampf(direct_v + act.accel * 1000.0f * dt, -vmax, vmax);
+      else direct_v = control::clampf(act.speed, -vmax, vmax);
+      const float dv = act.cmd_w * 0.001f * P(params::TRACK_MM) * 0.5f;
+      out_l = direct_v - dv;
+      out_r = direct_v + dv;
+      a_out = act.wheels == skills::W_ACCEL ? act.accel : 0.0f;
+      g_ctrl.reset(0.0f);
+      on = true;
     } else if (state == fwp1::ST_WHEELS_TEST) {
       // Open loop on a stand: wheel speeds straight from the (ramped) DRIVE.
       const float dv = cmd_w * 0.001f * P(params::TRACK_MM) * 0.5f;
-      g_motors->enable(true);
-      g_motors->set_wheels(mc, cmd_v - dv, cmd_v + dv, 0.0f, dt);
+      out_l = cmd_v - dv;
+      out_r = cmd_v + dv;
       g_ctrl.reset(0.0f);
+      on = true;
     } else {
-      g_motors->enable(false);
       g_ctrl.reset(0.0f);
+    }
+    if (!(have_act && (act.wheels == skills::W_ACCEL || act.wheels == skills::W_SPEED ||
+                       act.wheels == skills::W_HOLD)))
+      direct_v = 0;
+    g_motors->enable(on);
+    if (on) g_motors->set_wheels(mc, out_l, out_r, a_out, dt);
+    float thrust_l = 0, thrust_r = 0, duty_l = 0, duty_r = 0;
+    if (on) {
+      thrust_l = (out_l - prev_l) / dt / 1000.0f;
+      thrust_r = (out_r - prev_r) / dt / 1000.0f;
+#if defined(FLAMY_MOTOR_DC)
+      duty_l = motor_math::dc_duty(a_out, out_l, mc.kp_motor_dc, mc.deadband_dc, DC_V_FULL_MM_S);
+      duty_r = motor_math::dc_duty(a_out, out_r, mc.kp_motor_dc, mc.deadband_dc, DC_V_FULL_MM_S);
+#else
+      const float vmax = P(params::MAX_SPEED_MM_S);
+      duty_l = control::clampf(out_l / vmax, -1, 1);
+      duty_r = control::clampf(out_r / vmax, -1, 1);
+#endif
+      prev_l = out_l;
+      prev_r = out_r;
+    } else {
+      prev_l = prev_r = 0;
+    }
+
+    // 4b. Kickstand servo
+    {
+      float tgt, rate;
+      if (have_act && act.has_stand) {
+        tgt = act.stand;
+        rate = act.stand_rate > 0 ? act.stand_rate : P(params::STAND_SPEED_DPS);
+      } else {
+        tgt = g_stand_mgr.target(state, stand_override, stand_rest_override, obs, g_stand.command_deg());
+        rate = state == fwp1::ST_ESTOP ? skills::STAND_FAST_DPS : P(params::STAND_SPEED_DPS);
+      }
+      g_stand.update(tgt, rate, P(params::STAND_TRIM_DEG), dt);
     }
 
     // 5. Odometry: wheel travel for distance, gyro for heading.
@@ -241,6 +376,23 @@ void control_task(void*) {
     t.loop_us = loop_us;
     t.loop_max_us = loop_max;
     t.tick = ++tick;
+    t.ax = body.ax;
+    t.ay = body.ay;
+    t.az = body.az;
+    t.gx = body.gx;
+    t.gy = body.gy;
+    t.gz = body.gz;
+    t.roll_deg = atan2f(body.ay, body.az) * imu_math::RAD2DEG;
+    t.accel_trust = g_filter.accel_trust_last();
+    t.thrust_l = thrust_l;
+    t.thrust_r = thrust_r;
+    t.duty_l = duty_l;
+    t.duty_r = duty_r;
+    t.stand_deg = g_stand.estimate_deg();
+    t.stand_cmd_deg = g_stand.command_deg();
+    t.phase = phase;
+    t.skill_id = g_skills.active_id();
+    t.skill_t_ms = (uint32_t)(g_skills.t() * 1000.0f);
     telemetry_publish(t);
 
     if (wdt) esp_task_wdt_reset();

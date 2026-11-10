@@ -7,6 +7,7 @@ No GPU / OpenGL needed.
     freecadcmd robots/flamy/cad/build_flamy.py    # first: writes build/parts/*.stl (scratch, ~2 MB)
     python3 robots/flamy/cad/render.py            # all views -> cad/renders/*.png (~40 s per view)
     python3 robots/flamy/cad/render.py front34    # one view
+    python3 robots/flamy/cad/render.py stand_side stand_front34 stand_resting   # posed on the kickstand
 """
 import json
 import os
@@ -115,11 +116,37 @@ def raster(P2, Z, w, h, want_bary=True):
     return depth, fid, bary
 
 
-def load_scene(explode=0.0):
+def rot_y_back(pts, ang, centre):
+    """Rotate points (..., 3) about an axis parallel to y through centre so +z tips toward -x by ang (rad)."""
+    c, s = np.cos(ang), np.sin(ang)
+    d = pts - centre
+    x = d[..., 0] * c - d[..., 2] * s
+    z = d[..., 0] * s + d[..., 2] * c
+    return np.stack([x + centre[0], d[..., 1] + centre[1], z + centre[2]], -1)
+
+
+def stand_pose(alpha_deg):
+    """(q_deg, lean_back_deg) for resting on the deployed stand at alpha_deg from the ground (CAD table)."""
+    mp = json.load(open(os.path.join(HERE, "mass_properties.json")))
+    tab = mp["stand"]["kinematics"]
+    a = np.array([r["alpha_deg"] for r in tab]); q = np.array([r["q_deg"] for r in tab])
+    return float(np.interp(alpha_deg, a, q)), 90.0 - alpha_deg
+
+
+def load_scene(explode=0.0, pose=None):
+    """pose = dict(q_deg=stand joint angle, back_deg=body lean back about the axle) or None (as built)."""
     man = json.load(open(os.path.join(HERE, "build", "parts.json")))
+    mp = json.load(open(os.path.join(HERE, "mass_properties.json")))
+    sp = mp.get("joints", {}).get("stand_joint")
+    pivot = np.array(sp["xyz_m"]) * 1000.0 if sp else np.zeros(3)
     T, Cc, Sp = [], [], []
     for p in man:
         t = read_stl(os.path.join(HERE, "build", "parts", p["file"]))
+        if pose:
+            if p["link"] == "stand" and pose.get("q_deg"):
+                t = rot_y_back(t, np.radians(pose["q_deg"]), pivot)
+            if pose.get("back_deg"):
+                t = rot_y_back(t, np.radians(pose["back_deg"]), np.zeros(3))
         if explode:
             t = t + np.asarray(p["explode"], float) * explode
         T.append(t)
@@ -132,7 +159,12 @@ def load_scene(explode=0.0):
 
 
 def render(view, explode=0.0, fname=None):
-    tris, cols, spec = load_scene(explode)
+    pose = None
+    if "rest_alpha" in view:
+        q, back = stand_pose(view["rest_alpha"]); pose = dict(q_deg=q, back_deg=back)
+    elif "q_deg" in view:
+        pose = dict(q_deg=view["q_deg"], back_deg=view.get("back_deg", 0.0))
+    tris, cols, spec = load_scene(explode, pose)
     lo, hi = tris.reshape(-1, 3).min(0), tris.reshape(-1, 3).max(0)
     floor_z = -45.0 + (-40.0 if explode else 0.0) * 0  # wheel contact plane
     ctr = (lo + hi) / 2
@@ -258,6 +290,11 @@ VIEWS = {
     "top": dict(name="top", az=-25, el=58, dist=1050),
     "rear34": dict(name="rear34", az=215, el=18, dist=1080),
     "exploded": dict(name="exploded", az=35, el=12, dist=1650, explode=1.0),
+    # kickstand: resting on the deployed stand (alpha = body axis to ground), and the get-up end pose
+    "stand_side": dict(name="stand_side", az=90, el=4, dist=1250, rest_alpha=45.0),
+    "stand_front34": dict(name="stand_front34", az=40, el=16, dist=1250, rest_alpha=45.0),
+    "stand_resting": dict(name="stand_resting", az=225, el=20, dist=1250, rest_alpha=20.0),
+    "stand_getup": dict(name="stand_getup", az=120, el=10, dist=1250, rest_alpha=84.0),
 }
 
 if __name__ == "__main__":

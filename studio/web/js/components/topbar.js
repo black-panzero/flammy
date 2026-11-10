@@ -154,7 +154,7 @@ export function topbar({ openPalette, cycleTheme, go }) {
     batt.className = 'metric-inline' + (tone ? ' tone-' + tone : '');
     replace(batt, batteryGlyph(pct, tone), h('span.num', `${(mv / 1000).toFixed(2)} V`), h('span.faint.num', `${pct}%`));
     // arm + estop
-    const armed = !['idle', 'estop', 'boot', 'calibrating'].includes(s.state_name);
+    const armed = !['idle', 'estop', 'boot', 'calibrating', 'resting', 'lowering'].includes(s.state_name);
     armSw.setAttribute('aria-checked', String(armed));
     setText(armSw.querySelector('.lbl'), armed ? 'Armed' : 'Arm');
     estop.classList.toggle('is-latched', s.state_name === 'estop');

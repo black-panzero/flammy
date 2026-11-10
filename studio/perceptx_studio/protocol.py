@@ -22,19 +22,32 @@ SRC_PHONE, SRC_STUDIO, SRC_ROBOT, SRC_SIM, SRC_GAMEPAD = 1, 2, 3, 4, 5
 HEARTBEAT, HELLO = 0x01, 0x02
 DRIVE, ESTOP, ARM, MODE, CLAIM = 0x10, 0x11, 0x12, 0x13, 0x14
 DRIVE3 = 0x15  # holonomic: vx, vy, w (crab walks sideways)
+STAND, SKILL = 0x16, 0x17  # kickstand servo command, skill start/stop (Flamy)
 PARAM_SET, PARAM_GET, PARAM_SAVE, WIFI_SET, EMOTE_LED = 0x20, 0x21, 0x22, 0x23, 0x24
 STATE, PARAM, INFO, LOG, ACK = 0x80, 0x81, 0x82, 0x83, 0x84
-JOINTS = 0x85  # joint angles for visualisation (rover bogies, crab legs)
+JOINTS = 0x85  # joint angles for visualisation (rover bogies, crab legs, Flamy stand)
+IMU, ACTUATORS = 0x86, 0x87  # raw IMU + fused attitude; wheel thrust/duty, stand, skill phase (at telem_hz)
 
 TYPE_NAMES = {
     HEARTBEAT: "heartbeat", HELLO: "hello", DRIVE: "drive", ESTOP: "estop", ARM: "arm",
     MODE: "mode", CLAIM: "claim", DRIVE3: "drive3", PARAM_SET: "param_set", PARAM_GET: "param_get",
     PARAM_SAVE: "param_save", WIFI_SET: "wifi_set", EMOTE_LED: "emote_led",
     STATE: "state", PARAM: "param", INFO: "info", LOG: "log", ACK: "ack", JOINTS: "joints",
+    STAND: "stand", SKILL: "skill", IMU: "imu", ACTUATORS: "actuators",
 }
 
-STATES = ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating", "active"]
+STATES = ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating", "active",
+          "getting_up", "resting", "lowering"]
 # state 8 "active": armed and driving/walking, for robots that do not balance (rover, crab)
+# 9 getting_up (get_up skill running), 10 resting (on the kickstand), 11 lowering (rest_down / catch in progress)
+STAND_MODES = ["stow", "deploy", "auto"]
+# ACTUATORS.phase: how the robot is getting up / lying down
+PHASES = ["none", "detect", "stand_push", "swing_up", "catch", "balance", "lower", "settle"]
+# skill ids (SKILL, ACTUATORS.skill_id); ids >= 32 are robot-package custom skills (robots/<id>/skills/)
+SKILLS = {0: "none", 1: "balance", 2: "get_up", 3: "rest_down", 4: "turn_left", 5: "turn_right",
+          6: "spin_in_place", 7: "drive_straight", 8: "catch"}
+SKILL_IDS = {v: k for k, v in SKILLS.items()}
+ACK_UNKNOWN_SKILL = 4
 MODES = ["idle", "balance", "wheels_test", "calibrate_imu"]
 FAULTS = {0x01: "imu", 0x02: "low_batt", 0x04: "cmd_timeout", 0x08: "tilt", 0x10: "motor", 0x20: "brownout"}
 BOARDS = {0: "ESP32", 1: "ESP32-S2", 2: "ESP32-S3", 3: "ESP32-C3", 4: "ESP32-C6", 255: "sim"}
@@ -67,11 +80,21 @@ PARAMS: Dict[int, Tuple[str, float, float, float]] = {
     23: ("max_turn_mrad_s", 3000, 100, 10000),
     24: ("kp_motor_dc", 0.8, 0, 10),
     25: ("deadband_dc", 0.06, 0, 0.5),
+    26: ("stand_rest_deg", 45, 1, 60),
+    27: ("stand_auto", 1, 0, 1),
+    28: ("getup_enable", 1, 0, 1),
+    29: ("stand_speed_dps", 120, 10, 600),
+    30: ("getup_max_tries", 3, 1, 10),
+    31: ("stand_trim_deg", 0, -20, 20),
 }
 PARAM_IDS = {v[0]: k for k, v in PARAMS.items()}
 
 STATE_FMT = "<IhhhhhiihHBBBhhH"  # 35 bytes
 assert struct.calcsize(STATE_FMT) == 35
+IMU_FMT = "<IhhhhhhhhB"  # 21 bytes
+assert struct.calcsize(IMU_FMT) == 21
+ACTUATORS_FMT = "<IhhhhhhBBH"  # 20 bytes
+assert struct.calcsize(ACTUATORS_FMT) == 20
 
 
 def crc16(data: bytes) -> int:
@@ -143,6 +166,12 @@ def wifi_set(ssid: str, password: str) -> bytes:
     s, p = ssid.encode(), password.encode()
     return bytes([len(s)]) + s + bytes([len(p)]) + p
 def emote_led(r: int, g: int, b: int, pattern: int) -> bytes: return bytes([r, g, b, pattern])
+def stand(mode_: int, angle_cdeg: float = 0) -> bytes:
+    """STAND: mode 0 stow, 1 deploy, 2 auto; angle_cdeg = rest angle from the ground (100-6000, 0 = param)."""
+    return struct.pack("<Bh", mode_ & 0xFF, _clamp_i16(angle_cdeg))
+def skill(skill_id: int, action: int, arg: float = 0) -> bytes:
+    """SKILL: action 0 stop, 1 start; arg is skill-specific (turn angle in cdeg, ...)."""
+    return struct.pack("<BBh", skill_id & 0xFF, action & 0xFF, _clamp_i16(arg))
 
 
 # ---------- payload builders (robot -> client) ----------
@@ -182,6 +211,61 @@ class State:
                      f[9], f[10], f[11], f[12], f[13], f[14], f[15])
 
 
+@dataclass
+class Imu:
+    """IMU payload in engineering units: accel g, gyro deg/s, pitch/roll deg, accel_trust 0..1."""
+    t_ms: int = 0
+    ax: float = 0.0
+    ay: float = 0.0
+    az: float = 0.0
+    gx: float = 0.0
+    gy: float = 0.0
+    gz: float = 0.0
+    pitch: float = 0.0
+    roll: float = 0.0
+    accel_trust: float = 0.0
+
+    def pack(self) -> bytes:
+        return struct.pack(IMU_FMT, self.t_ms & 0xFFFFFFFF, _clamp_i16(self.ax * 1000), _clamp_i16(self.ay * 1000),
+                           _clamp_i16(self.az * 1000), _clamp_i16(self.gx * 10), _clamp_i16(self.gy * 10),
+                           _clamp_i16(self.gz * 10), _clamp_i16(self.pitch * 100), _clamp_i16(self.roll * 100),
+                           max(0, min(255, int(round(self.accel_trust * 255)))))
+
+    @staticmethod
+    def unpack(p: bytes) -> "Imu":
+        f = struct.unpack(IMU_FMT, p)
+        return Imu(f[0], f[1] / 1000, f[2] / 1000, f[3] / 1000, f[4] / 10, f[5] / 10, f[6] / 10, f[7] / 100,
+                   f[8] / 100, f[9] / 255)
+
+
+@dataclass
+class Actuators:
+    """ACTUATORS payload in engineering units: thrust m/s², duty -1..1, stand deg, skill time ms."""
+    t_ms: int = 0
+    thrust_l: float = 0.0
+    thrust_r: float = 0.0
+    duty_l: float = 0.0
+    duty_r: float = 0.0
+    stand_deg: float = 0.0
+    stand_cmd_deg: float = 0.0
+    phase: int = 0
+    skill_id: int = 0
+    skill_t_ms: int = 0
+
+    def pack(self) -> bytes:
+        return struct.pack(ACTUATORS_FMT, self.t_ms & 0xFFFFFFFF, _clamp_i16(self.thrust_l * 1000),
+                           _clamp_i16(self.thrust_r * 1000), _clamp_i16(max(-1.0, min(1.0, self.duty_l)) * 1000),
+                           _clamp_i16(max(-1.0, min(1.0, self.duty_r)) * 1000), _clamp_i16(self.stand_deg * 100),
+                           _clamp_i16(self.stand_cmd_deg * 100), self.phase & 0xFF, self.skill_id & 0xFF,
+                           max(0, min(65535, int(self.skill_t_ms))))
+
+    @staticmethod
+    def unpack(p: bytes) -> "Actuators":
+        f = struct.unpack(ACTUATORS_FMT, p)
+        return Actuators(f[0], f[1] / 1000, f[2] / 1000, f[3] / 1000, f[4] / 1000, f[5] / 100, f[6] / 100,
+                         f[7], f[8], f[9])
+
+
 def info(board: int, motor: int, caps: int, fw: str, name: str) -> bytes:
     return bytes([VERSION, board, motor, caps]) + _name16(fw) + _name16(name)
 def param(pid: int, value: float) -> bytes: return struct.pack("<Bf", pid, value)
@@ -218,6 +302,19 @@ def to_dict(fr: Frame) -> Dict[str, Any]:
     elif t == JOINTS:
         n = p[0]
         d.update(count=n, angles_rad=[round(v / 1000, 3) for v in struct.unpack_from("<%dh" % n, p, 1)])
+    elif t == IMU:
+        d.update(asdict(Imu.unpack(p)))
+    elif t == ACTUATORS:
+        a = Actuators.unpack(p)
+        d.update(asdict(a))
+        d["phase_name"] = PHASES[a.phase] if a.phase < len(PHASES) else "unknown"
+        d["skill"] = SKILLS.get(a.skill_id, f"skill{a.skill_id}")
+    elif t == STAND:
+        m, ang = struct.unpack("<Bh", p)
+        d.update(mode=m, mode_name=STAND_MODES[m] if m < len(STAND_MODES) else "unknown", angle_cdeg=ang)
+    elif t == SKILL:
+        sid, act, arg = struct.unpack("<BBh", p)
+        d.update(skill_id=sid, skill=SKILLS.get(sid, f"skill{sid}"), action=act, arg=arg)
     elif t == DRIVE:
         v, w, ttl = struct.unpack("<hhH", p)
         d.update(v_mm_s=v, w_mrad_s=w, ttl_ms=ttl)
@@ -268,6 +365,15 @@ def _vectors() -> Dict[str, Any]:
         ("ack", ACK, ack(PARAM_SAVE, 11, 0), 204, SRC_ROBOT),
         ("drive3_crab_walk", DRIVE3, drive3(0, 120, -250, 300), 14, SRC_PHONE),
         ("joints_rover", JOINTS, joints([0.12, -0.08, 0.031, -0.5]), 205, SRC_SIM),
+        ("stand_deploy", STAND, stand(1, 4500), 15, SRC_STUDIO),
+        ("skill_turn_left", SKILL, skill(4, 1, -9000), 16, SRC_PHONE),
+        ("imu", IMU, Imu(t_ms=123460, ax=-0.712, ay=0.015, az=0.705, gx=-1.2, gy=-35.7, gz=0.4, pitch=-45.25,
+                         roll=1.5, accel_trust=200 / 255).pack(), 206, SRC_ROBOT),
+        ("actuators", ACTUATORS, Actuators(t_ms=123465, thrust_l=-2.5, thrust_r=1.25, duty_l=-0.333, duty_r=0.5,
+                                           stand_deg=62.5, stand_cmd_deg=-0.75, phase=2, skill_id=2,
+                                           skill_t_ms=1350).pack(), 207, SRC_ROBOT),
+        ("state_resting", STATE, State(t_ms=99, pitch_deg=-135.5, state=10, vbat_mv=12000, loop_us=5000).pack(),
+         208, SRC_SIM),
     ]
     out = []
     for name, t, p, seq, src in cases:

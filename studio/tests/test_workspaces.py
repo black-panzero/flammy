@@ -117,7 +117,7 @@ class WorkspaceDescriptorTest(unittest.TestCase):
             self.assertEqual(set(card), CARD_KEYS)
             self.assertIn("front34", card["render_url"])
         flamy = self.ws["flamy"].descriptor("sim", (True, None))
-        self.assertEqual(len(flamy["params_schema"]), 25)
+        self.assertEqual(len(flamy["params_schema"]), 31)  # FWP1 1-25 + kickstand 26-31
         self.assertEqual((flamy["firmware"]["project_exists"], flamy["firmware"]["status"]), (True, "ready"))
         self.assertIn("esp32s3", flamy["firmware"]["envs"])  # parsed from platformio.ini
         self.assertIsInstance(flamy["firmware"]["pio_available"], bool)
@@ -125,12 +125,12 @@ class WorkspaceDescriptorTest(unittest.TestCase):
         crab = self.ws["crab"].descriptor("offline", (True, None))
         self.assertTrue(crab["holonomic"])
         self.assertEqual(len(crab["joints"]), 18)
-        self.assertEqual(crab["firmware"]["status"], "planned")
+        self.assertEqual((crab["firmware"]["project_exists"], crab["firmware"]["status"]), (True, "ready"))
         self.assertEqual(crab["firmware"]["envs"], ["crab_esp32s3"])
         self.assertIn("ramp", crab["sim"]["terrains"])
         rover = self.ws["rover"].descriptor("offline", (True, None))
         self.assertIn("step", rover["sim"]["terrains"])
-        self.assertEqual(rover["firmware"]["status"], "planned")
+        self.assertEqual((rover["firmware"]["project_exists"], rover["firmware"]["status"]), (True, "ready"))
 
     def test_setup_persistence(self) -> None:
         w = self.ws["crab"]

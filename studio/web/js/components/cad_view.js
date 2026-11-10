@@ -21,12 +21,7 @@ import { store } from '../store.js';
 import { onFrame, reducedMotion } from '../frame.js';
 import { tele } from '../model.js';
 import { loadRobotModel } from '../cad/urdf.js';
-
-let threeP = null;
-const loadThree = () => threeP ||= Promise.all([
-  import('../../vendor/three/three.module.min.js'),
-  import('../../vendor/three/OrbitControls.js'),
-]).then(([T, O]) => ({ T, OrbitControls: O.OrbitControls })).catch((e) => { threeP = null; throw e; });
+import { loadThree, makeCache, buildRobot, poseJoints, lowestZ } from '../cad/robot3d.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const STALE_MS = 1500;
@@ -38,67 +33,6 @@ const VIEWS = [      // camera direction in the robot frame (x forward, y left, 
   ['top', 'Top', [-0.02, 0, 1]],
 ];
 const AUTO_KEY = 'perceptx.cad.autorotate';
-
-// ---------------------------------------------------------------- geometry helpers (CPU, cached per URL)
-const prep = new Map();   // positions array -> {normals, samples}
-
-/** Smooth normals across edges flatter than `deg`, hard edges elsewhere (STL has no normals worth using).
- *  Corners at the same position (quantised to 0.05 mm) are chained through an Int32Array; no per-vertex objects. */
-function creasedNormals(pos, deg = 32) {
-  const nf = pos.length / 9, nc = nf * 3, fn = new Float32Array(nf * 3), cosC = Math.cos(deg * D2R);
-  for (let f = 0; f < nf; f++) {
-    const o = f * 9;
-    const ax = pos[o + 3] - pos[o], ay = pos[o + 4] - pos[o + 1], az = pos[o + 5] - pos[o + 2];
-    const bx = pos[o + 6] - pos[o], by = pos[o + 7] - pos[o + 1], bz = pos[o + 8] - pos[o + 2];
-    const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
-    const l = Math.hypot(x, y, z) || 1; fn[f * 3] = x / l; fn[f * 3 + 1] = y / l; fn[f * 3 + 2] = z / l;
-  }
-  const q = (v) => Math.max(0, Math.min(65535, Math.round(v * 2e4) + 32768));
-  const head = new Map(), next = new Int32Array(nc).fill(-1), keyOf = new Float64Array(nc);
-  for (let c = 0; c < nc; c++) {
-    const k = q(pos[c * 3]) * 4294967296 + q(pos[c * 3 + 1]) * 65536 + q(pos[c * 3 + 2]);
-    keyOf[c] = k;
-    const h0 = head.get(k);
-    if (h0 !== undefined) next[c] = h0;
-    head.set(k, c);
-  }
-  const out = new Float32Array(pos.length);
-  for (let c = 0; c < nc; c++) {
-    const f = (c / 3) | 0, fx = fn[f * 3], fy = fn[f * 3 + 1], fz = fn[f * 3 + 2];
-    let x = 0, y = 0, z = 0;
-    for (let d = head.get(keyOf[c]); d !== undefined && d >= 0; d = next[d]) {
-      const g = (d / 3) | 0, gx = fn[g * 3], gy = fn[g * 3 + 1], gz = fn[g * 3 + 2];
-      if (fx * gx + fy * gy + fz * gz >= cosC) { x += gx; y += gy; z += gz; }
-    }
-    const l = Math.hypot(x, y, z);
-    if (l > 1e-9) { out[c * 3] = x / l; out[c * 3 + 1] = y / l; out[c * 3 + 2] = z / l; }
-    else { out[c * 3] = fx; out[c * 3 + 1] = fy; out[c * 3 + 2] = fz; }
-  }
-  return out;
-}
-
-/** A few hundred vertices per mesh (strided + axis extremes) to find the posed model's lowest point. */
-function samplePoints(pos, max = 360) {
-  const n = pos.length / 3, stride = Math.max(1, Math.floor(n / max)), pts = [];
-  const ext = new Array(6).fill(0);
-  for (let i = 0; i < n; i++) {
-    for (let a = 0; a < 3; a++) {
-      if (pos[i * 3 + a] < pos[ext[a * 2] * 3 + a]) ext[a * 2] = i;
-      if (pos[i * 3 + a] > pos[ext[a * 2 + 1] * 3 + a]) ext[a * 2 + 1] = i;
-    }
-    if (i % stride === 0) pts.push(i);
-  }
-  const idx = [...new Set([...pts, ...ext])];
-  const out = new Float32Array(idx.length * 3);
-  idx.forEach((i, k) => { out[k * 3] = pos[i * 3]; out[k * 3 + 1] = pos[i * 3 + 1]; out[k * 3 + 2] = pos[i * 3 + 2]; });
-  return out;
-}
-
-function prepared(pos) {
-  let p = prep.get(pos);
-  if (!p) { p = { normals: creasedNormals(pos), samples: samplePoints(pos), edges: null }; prep.set(pos, p); }
-  return p;
-}
 
 const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 
@@ -120,7 +54,7 @@ export function cadView(ws) {
   const autoBtn = h('button.btn.btn-sm.btn-icon.btn-quiet.cad-tool', { 'aria-pressed': 'false', title: 'Auto-rotate', 'aria-label': 'Auto-rotate', onclick: () => setAuto(!auto) }, icon('orbit'));
   const resetBtn = h('button.btn.btn-sm.btn-icon.btn-quiet.cad-tool', { title: 'Reset view (double-click)', 'aria-label': 'Reset view', onclick: () => setView('iso') }, icon('reset'));
   const tools = h('div.cad-tools', viewSeg, autoBtn, resetBtn);
-  const hint = h('span.cad-hint', 'Drag to rotate · scroll to zoom · double-click to reset');
+  const hint = h('span.cad-hint', 'Drag or Shift+arrows to rotate · scroll to zoom · double-click to reset');
   const scale = h('span.cad-scale', `Grid ${GRID * 100} cm`);
   const foot = h('div.cad-foot', readout, h('div.cad-foot-r', hint, scale));
   const msg = h('div.cad-msg', { hidden: true });
@@ -194,73 +128,10 @@ export function cadView(ws) {
     // ---- robot: lift (ground contact) > attitude (pitch / roll) > root link > joints ...
     const lift = new T.Group(), attitude = new T.Group();
     lift.add(attitude); scene.add(lift);
-    const mats = new Map(), geoms = new Map(), disposables = [];
-    const edgeMat = new T.LineBasicMaterial({ color: 0x16140f, transparent: true, opacity: 0.16, depthWrite: false });
-    disposables.push(edgeMat);
-    const matFor = (rgba) => {
-      const c = rgba || [0.725, 0.702, 0.659, 1];
-      const k = c.join(',');
-      if (!mats.has(k)) {
-        const luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        const m = new T.MeshStandardMaterial({ roughness: luma < 0.25 ? 0.86 : 0.6, metalness: 0, transparent: c[3] < 1, opacity: c[3] });
-        m.color.setRGB(c[0], c[1], c[2], T.SRGBColorSpace);
-        mats.set(k, m); disposables.push(m);
-      }
-      return mats.get(k);
-    };
-    const geomFor = (url) => {
-      if (geoms.has(url)) return geoms.get(url);
-      const pos = model.meshes.get(url);
-      if (!pos || !pos.length) { geoms.set(url, null); return null; }
-      const p = prepared(pos);
-      const g = new T.BufferGeometry();
-      g.setAttribute('position', new T.BufferAttribute(pos, 3));
-      g.setAttribute('normal', new T.BufferAttribute(p.normals, 3));
-      g.computeBoundingBox(); g.computeBoundingSphere();
-      if (!p.edges) { const e = new T.EdgesGeometry(g, 28); p.edges = e.attributes.position.array; e.dispose(); }
-      const eg = new T.BufferGeometry();
-      eg.setAttribute('position', new T.BufferAttribute(p.edges, 3));
-      const rec = { g, eg, samples: p.samples };
-      geoms.set(url, rec); disposables.push(g, eg);
-      return rec;
-    };
-    const prim = (geo) => {
-      let g;
-      if (geo.type === 'box') g = new T.BoxGeometry(...geo.size);
-      else if (geo.type === 'cylinder') { g = new T.CylinderGeometry(geo.radius, geo.radius, geo.length, 40); g.rotateX(Math.PI / 2); }
-      else if (geo.type === 'sphere') g = new T.SphereGeometry(geo.radius, 24, 16);
-      if (!g) return null;
-      disposables.push(g);
-      const pos = g.attributes.position.array;
-      return { g, eg: null, samples: samplePoints(pos, 80) };
-    };
-    const setOrigin = (obj, o) => { obj.position.set(...o.xyz); obj.rotation.set(o.rpy[0], o.rpy[1], o.rpy[2], 'ZYX'); };
-
-    const linkObj = {}, sampled = [];   // sampled: [{mesh, samples}]
-    for (const [name, L] of Object.entries(model.urdf.links)) {
-      const g = new T.Group(); g.name = name; linkObj[name] = g;
-      for (const v of L.visuals) {
-        const rec = v.geometry.type === 'mesh' ? (v.geometry.url ? geomFor(v.geometry.url) : null) : prim(v.geometry);
-        if (!rec) continue;
-        const mesh = new T.Mesh(rec.g, matFor(v.rgba));
-        setOrigin(mesh, v);
-        if (v.geometry.scale) mesh.scale.set(...v.geometry.scale);
-        mesh.castShadow = true; mesh.receiveShadow = true;
-        if (rec.eg) { const ln = new T.LineSegments(rec.eg, edgeMat); ln.raycast = () => {}; mesh.add(ln); }
-        g.add(mesh);
-        sampled.push({ mesh, samples: rec.samples });
-      }
-    }
-    const joints = new Map();
-    for (const j of model.urdf.joints) {
-      const parent = linkObj[j.parent], child = linkObj[j.child];
-      if (!parent || !child) continue;
-      const frame = new T.Group(); setOrigin(frame, j);
-      const motion = new T.Group();
-      frame.add(motion); motion.add(child); parent.add(frame);
-      joints.set(j.name, { j, frame, motion, axis: new T.Vector3(...j.axis), value: 0, target: 0, wheel: null });
-    }
-    attitude.add(linkObj[model.urdf.root]);
+    const cache = makeCache(T);
+    const disposables = [cache];
+    const { root: rootLink, links: linkObj, joints, sampled } = buildRobot(T, model, cache);
+    attitude.add(rootLink);
     scene.updateMatrixWorld(true);
 
     // wheels: continuous joints not reported by JOINTS whose axis is lateral in the body frame
@@ -429,15 +300,7 @@ export function cadView(ws) {
     const { lift, sampled } = S;
     lift.position.z = 0;
     lift.updateMatrixWorld(true);
-    let min = Infinity;
-    for (const { mesh, samples } of sampled) {
-      const m = mesh.matrixWorld.elements;
-      for (let i = 0; i < samples.length; i += 3) {
-        const x = samples[i], y = samples[i + 1], z = samples[i + 2];
-        const wz = m[2] * x + m[6] * y + m[10] * z + m[14];
-        if (wz < min) min = wz;
-      }
-    }
+    const min = lowestZ(sampled);
     if (Number.isFinite(min)) { lift.position.z = -min; lift.updateMatrixWorld(true); }
   }
 
@@ -530,17 +393,7 @@ export function cadView(ws) {
       if (Math.abs(nv - q.value) > 1e-5) poseChanged = true;
       q.value = nv;
     }
-    for (const q of S.joints.values()) {
-      if (!q.j.mimic) continue;
-      const m = S.joints.get(q.j.mimic.joint);
-      const nv = m ? m.value * (Number.isFinite(q.j.mimic.multiplier) ? q.j.mimic.multiplier : 1) + (Number.isFinite(q.j.mimic.offset) ? q.j.mimic.offset : 0) : 0;
-      if (Math.abs(nv - q.value) > 1e-5) poseChanged = true;
-      q.value = nv;
-    }
-    for (const q of S.joints.values()) {
-      if (q.j.type === 'revolute' || q.j.type === 'continuous') q.motion.quaternion.setFromAxisAngle(q.axis, q.value);
-      else if (q.j.type === 'prismatic') q.motion.position.copy(q.axis).multiplyScalar(q.value);
-    }
+    poseJoints(S.joints);
     const np = lowpass(P.pitch, tgt.pitch, ldt, 0.06), nr = lowpass(P.roll, tgt.roll, ldt, 0.06);
     if (Math.abs(np - P.pitch) + Math.abs(nr - P.roll) > 1e-6) poseChanged = true;
     P.pitch = np; P.roll = nr;
@@ -588,6 +441,8 @@ export function cadView(ws) {
   // ---------------------------------------------------------------- keyboard (focus the view)
   host.addEventListener('keydown', (e) => {
     if (!S || e.metaKey || e.ctrlKey || e.altKey) return;
+    // plain arrows belong to driving (keyboard.js); Shift + arrows orbit the view
+    if (e.key.startsWith('Arrow') && !e.shiftKey) return;
     const c = S.controls, off = S.camera.position.clone().sub(c.target);
     const rotZ = (a) => off.applyAxisAngle(new S.T.Vector3(0, 0, 1), a);
     const tilt = (a) => {
@@ -614,7 +469,7 @@ export function cadView(ws) {
     S.camera.position.copy(c.target).addScaledVector(off.normalize(), d);
     c.update(); S.dirty = true;
   });
-  host.setAttribute('aria-label', `${ws.desc()?.name || id} CAD model, posed from live telemetry. Arrow keys rotate, plus and minus zoom, R resets.`);
+  host.setAttribute('aria-label', `${ws.desc()?.name || id} CAD model, posed from live telemetry. Shift and arrow keys rotate, plus and minus zoom, R resets.`);
 
   // ---------------------------------------------------------------- lifecycle
   const io = new IntersectionObserver(([en]) => { visible = !!en?.isIntersecting; if (visible) { ensure(); if (S) S.dirty = true; } }, { threshold: 0.01 });
@@ -627,7 +482,7 @@ export function cadView(ws) {
     if (rid !== id) { teardown(); }
     else { failed = false; el.classList.remove('is-failed'); ensure(); }
   });
-  const offDesc = store.on('descRev', () => { poster0(); host.setAttribute('aria-label', `${ws.desc()?.name || id} CAD model, posed from live telemetry. Arrow keys rotate, plus and minus zoom, R resets.`); });
+  const offDesc = store.on('descRev', () => { poster0(); host.setAttribute('aria-label', `${ws.desc()?.name || id} CAD model, posed from live telemetry. Shift and arrow keys rotate, plus and minus zoom, R resets.`); });
   const mqReduce = matchMedia('(prefers-reduced-motion: reduce)');
   const onReduce = () => { if (S) S.controls.autoRotate = auto && !mqReduce.matches; };
   mqReduce.addEventListener?.('change', onReduce);

@@ -2,7 +2,7 @@
 // (protocol/STUDIO_API.md) so every screen works without hardware or backend.
 // Physics: planar inverted pendulum on wheels, driven by the exact firmware control law.
 import { PARAMS, FLAMY } from './data/flamy.js';
-import { createRover, createCrab, TOYS } from './demo_toys.js';
+import { createRover, createCrab, TOYS, flamyImu, flamyAct, standFor, restPitchFor, STAND_MAX_DEG, demoSkills, createArena } from './demo_toys.js';
 import { buildDescriptor, cardFrom, DEMO, JOBS, demoJobResult } from './data/workspaces.js';
 
 const G = 9.81, DT = 0.005, D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -50,7 +50,10 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     armed: true, state: 'balancing', mode: 'balance', faults: 0, owner: 2,
     vbat: 11840, tick: 0, tms: 0, fallenAt: 0, waitAt: 0, calibAt: 0, lastLoop: 5000,
     simRunning: true, phoneMass: 174, scenario: 'flat_floor',
+    // kickstand + get-up (docs/FLAMY_SKILLS_PLAN.md §3.3)
+    stand: 0, standCmd: 0, phase: 0, phaseAt: 0, gu: null, low: null, skill: 0, skillAt: 0, skillEnd: 0, kin: null, vbody: 0,
   };
+  P.stand_rest_deg = P.stand_rest_deg ?? 45; P.stand_auto = P.stand_auto ?? 1; P.getup_enable = P.getup_enable ?? 1; P.stand_speed_dps = P.stand_speed_dps ?? 180;
   let timers = [], places = PLACES0.map(p => ({ ...p })), recording = null, jobSeq = 3;
   let mission = null, missionSeq = 3, person = { x: 2.0, y: -0.6, vis: true }, userDriveT = 0;
   const cam = document.createElement('canvas'); cam.width = 640; cam.height = 360;
@@ -74,6 +77,8 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     s.cmdW += Math.max(-0.05, Math.min(0.05, s.tgtW - s.cmdW));
     const vmm = s.v * 1000;
     const motorsOn = s.state === 'balancing';
+    s.stand += Math.max(-P.stand_speed_dps * DT, Math.min(P.stand_speed_dps * DT, s.standCmd - s.stand));
+    if (recoveryStep()) return;
 
     if (s.state === 'wheels_test') {
       s.th += (0 - s.th) * 0.05; s.thd = 0;
@@ -105,6 +110,8 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       s.thd += thdd * DT; s.th += s.thd * DT;
       if (Math.abs(s.th) > 82 * D2R) { s.th = Math.sign(s.th) * 82 * D2R; s.thd = 0; }
     }
+    if (s.skillEnd && s.tms > s.skillEnd) { s.skillEnd = 0; s.skill = 0; s.tgtW = 0; log(1, 'robot', 'turn done'); }
+    if (s.skillEnd) { s.ttl = 300; }
     // yaw
     const track = P.track_mm / 1000;
     let dv = 0;
@@ -119,8 +126,9 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     if (motorsOn && Math.abs(pd) > P.fall_angle_deg) {
       s.state = 'fallen'; s.faults |= 0x08; s.fallenAt = s.tms; s.integ = 0; s.integP = 0;
       log(3, 'robot', `tilt fault: |pitch| ${Math.abs(pd).toFixed(1)}° > fall_angle ${P.fall_angle_deg.toFixed(1)}°`);
+      if (P.stand_auto) { s.standCmd = STAND_MAX_DEG * 0.9; s.kin = { kind: 'catch', from: s.th, t0: s.tms }; log(1, 'robot', 'stand: catch'); }
     }
-    if (s.state === 'fallen' && s.tms - s.fallenAt > 2600) {
+    if (s.state === 'fallen' && !P.stand_auto && s.tms - s.fallenAt > 2600) {
       // someone picks Flamy up
       s.th = 2 * D2R; s.thd = 0; s.v = 0; s.faults &= ~0x08;
       if (s.armed) { s.state = 'armed_wait'; s.waitAt = s.tms; log(1, 'robot', 'held upright, re-arming'); }
@@ -133,6 +141,80 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     s.vbat -= 0.0009 + Math.abs(s.aCmd) * 0.0004;
     if (s.vbat < 10200) s.vbat = 12550; // demo: swap the pack
     s.lastLoop = 5000 + Math.round(noise(14)) + (Math.random() < 0.004 ? 180 : 0);
+  }
+
+  // ---------- kickstand supervisor (kinematic, scripted like the firmware's phases) ----------
+  const PH_GETUP_BACK = [[1, 350], [2, 1100], [3, 550], [4, 400]];
+  const PH_GETUP_FRONT = [[1, 350], [3, 900], [4, 400]];
+  const ease = (k) => k * k * (3 - 2 * k);
+  function setTh(th) { const prev = s.th; s.th = th; s.thd = (th - prev) / DT; }
+  function startGetup() {
+    if (!P.getup_enable) { log(2, 'robot', 'get-up disabled (getup_enable = 0)'); return; }
+    const front = s.th > 0.3;
+    s.gu = { seq: front ? PH_GETUP_FRONT : PH_GETUP_BACK, i: 0, t0: s.tms, from: s.th, front };
+    s.state = 'getting_up'; s.faults = 0; s.armed = true; s.owner = 2; s.kin = null; s.low = null;
+    s.phase = 1; s.phaseAt = s.tms; s.skill = 2; s.skillAt = s.tms;
+    log(1, 'robot', `get-up (${front ? 'face down: wheel swing' : 'from the stand'})`);
+  }
+  function startLowering(armedAfter = false) {
+    s.state = 'lowering'; s.low = { t0: s.tms, from: s.th }; s.phase = 6; s.phaseAt = s.tms; s.skill = 3; s.skillAt = s.tms;
+    s.standCmd = standFor(P.stand_rest_deg); s.tgtV = s.tgtW = 0; s.armed = armedAfter;
+    log(1, 'robot', `rest down onto the stand (${P.stand_rest_deg.toFixed(0)}° from the ground)`);
+  }
+  // returns true when it moved the body itself this tick
+  function recoveryStep() {
+    const rest = restPitchFor(s.kin || s.state === 'lowering' ? Math.max(s.stand, s.standCmd) : s.stand) * D2R;
+    s.aCmd = 0;
+    if (s.state === 'getting_up') {
+      const g = s.gu, ph = g.seq[g.i], el = s.tms - s.phaseAt;
+      const k = Math.min(1, el / (ph ? ph[1] : 1));
+      if (ph) {
+        const p = ph[0];
+        if (p === 1) { s.standCmd = g.front ? 0 : s.stand; setTh(g.from); }
+        else if (p === 2) { s.standCmd = STAND_MAX_DEG; setTh(g.from + (-32 * D2R - g.from) * ease(k)); }
+        else if (p === 3) { const a = g.front ? 78 * D2R : -32 * D2R; setTh(a + ((g.front ? 8 : -6) * D2R - a) * ease(k)); s.aCmd = g.front ? 5.5 : -6.5; s.v = Math.max(-0.25, Math.min(0.25, s.v + s.aCmd * DT * 0.25)); }
+        else if (p === 4) { const a = (g.front ? 8 : -6) * D2R; setTh(a + (1.5 * D2R - a) * ease(k)); s.aCmd = g.front ? -3 : 4; s.v *= 0.97; }
+        if (el >= ph[1]) {
+          g.i++; s.phaseAt = s.tms;
+          if (g.i >= g.seq.length) { s.state = 'balancing'; s.phase = 5; s.th = 1.5 * D2R; s.thd = 0; s.integ = s.integP = 0; s.standCmd = 0; s.skill = 0; log(1, 'robot', `upright in ${((s.tms - g.t0) / 1000).toFixed(1)} s · balancing · stand stowing`); }
+          else s.phase = g.seq[g.i][0];
+        }
+      }
+      move(); return true;
+    }
+    if (s.state === 'balancing' && s.phase === 5 && s.tms - s.phaseAt > 1200) s.phase = 0;
+    if (s.state === 'lowering') {
+      const el = s.tms - s.low.t0;
+      if (s.phase === 6) { setTh(s.low.from + (rest - s.low.from) * ease(Math.min(1, el / 1600))); s.aCmd = el < 1600 ? -0.6 : 0; if (el >= 1600) { s.phase = 7; s.phaseAt = s.tms; } }
+      else { setTh(rest); if (s.tms - s.phaseAt > 400) { s.state = 'resting'; s.phase = 0; s.skill = 0; s.armed = false; log(1, 'robot', 'resting on the stand · motors off'); } }
+      s.v *= 0.95; move(); return true;
+    }
+    if (s.kin?.kind === 'catch' || s.state === 'resting' || (s.state === 'estop' && s.stand > 1)) {
+      // falling back onto the stand (or settling on it): ease to the rest pitch; forward falls lie on the bumper
+      const tgt = s.kin?.from > 0 || (s.state === 'fallen' && s.th > 0) ? 78 * D2R : rest;
+      setTh(s.th + (tgt - s.th) * Math.min(1, DT * 6));
+      if (s.kin && Math.abs(s.th - tgt) < 0.02) {
+        s.kin = null;
+        if (tgt < 0) { s.state = s.state === 'estop' ? 'estop' : 'resting'; s.faults &= ~0x08; s.armed = false; log(1, 'robot', 'caught by the stand · resting'); }
+        else { s.standCmd = 0; log(2, 'robot', 'fell forward onto the bumper · arm to get up'); }
+      }
+      s.v *= 0.9; move(); return true;
+    }
+    if (s.state === 'fallen' && P.stand_auto) { setTh(s.th + ((s.th > 0 ? 78 : -86) * D2R - s.th) * Math.min(1, DT * 6)); s.v *= 0.9; move(); return true; }
+    return false;
+  }
+  function move() {
+    if (s.skillEnd && s.tms > s.skillEnd) { s.skillEnd = 0; s.skill = 0; s.tgtW = 0; }
+    const track = P.track_mm / 1000;
+    s.yr = 0; s.x += s.v * Math.cos(s.psi) * DT; s.y += s.v * Math.sin(s.psi) * DT;
+    s.vl = s.v * 1000; s.vr = s.v * 1000; void track;
+    s.vbat -= 0.0009;
+  }
+  function imuMsg() { return flamyImu({ tms: s.tms, th: s.th, thd: s.thd, aFwd: s.aCmd || 0, yr: s.yr || 0 }); }
+  function actMsg() {
+    const track = P.track_mm / 1000, dA = (P.kp_yaw * (s.cmdW - (s.yr || 0))) * track * 4;
+    return flamyAct({ tms: s.tms, aL: (s.aCmd || 0) - dA, aR: (s.aCmd || 0) + dA, vL: s.vl || 0, vR: s.vr || 0, vmax: P.max_speed_mm_s,
+      stand: s.stand, standCmd: s.standCmd, phase: s.phase, skillId: s.skill, skillT: s.skill ? s.tms - s.skillAt : 0 });
   }
 
   function noise(a) { return (Math.random() + Math.random() + Math.random() - 1.5) * a; }
@@ -156,7 +238,7 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       type: 'state', t_ms: s.tms, pitch_deg: +(s.th * R2D + noise(0.03)).toFixed(2), pitch_rate_dps: +(s.thd * R2D).toFixed(1),
       yaw_rate_dps: +(s.yr * R2D).toFixed(1), v_left: Math.round(s.vl || 0), v_right: Math.round(s.vr || 0),
       x_mm: Math.round(s.x * 1000), y_mm: Math.round(s.y * 1000), heading_deg: +(((s.psi * R2D + 180) % 360 + 360) % 360 - 180).toFixed(2),
-      vbat_mv: Math.round(s.vbat), state: ['boot', 'idle', 'armed_wait', 'balancing', 'fallen', 'estop', 'wheels_test', 'calibrating'].indexOf(s.state),
+      vbat_mv: Math.round(s.vbat), state: ['boot', 'idle', 'armed_wait', 'balancing', 'fallen', 'estop', 'wheels_test', 'calibrating', 'active', 'getting_up', 'resting', 'lowering'].indexOf(s.state),
       state_name: s.state, faults: s.faults, fault_names: s.faults & 0x08 ? ['tilt'] : [], owner: s.owner,
       cmd_v: Math.round(s.cmdV), cmd_w: Math.round(s.cmdW * 1000), loop_us: s.lastLoop, rx_hz: 50,
       target_pitch_deg: +s.target.toFixed(2), // extra field: the sim knows its true speed-loop output
@@ -466,6 +548,26 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     later(3600, () => { steps[2].status = 'done'; out('done', { text: `${manifest(robot).name} reached ${place.name}.`, verdict: 'Arrived', confidence: 0.9 }); });
   }
 
+  // ---------- skills + arena ----------
+  const skillsBy = {};
+  const skillsOf = (id) => (skillsBy[id] ||= demoSkills(id));
+  function emitSkills() { const k = skillsOf(active); emit({ type: 'skills', robot: active, installed: k.installed, candidates: k.candidates }); }
+  function promote(job, name) {
+    const k = skillsOf(active), i = k.candidates.findIndex(c => c.job === job && c.name === name);
+    if (i < 0) { log(3, 'studio', `skill_promote: no candidate ${name} from ${job}`); emitSkills(); return; }
+    const c = k.candidates.splice(i, 1)[0], old = k.installed.find(x => x.name === name);
+    const v = (old?.version || 0) + 1;
+    const next = { ...c, version: v, status: 'promoted', trained: { ...(c.trained || {}), job_id: job } };
+    k.installed = old ? k.installed.map(x => (x.name === name ? next : x)) : [...k.installed, next];
+    log(1, 'studio', `skill ${name} v${v} promoted from ${job} → robots/${active}/skills/${name}/ (policy.h regenerated)`);
+    emitSkills();
+  }
+  let arena = null, arenaRobot = null;
+  function arenaFor() {
+    if (!arena || arenaRobot !== active) { arena?.stop(true); arenaRobot = active; arena = createArena(active, emit, (lv, src, text) => log(lv, src, text)); }
+    return arena;
+  }
+
   // ---------- workspaces ----------
   const setup = Object.fromEntries(['flamy', 'rover', 'crab'].map(id => [id, { ...DEMO[id].setupDone }]));
   const lastSession = Object.fromEntries(['flamy', 'rover', 'crab'].map(id => [id, DEMO[id].lastSession]));
@@ -490,6 +592,7 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
     if (isArmed()) { emit({ type: 'workspace_switch', status: 'refused', from, to: id, reason: `Disarm ${manifest(active).name} first` }); return; }
     if (running[active] && !confirm) { emit({ type: 'workspace_switch', status: 'confirm', from, to: id, reason: 'Training job running; switching stops it' }); return; }
     stopJob(active);
+    if (arena?.running) arena.stop();
     lastSession[from] = new Date().toISOString();
     selectRobot(id);
     lastSession[id] = new Date().toISOString();
@@ -505,6 +608,15 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       return;
     }
     if (m.type === 'train') { runJob(m.kind, m.config); return; }
+    if (m.type === 'skills') { emitSkills(); return; }
+    if (m.type === 'skill_promote') { promote(m.job, m.name); return; }
+    if (m.type === 'arena') {
+      const ar = arenaFor();
+      if (m.action === 'start') ar.start({ job: m.job, scenario: m.scenario, terrain: m.terrain || 'flat', speed: Number(m.speed) || 1 });
+      else if (m.action === 'stop') ar.stop();
+      else if (m.action === 'speed') ar.setSpeed(Number(m.speed) || 1);
+      return;
+    }
     if (toy && toyHandle(m)) return;
     switch (m.type) {
       case 'drive':
@@ -513,11 +625,14 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
         if (m.v || m.w) userDriveT = Date.now();
         break;
       case 'estop':
-        if (s.state !== 'estop') log(2, 'robot', 'ESTOP from studio · motors disabled');
-        s.state = 'estop'; s.armed = false; s.tgtV = s.tgtW = s.cmdV = s.cmdW = 0; s.integ = 0;
+        if (s.state !== 'estop') log(2, 'robot', 'ESTOP from studio · motors disabled · stand deployed');
+        if (s.state === 'balancing' || s.state === 'getting_up' || s.state === 'lowering') s.kin = { kind: 'catch', from: s.th < 0.2 ? -0.01 : s.th, t0: s.tms };
+        s.state = 'estop'; s.armed = false; s.tgtV = s.tgtW = s.cmdV = s.cmdW = 0; s.integ = 0; s.standCmd = standFor(P.stand_rest_deg); s.phase = 0; s.skill = 0; s.skillEnd = 0;
         if (mission?.status === 'running') abortMission('aborted by e-stop');
         break;
       case 'arm':
+        if (m.on && ['resting', 'fallen', 'estop'].includes(s.state) && Math.abs(s.th) > 0.35) { startGetup(); break; }
+        if (!m.on && s.state === 'balancing') { startLowering(); log(1, 'robot', 'disarmed'); break; }
         if (m.on) {
           s.armed = true; s.faults = 0; s.owner = 2;
           if (s.state !== 'balancing') { s.state = 'armed_wait'; s.waitAt = s.tms; }
@@ -532,6 +647,28 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
         else if (m.mode === 'idle') { s.state = 'idle'; s.armed = false; }
         else if (m.mode === 'balance') { if (s.armed) { s.state = 'armed_wait'; s.waitAt = s.tms; } else s.state = 'idle'; }
         break;
+      case 'stand': {
+        const mode = typeof m.mode === 'number' ? ['stow', 'deploy', 'auto'][m.mode] : m.mode;
+        const ang = Number(m.angle_deg) || P.stand_rest_deg;
+        if (mode === 'deploy') { s.standCmd = standFor(Math.max(1, Math.min(60, ang))); P.stand_rest_deg = Math.max(1, Math.min(60, ang)); }
+        else if (mode === 'stow') { if (s.state === 'resting') log(2, 'robot', 'stand stow refused: resting on it (get up first)'); else s.standCmd = 0; }
+        else if (mode === 'auto') s.standCmd = ['resting', 'estop', 'fallen'].includes(s.state) ? standFor(P.stand_rest_deg) : 0;
+        log(1, 'robot', `stand ${mode}${mode === 'deploy' ? ` · rest ${P.stand_rest_deg.toFixed(0)}°` : ''}`);
+        break;
+      }
+      case 'skill': {
+        const name = typeof m.skill === 'string' ? m.skill : ({ 1: 'balance', 2: 'get_up', 3: 'rest_down', 4: 'turn_left', 5: 'turn_right', 6: 'spin_in_place' })[m.skill];
+        if (m.action === 'stop' || m.action === 0) { s.skillEnd = 0; s.tgtW = 0; if (s.skill >= 4) s.skill = 0; log(1, 'robot', 'skill stopped'); break; }
+        if (name === 'get_up') { if (['resting', 'fallen', 'estop', 'idle'].includes(s.state) && Math.abs(s.th) > 0.35) startGetup(); else log(2, 'robot', 'get_up: already upright'); }
+        else if (name === 'rest_down') { if (s.state === 'balancing') startLowering(); else log(2, 'robot', 'rest_down: not balancing'); }
+        else if (['turn_left', 'turn_right', 'spin_in_place'].includes(name)) {
+          if (s.state !== 'balancing') { log(2, 'robot', `${name}: not balancing`); break; }
+          const deg = Number(m.arg) || (name === 'spin_in_place' ? 360 : 90), w = 1.8 * (name === 'turn_right' ? -1 : 1);
+          s.tgtW = w; s.tgtV = 0; s.ttl = 300; s.skill = { turn_left: 4, turn_right: 5, spin_in_place: 6 }[name]; s.skillAt = s.tms;
+          s.skillEnd = s.tms + (deg * D2R / Math.abs(w)) * 1000 * 1.25; log(1, 'robot', `skill ${name} ${deg}°`);
+        } else log(3, 'robot', `unknown skill "${m.skill}"`);
+        break;
+      }
       case 'claim': s.owner = 2; log(1, 'robot', `owner → studio${m.force ? ' (forced)' : ''}`); break;
       case 'param_set': {
         const p = PARAMS.find(x => x.id === m.id || x.name === m.name);
@@ -646,7 +783,11 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
       while (acc >= DT) { if (toy) toy.step(DT); else step(); acc -= DT; }
       if (!toy) autopilot();
     });
-    every(1000 / 30, () => { if (s.simRunning) emit(toy ? toy.stateMsg() : stateMsg()); });
+    every(1000 / 30, () => {
+      if (!s.simRunning) return;
+      emit(toy ? toy.stateMsg() : stateMsg());
+      if (!toy) { emit(imuMsg()); emit(actMsg()); }
+    });
     every(50, () => { if (s.simRunning && toy) emit(toy.jointsMsg()); });
     every(125, () => { if (s.simRunning) sendFrame(); });
     every(1000, () => {

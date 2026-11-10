@@ -10,9 +10,10 @@ CXX="${CXX:-g++}"
 FLAGS=(-std=c++17 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -DNATIVE_TEST
        -Itest/support/unity_shim -Itest/support
        -Ilib/fwp1/src -Ilib/params/src -Ilib/controller/src -Ilib/safety/src
-       -Ilib/imu_math/src -Ilib/motor_math/src)
+       -Ilib/imu_math/src -Ilib/motor_math/src -Ilib/skills/src)
 LIBS=(lib/fwp1/src/fwp1.cpp lib/params/src/param_table.cpp
-      lib/controller/src/controller.cpp lib/safety/src/safety.cpp)
+      lib/controller/src/controller.cpp lib/safety/src/safety.cpp
+      lib/skills/src/skills.cpp)
 status=0
 for suite in test/test_*/; do
   name="$(basename "$suite")"

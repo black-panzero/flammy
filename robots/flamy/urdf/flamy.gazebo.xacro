@@ -21,6 +21,12 @@
       <state_interface name="position"/>
       <state_interface name="velocity"/>
     </joint>
+    <!-- rear kickstand servo (position source); add a position controller for stand_joint in controllers.yaml -->
+    <joint name="stand_joint">
+      <command_interface name="position"><param name="min">0</param><param name="max">${stand_max}</param></command_interface>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
   </ros2_control>
 
   <gazebo>
@@ -35,6 +41,9 @@
   </gazebo>
   <gazebo reference="right_wheel">
     <mu1>1.0</mu1><mu2>1.0</mu2><kp>1e5</kp><kd>10</kd>
+  </gazebo>
+  <gazebo reference="stand">
+    <mu1>1.0</mu1><mu2>1.0</mu2>
   </gazebo>
   <gazebo reference="base_link">
     <mu1>0.6</mu1><mu2>0.6</mu2>

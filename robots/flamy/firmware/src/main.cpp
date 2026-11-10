@@ -71,6 +71,7 @@ void setup() {
     SupLock l;
     g_sup.begin(millis(), boot_faults);
   }
+  control_attach_supervisor();
 
 #if CONFIG_FREERTOS_UNICORE || (portNUM_PROCESSORS == 1)
   const BaseType_t control_core = 0;

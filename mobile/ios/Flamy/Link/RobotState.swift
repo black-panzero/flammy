@@ -35,7 +35,7 @@ final class RobotState {
         return ContinuousClock.now - lastUpdate < .milliseconds(600)
     }
 
-    var isArmed: Bool { [.armedWait, .balancing, .wheelsTest, .active].contains(status) }
+    var isArmed: Bool { [.armedWait, .balancing, .wheelsTest, .active, .gettingUp].contains(status) }
     var isFallen: Bool { status == .fallen }
     var isEstopped: Bool { status == .estop }
     var phoneOwnsRobot: Bool { telemetry.owner == FWP1.Source.phone.rawValue }

@@ -64,6 +64,9 @@ struct DriveView: View {
         case .calibrating: "Calibrating. Keep me still"
         case .wheelsTest: "Wheels test"
         case .active: "Active"
+        case .gettingUp: "Getting up…"
+        case .lowering: "Lying down on my stand…"
+        case .resting: "Resting on my stand. Arm to get up"
         case .idle, .boot: "Resting"
         }
     }

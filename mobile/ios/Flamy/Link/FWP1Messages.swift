@@ -13,9 +13,108 @@ extension FWP1 {
 
     enum RobotStatus: UInt8, Sendable, CaseIterable {
         /// `active` (8): armed and moving, for robots that don't balance (rover, crab).
+        /// 9–11: Flamy kickstand (getting up, resting on the stand, lowering onto it).
         case boot = 0, idle, armedWait, balancing, fallen, estop, wheelsTest, calibrating, active
+        case gettingUp, resting, lowering
         var wireName: String {
-            ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating", "active"][Int(rawValue)]
+            ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_test", "calibrating", "active",
+             "getting_up", "resting", "lowering"][Int(rawValue)]
+        }
+    }
+
+    enum StandMode: UInt8, Sendable, CaseIterable {
+        case stow = 0, deploy = 1, auto = 2
+        var wireName: String { ["stow", "deploy", "auto"][Int(rawValue)] }
+    }
+
+    /// ACTUATORS phase: how the robot is getting up / lying down.
+    static let phaseNames = ["none", "detect", "stand_push", "swing_up", "catch", "balance", "lower", "settle"]
+    /// Skill ids (SKILL, ACTUATORS.skill_id); ids >= 32 are robot-package custom skills.
+    static let skillNames: [UInt8: String] = [0: "none", 1: "balance", 2: "get_up", 3: "rest_down", 4: "turn_left",
+                                              5: "turn_right", 6: "spin_in_place", 7: "drive_straight", 8: "catch"]
+
+    /// 21-byte IMU payload (`<IhhhhhhhhB`): accel g, gyro deg/s, pitch/roll deg, accel trust 0…1.
+    struct Imu: Sendable, Equatable {
+        static let size = 21
+        var tMs: UInt32 = 0
+        var ax: Double = 0, ay: Double = 0, az: Double = 0
+        var gx: Double = 0, gy: Double = 0, gz: Double = 0
+        var pitch: Double = 0, roll: Double = 0
+        var accelTrust: Double = 0
+
+        func payload() -> [UInt8] {
+            var w = ByteWriter()
+            w.u32(tMs)
+            for v in [ax * 1000, ay * 1000, az * 1000, gx * 10, gy * 10, gz * 10, pitch * 100, roll * 100] {
+                w.i16(FWP1.clampI16(v))
+            }
+            let t = (accelTrust * 255).rounded(.toNearestOrEven)
+            w.u8(UInt8(Swift.max(0, Swift.min(255, t.isNaN ? 0 : t))))
+            return w.bytes
+        }
+
+        init() {}
+
+        init(payload: [UInt8]) throws {
+            guard payload.count == Self.size else { throw CodecError.badPayload("imu size \(payload.count)") }
+            var r = ByteReader(payload)
+            tMs = try r.u32()
+            ax = Double(try r.i16()) / 1000
+            ay = Double(try r.i16()) / 1000
+            az = Double(try r.i16()) / 1000
+            gx = Double(try r.i16()) / 10
+            gy = Double(try r.i16()) / 10
+            gz = Double(try r.i16()) / 10
+            pitch = Double(try r.i16()) / 100
+            roll = Double(try r.i16()) / 100
+            accelTrust = Double(try r.u8()) / 255
+        }
+    }
+
+    /// 20-byte ACTUATORS payload (`<IhhhhhhBBH`): thrust m/s², duty −1…1, stand deg, phase, skill.
+    struct Actuators: Sendable, Equatable {
+        static let size = 20
+        var tMs: UInt32 = 0
+        var thrustL: Double = 0, thrustR: Double = 0
+        var dutyL: Double = 0, dutyR: Double = 0
+        var standDeg: Double = 0, standCmdDeg: Double = 0
+        var phase: UInt8 = 0
+        var skillID: UInt8 = 0
+        var skillTMs: Int = 0
+
+        var phaseName: String { Int(phase) < FWP1.phaseNames.count ? FWP1.phaseNames[Int(phase)] : "unknown" }
+        var skillName: String { FWP1.skillNames[skillID] ?? "skill\(skillID)" }
+
+        func payload() -> [UInt8] {
+            var w = ByteWriter()
+            w.u32(tMs)
+            w.i16(FWP1.clampI16(thrustL * 1000))
+            w.i16(FWP1.clampI16(thrustR * 1000))
+            w.i16(FWP1.clampI16(Swift.max(-1, Swift.min(1, dutyL)) * 1000))
+            w.i16(FWP1.clampI16(Swift.max(-1, Swift.min(1, dutyR)) * 1000))
+            w.i16(FWP1.clampI16(standDeg * 100))
+            w.i16(FWP1.clampI16(standCmdDeg * 100))
+            w.u8(phase)
+            w.u8(skillID)
+            w.u16(FWP1.clampU16(Double(skillTMs)))
+            return w.bytes
+        }
+
+        init() {}
+
+        init(payload: [UInt8]) throws {
+            guard payload.count == Self.size else { throw CodecError.badPayload("actuators size \(payload.count)") }
+            var r = ByteReader(payload)
+            tMs = try r.u32()
+            thrustL = Double(try r.i16()) / 1000
+            thrustR = Double(try r.i16()) / 1000
+            dutyL = Double(try r.i16()) / 1000
+            dutyR = Double(try r.i16()) / 1000
+            standDeg = Double(try r.i16()) / 100
+            standCmdDeg = Double(try r.i16()) / 100
+            phase = try r.u8()
+            skillID = try r.u8()
+            skillTMs = Int(try r.u16())
         }
     }
 
@@ -35,7 +134,7 @@ extension FWP1 {
         var names: [String] { Self.named.filter { contains($0.0) }.map(\.1) }
     }
 
-    enum AckStatus: UInt8, Sendable { case ok = 0, refused = 1, badPayload = 2, notOwner = 3 }
+    enum AckStatus: UInt8, Sendable { case ok = 0, refused = 1, badPayload = 2, notOwner = 3, unknownSkill = 4 }
 
     static let boardNames: [UInt8: String] = [0: "ESP32", 1: "ESP32-S2", 2: "ESP32-S3", 3: "ESP32-C3", 4: "ESP32-C6", 255: "sim"]
     static let motorNames: [UInt8: String] = [0: "stepper", 1: "dc", 2: "servo_bus", 3: "dc_multi"]
@@ -145,6 +244,12 @@ extension FWP1 {
         case ack(ackedType: UInt8, ackedSeq: UInt8, status: UInt8)
         /// Joint angles in mrad, order from the robot manifest `joints:` list.
         case joints(mrad: [Int16])
+        /// Kickstand: mode 0 stow, 1 deploy, 2 auto; rest angle from the ground in cdeg (0 = param).
+        case stand(mode: UInt8, angleCdeg: Int16)
+        /// Skill start (action 1) / stop (0); arg is skill-specific (turn cdeg, distance mm).
+        case skill(id: UInt8, action: UInt8, arg: Int16)
+        case imu(Imu)
+        case actuators(Actuators)
 
         var type: MessageType {
             switch self {
@@ -167,6 +272,10 @@ extension FWP1 {
             case .log: .log
             case .ack: .ack
             case .joints: .joints
+            case .stand: .stand
+            case .skill: .skill
+            case .imu: .imu
+            case .actuators: .actuators
             }
         }
 
@@ -196,6 +305,10 @@ extension FWP1 {
                 let n = Swift.min(mrad.count, FWP1.maxJoints)
                 w.u8(UInt8(n))
                 for a in mrad.prefix(n) { w.i16(a) }
+            case .stand(let mode, let angle): w.u8(mode); w.i16(angle)
+            case .skill(let id, let action, let arg): w.u8(id); w.u8(action); w.i16(arg)
+            case .imu(let m): return m.payload()
+            case .actuators(let a): return a.payload()
             }
             return w.bytes
         }
@@ -240,6 +353,14 @@ extension FWP1 {
                 mrad.reserveCapacity(n)
                 for _ in 0..<n { mrad.append(try r.i16()) }
                 self = .joints(mrad: mrad)
+            case .stand:
+                guard frame.payload.count == 3 else { throw CodecError.badPayload("stand size \(frame.payload.count)") }
+                self = .stand(mode: try r.u8(), angleCdeg: try r.i16())
+            case .skill:
+                guard frame.payload.count == 4 else { throw CodecError.badPayload("skill size \(frame.payload.count)") }
+                self = .skill(id: try r.u8(), action: try r.u8(), arg: try r.i16())
+            case .imu: self = .imu(try Imu(payload: frame.payload))
+            case .actuators: self = .actuators(try Actuators(payload: frame.payload))
             }
         }
     }
@@ -269,6 +390,16 @@ extension FWP1.Message {
     var jointRadians: [Double]? {
         if case .joints(let mrad) = self { return mrad.map { Double($0) / 1000 } }
         return nil
+    }
+
+    /// `stand(mode, angle_cdeg)` with Python's clamping/rounding.
+    static func standCommand(_ mode: FWP1.StandMode, restDeg: Double = 0) -> Self {
+        .stand(mode: mode.rawValue, angleCdeg: FWP1.clampI16(restDeg * 100))
+    }
+
+    /// `skill(id, action, arg)` with Python's clamping/rounding.
+    static func skillCommand(id: UInt8, start: Bool = true, arg: Double = 0) -> Self {
+        .skill(id: id, action: start ? 1 : 0, arg: FWP1.clampI16(arg))
     }
 
     static func wifi(ssid: String, password: String) -> Self {

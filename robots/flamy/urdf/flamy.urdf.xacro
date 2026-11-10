@@ -8,13 +8,18 @@
   coupler and the stepper rotor inertia.
 
   Meshes: STL files are written in METRES (scale 1), in each link's own frame:
-    base_link.stl (whole body incl. phone), wheel.stl (one wheel, centred, axis = y).
+    base_link.stl (whole body incl. phone), wheel.stl (one wheel, centred, axis = y),
+    stand.stl (kickstand leg, frame = servo axis, stowed pose).
   Collision uses primitives (boxes / cylinders); the meshes are visual only.
 
   Phone: portrait, screen faces +x as Flamy's face. The rear (main) camera then looks along -x.
   Set screen_forward:=false to flip the phone in the cradle (rear camera looks forward, screen faces
   backward). phone_camera_link is the rear wide camera; phone_front_camera_link is the TrueDepth camera.
   Optical frames follow REP-103 camera conventions (z forward, x right, y down).
+
+  Rear kickstand: stand_joint (revolute, axis -y, 0 = stowed flat against the back, + = leg swings back and
+  down, 0 .. stand_max) driven by a DS3218MG servo; limits from the servo datasheet (6 V).
+  Front bumper nose + phone guard hoop are part of base_link (collision cylinders below).
 
   Regenerate the flat URDF:
     xacro flamy.urdf.xacro > flamy.urdf && check_urdf flamy.urdf
@@ -42,7 +47,7 @@
       <material name="warm_grey"/>
     </visual>
     <collision name="chassis">
-      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <origin xyz="0 0 0.006" rpy="0 0 0"/>
       <geometry><box size="0.076 0.126 0.06"/></geometry>
     </collision>
     <collision name="stack">
@@ -53,7 +58,41 @@
       <origin xyz="${phone_xyz}" rpy="0 0 0"/>
       <geometry><box size="0.0137 0.0775 0.1467"/></geometry>
     </collision>
+    <collision name="bumper">
+      <origin xyz="${bumper_xyz}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${bumper_r}" length="${bumper_w}"/></geometry>
+    </collision>
+    <collision name="phone_guard">
+      <origin xyz="${guard_xyz}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${guard_r}" length="${guard_w}"/></geometry>
+    </collision>
   </link>
+
+  <!-- rear kickstand leg -->
+  <link name="stand">
+    <inertial>
+      <origin xyz="${stand_com}" rpy="0 0 0"/>
+      <mass value="${stand_mass}"/>
+      <xacro:stand_inertia/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="${mesh_prefix}/stand.stl" scale="1 1 1"/></geometry>
+      <material name="ember"/>
+    </visual>
+    <collision name="foot">
+      <origin xyz="${stand_foot_xyz}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${stand_foot_r}" length="${stand_foot_len}"/></geometry>
+    </collision>
+  </link>
+  <joint name="stand_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="stand"/>
+    <origin xyz="${stand_xyz}" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0" upper="${stand_max}" effort="${stand_effort}" velocity="${stand_velocity}"/>
+    <dynamics damping="${stand_damping}" friction="${stand_friction}"/>
+  </joint>
 
   <xacro:macro name="wheel" params="side reflect">
     <link name="${side}_wheel">

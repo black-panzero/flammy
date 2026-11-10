@@ -6,6 +6,13 @@
 //   any -(ESTOP from anyone)-> ESTOP (latched; only ARM(1) leaves it)
 //   MODE 2 + armed -> WHEELS_TEST (robot on a stand, open loop, no tilt cutoff)
 //   MODE 3 -> CALIBRATING -> IDLE
+// Kickstand (stand_auto) + skills, protocol/PROTOCOL.md "Kickstand, get-up and skills":
+//   BALANCING -(fall, stand_auto)-> LOWERING[catch] -(on the stand)-> RESTING | (elsewhere) FALLEN
+//   BALANCING -(ARM 0, stand_auto)-> LOWERING[rest_down] -> RESTING
+//   RESTING | FALLEN | IDLE-lying -(ARM 1, getup_enable)-> GETTING_UP[get_up] -> BALANCING
+//   GETTING_UP -(getup_max_tries failures)-> FALLEN ; ESTOP keeps the stand deployed
+// The skill runtime (lib/skills) runs skill_request() and reports skill_finished().
+// Python twin: robots/flamy/sim/flamy_sim.py Supervisor (keep in sync).
 //
 // Ownership: the first source to send ARM or CLAIM becomes owner. DRIVE is
 // accepted only from the owner. CLAIM (and ARM from a non-owner, treated as an
@@ -42,7 +49,17 @@ struct Config {
   float max_accel_mm_s2 = 1500.0f;
   float vbat_low_mv = 10500.0f;
   float pitch_trim_deg = 0.0f;
+  // kickstand / get-up (params 27, 28, 30). Off by default: a robot without a stand behaves as before.
+  bool stand_auto = false;
+  bool getup_enable = false;
+  int getup_max_tries = 3;
 };
+
+// Which skills the runtime can run (ACK_UNKNOWN_SKILL otherwise). nullptr = the built-in set.
+typedef bool (*SkillKnownFn)(uint8_t skill_id);
+
+constexpr int EVENT_INFO = 1;
+constexpr int EVENT_WARN = 2;
 
 struct TickIn {
   uint32_t now_ms = 0;
@@ -62,6 +79,7 @@ class Supervisor {
  public:
   void begin(uint32_t now_ms, uint8_t boot_faults = 0);
   void set_config(const Config& c) { cfg_ = c; }
+  void set_skill_known(SkillKnownFn f) { skill_known_ = f; }
   const Config& config() const { return cfg_; }
 
   // Feed every received frame. Control types are acted on; all types count as
@@ -73,6 +91,8 @@ class Supervisor {
 
   // Calibration finished (called by the IMU code while state == CALIBRATING).
   void calibration_done(bool ok);
+  // The runtime finished the requested skill (ok = success).
+  void skill_finished(uint8_t skill_id, bool ok);
   bool calibration_requested() const { return state_ == 7 /*ST_CALIBRATING*/; }
 
   // Outputs
@@ -83,7 +103,14 @@ class Supervisor {
   bool armed() const { return armed_; }
   float cmd_v() const { return cmd_v_; }
   float cmd_w() const { return cmd_w_; }
-  bool motors_enabled() const;
+  bool motors_enabled() const;  // BALANCING, WHEELS_TEST, GETTING_UP, LOWERING (skills choose off/hold)
+  // Skill the runtime should run (0 none); a new epoch means (re)start it.
+  uint8_t skill_request() const { return skill_req_; }
+  int16_t skill_arg() const { return skill_arg_; }
+  uint32_t skill_epoch() const { return skill_epoch_; }
+  int getup_tries() const { return getup_tries_; }
+  uint8_t stand_override() const { return stand_override_; }  // fwp1::StandMode
+  float stand_rest_override_deg() const { return stand_rest_override_; }  // 0 = param
   bool balancing() const;
   bool wheels_test() const;
   // True once after entering BALANCING (controller must reset integrators).
@@ -95,6 +122,7 @@ class Supervisor {
   // Human-readable reason for the last refusal / transition (for LOG frames).
   const char* last_event() const { return event_; }
   uint32_t event_counter() const { return event_n_; }
+  int last_event_level() const { return event_level_; }
 
  private:
   bool src_is_client(uint8_t src) const { return src == 1 || src == 2 || src == 5; }
@@ -103,9 +131,18 @@ class Supervisor {
   void enter(uint8_t st);
   void disarm_to(uint8_t st);
   void apply_mode_state();
-  void event(const char* e);
+  void event(const char* e, int level = EVENT_INFO);
+  void enter_keep(uint8_t st);
+  void request_skill(uint8_t id, int16_t arg = 0);
+  void start_getup();
+  void start_lowering(uint8_t skill, const char* why);
+  bool lying() const;
+  bool known(uint8_t id) const;
+  bool owner_ok(uint32_t now, uint8_t src);
   RxResult do_arm(uint32_t now, uint8_t src, uint8_t on);
   RxResult do_mode(uint32_t now, uint8_t src, uint8_t m);
+  RxResult do_stand(uint32_t now, uint8_t src, const uint8_t* p, size_t len);
+  RxResult do_skill(uint32_t now, uint8_t src, const uint8_t* p, size_t len);
 
   Config cfg_;
   uint8_t state_ = 0;  // ST_BOOT
@@ -133,7 +170,17 @@ class Supervisor {
   uint32_t high_since_ = 0;
   uint32_t now_ = 0;
 
+  float pitch_ = 0;
+  uint8_t skill_req_ = 0;
+  int16_t skill_arg_ = 0;
+  uint32_t skill_epoch_ = 0;
+  int getup_tries_ = 0;
+  uint8_t stand_override_ = 2;  // STAND_AUTO
+  float stand_rest_override_ = 0;
+  SkillKnownFn skill_known_ = nullptr;
+
   const char* event_ = "";
+  int event_level_ = EVENT_INFO;
   uint32_t event_n_ = 0;
 };
 

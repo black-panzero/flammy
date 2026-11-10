@@ -4,12 +4,12 @@ import { h, replace, setText, timeAgo } from '../ui.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { send } from '../ws.js';
-import { STATE_UI } from '../data/flamy.js';
+import { STATE_UI, ARMED_STATES } from '../data/flamy.js';
 import { kindLabel } from '../workspace.js';
 import { human, navigate, jobSummary, statusTag } from './common.js';
 import { cadView } from '../components/cad_view.js';
 
-const ARMED = ['balancing', 'armed_wait', 'wheels_test', 'active', 'calibrating'];
+const ARMED = ARMED_STATES;
 
 export function overviewView(ws) {
   const id = ws.id;

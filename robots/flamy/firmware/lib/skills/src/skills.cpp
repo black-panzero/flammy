@@ -1,0 +1,489 @@
+#include "skills.h"
+
+#include <math.h>
+
+namespace skills {
+
+namespace {
+constexpr float DEG = 0.017453292519943295f;
+constexpr float RAD = 57.29577951308232f;
+// fwp1 phase / skill / state ids (kept numeric: lib/skills does not depend on fwp1)
+enum { PH_NONE = 0, PH_DETECT, PH_STAND_PUSH, PH_SWING_UP, PH_CATCH, PH_BALANCE, PH_LOWER, PH_SETTLE };
+enum { SK_BALANCE = 1, SK_GET_UP, SK_REST_DOWN, SK_TURN_LEFT, SK_TURN_RIGHT, SK_SPIN, SK_DRIVE_STRAIGHT, SK_CATCH };
+enum { ST_IDLE = 1, ST_ARMED_WAIT = 2, ST_BALANCING = 3, ST_FALLEN = 4, ST_ESTOP = 5, ST_WHEELS_TEST = 6,
+       ST_RESTING = 10 };
+
+inline float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
+inline float maxf(float a, float b) { return a > b ? a : b; }
+inline float minf(float a, float b) { return a < b ? a : b; }
+}  // namespace
+
+float approach(float x, float target, float step) {
+  if (x < target) return minf(target, x + step);
+  if (x > target) return maxf(target, x - step);
+  return x;
+}
+
+// ---------------------------------------------------------------- geometry
+float StandGeometry::foot_height(float q_rad, float pitch_rad) const {
+  const float phi = phi0 + q_rad;
+  const float fx = pivot_x - leg * sinf(phi), fz = pivot_z + leg * cosf(phi);
+  return wheel_r - fx * sinf(pitch_rad) + fz * cosf(pitch_rad) - foot_r;
+}
+
+float StandGeometry::q_touch_deg(float pitch_deg) const {
+  const float p = pitch_deg * DEG;
+  float c = (foot_r - wheel_r + pivot_x * sinf(p) - pivot_z * cosf(p)) / leg;
+  c = clampf(c, -1.0f, 1.0f);
+  const float q = p + acosf(c) - phi0;
+  return clampf(q * RAD, 0.0f, STAND_MAX_DEG);
+}
+
+float rest_pitch_deg(float rest_deg) { return -(90.0f - clampf(rest_deg, 1.0f, 60.0f)); }
+
+// ---------------------------------------------------------------- get_up
+void GetUp::start(const Obs& o) {
+  phase_ = PH_DETECT;
+  still_t_ = phase_t_ = ok_t_ = stall_t_ = 0;
+  face_down_ = o.pitch - o.pitch_trim > o.fall_angle * 0.5f;
+}
+
+Action GetUp::step(const Obs& o) {
+  Action a;
+  a.phase = phase_;
+  phase_t_ += o.dt;
+  const float tilt = o.pitch - o.pitch_trim;
+  if (o.t > GETUP_TIMEOUT_S) {
+    a.status = FAILED;
+    return a;
+  }
+  if (phase_ == PH_DETECT) {
+    a.wheels = W_OFF;
+    a.has_stand = true;
+    a.stand = face_down_ ? 0.0f : maxf(o.stand_cmd, geom->q_touch_deg(minf(o.pitch, 0.0f)));
+    still_t_ = fabsf(o.pitch_rate) < GETUP_SETTLE_RATE_DPS ? still_t_ + o.dt : 0.0f;
+    if (fabsf(tilt) < GETUP_HANDOVER_DEG) {
+      go(PH_BALANCE);
+      a.reset_balance = true;
+    } else if (still_t_ >= GETUP_SETTLE_S || phase_t_ > GETUP_SETTLE_MAX_S) {
+      go(face_down_ ? PH_SWING_UP : PH_STAND_PUSH);
+    }
+  } else if (phase_ == PH_STAND_PUSH) {
+    a.wheels = W_OFF;
+    a.has_stand = true;
+    a.stand = STAND_MAX_DEG;
+    if (tilt > -GETUP_HANDOVER_DEG) {
+      go(PH_BALANCE);
+      a.reset_balance = true;
+    } else if (o.stand >= STAND_MAX_DEG - 3.0f) {
+      stall_t_ += o.dt;
+      if (stall_t_ > GETUP_PUSH_STALL_S) a.status = FAILED;
+    } else {
+      stall_t_ = 0;
+    }
+  } else if (phase_ == PH_SWING_UP) {
+    a.has_stand = true;
+    a.stand = 0;
+    a.wheels = W_ACCEL;
+    a.accel = SWING_ACCEL;
+    a.speed_limit = SWING_SPEED_LIMIT;
+    if (tilt > SWING_MAX_DEG) {
+      a.wheels = W_OFF;
+      a.accel = 0;
+      a.status = FAILED;
+    } else if (tilt < SWING_CATCH_DEG) {
+      go(PH_BALANCE);
+      a.reset_balance = true;
+    } else if (phase_t_ > SWING_TIMEOUT_S) {
+      a.status = FAILED;
+    }
+  }
+  if (phase_ == PH_BALANCE) {
+    a.wheels = W_BALANCE;
+    a.speed_limit = face_down_ ? SWING_BALANCE_SPEED_LIMIT : 0.0f;  // the throw hands over at speed
+    a.has_stand = true;
+    a.stand = 0;
+    a.stand_rate = STAND_FAST_DPS;
+    if (fabsf(tilt) > o.fall_angle && phase_t_ > 0.05f) a.status = FAILED;
+    const bool ok = fabsf(tilt) < GETUP_OK_DEG && fabsf(o.pitch_rate) < GETUP_OK_RATE_DPS &&
+                    o.stand < GETUP_STOWED_DEG;
+    ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
+    if (ok_t_ >= GETUP_OK_S) a.status = DONE;
+  }
+  a.phase = phase_;
+  return a;
+}
+
+// ---------------------------------------------------------------- rest_down
+void RestDown::start(const Obs&) {
+  stage_ = 0;
+  stage_t_ = ok_t_ = 0;
+  q_touch_ = geom->q_touch_deg(-REST_TOUCH_DEG);
+}
+
+Action RestDown::step(const Obs& o) {
+  Action a;
+  stage_t_ += o.dt;
+  const float tilt = o.pitch - o.pitch_trim;
+  const float target = rest_pitch_deg(o.rest_deg);
+  if (tilt > o.fall_angle) {
+    a.status = FAILED;
+    return a;
+  }
+  if (o.t > REST_TIMEOUT_S) {
+    a.status = fabsf(o.pitch - target) < 3 * REST_OK_DEG ? DONE : FAILED;
+    return a;
+  }
+  a.has_stand = true;
+  if (stage_ == 0) {
+    a.phase = PH_LOWER;
+    a.wheels = W_BALANCE;
+    a.stand = q_touch_;
+    if (o.stand >= q_touch_ - 2.0f) { stage_ = 1; stage_t_ = 0; }
+  } else if (stage_ == 1) {
+    a.phase = PH_LOWER;
+    a.wheels = W_BALANCE;
+    a.stand = q_touch_;
+    a.trim = -REST_LEAN_DEG * minf(1.0f, stage_t_ / REST_LEAN_S);
+    if (tilt < -0.6f * REST_LEAN_DEG || stage_t_ > 2 * REST_LEAN_S) { stage_ = 2; stage_t_ = 0; }
+  } else if (stage_ == 2) {
+    a.phase = PH_LOWER;
+    a.wheels = W_HOLD;
+    a.stand = q_touch_;
+    if (tilt < -(REST_TOUCH_DEG - 1.5f) || stage_t_ > 1.5f) { stage_ = 3; stage_t_ = 0; }
+  } else {
+    a.phase = PH_SETTLE;
+    a.wheels = W_OFF;
+    a.stand = geom->q_touch_deg(target);
+    const bool ok = fabsf(o.pitch - target) < REST_OK_DEG && fabsf(o.pitch_rate) < REST_OK_RATE_DPS &&
+                    fabsf(o.stand - a.stand) < 2.0f;
+    ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
+    if (ok_t_ >= REST_OK_S) a.status = DONE;
+  }
+  return a;
+}
+
+// ---------------------------------------------------------------- catch
+void Catch::start(const Obs& o) {
+  ok_t_ = 0;
+  back_ = o.pitch < 0;
+}
+
+Action Catch::step(const Obs& o) {
+  const float target = rest_pitch_deg(o.rest_deg);
+  Action a;
+  a.phase = PH_CATCH;
+  a.has_stand = true;
+  const float q_target = geom->q_touch_deg(target);
+  const float q_cap = minf(q_target, geom->q_touch_deg(rest_pitch_deg(CATCH_FAST_MAX_ALPHA)));
+  if (o.stand_cmd < q_cap - 0.5f) {  // fast out to the capped angle, then slowly to the rest angle
+    a.stand = q_cap;
+    a.stand_rate = STAND_FAST_DPS;
+  } else {
+    a.stand = q_target;
+    a.stand_rate = CATCH_SLOW_DPS;
+  }
+  a.wheels = (o.t < CATCH_HOLD_S && back_) ? W_HOLD : W_OFF;
+  if (o.t > CATCH_HOLD_S) a.phase = PH_SETTLE;
+  const bool on_stand = o.pitch < 0 && fabsf(o.pitch - target) < CATCH_OK_DEG;
+  const bool still = fabsf(o.pitch_rate) < REST_OK_RATE_DPS;
+  ok_t_ = (still && o.t > 0.2f) ? ok_t_ + o.dt : 0.0f;
+  if (ok_t_ >= REST_OK_S) a.status = on_stand ? DONE : FAILED;
+  else if (o.t > CATCH_TIMEOUT_S) a.status = on_stand ? DONE : FAILED;
+  return a;
+}
+
+// ---------------------------------------------------------------- motion skills
+void Turn::start(const Obs& o) {
+  sign_ = id == SK_TURN_RIGHT ? -1.0f : 1.0f;
+  const float deg = o.arg != 0 ? fabsf(o.arg) / 100.0f : (id == SK_SPIN ? 360.0f : 90.0f);
+  goal_ = deg * DEG;
+  if (id == SK_SPIN && o.arg < 0) sign_ = -1.0f;
+  done_ = 0;
+}
+
+Action Turn::step(const Obs& o) {
+  done_ += sign_ * o.yaw_rate * DEG * o.dt;
+  const float err = goal_ - done_;
+  const float w = clampf(TURN_GAIN * err, -TURN_RATE, TURN_RATE);
+  Action a;
+  a.wheels = W_BALANCE;
+  a.cmd_w = sign_ * w * 1000.0f;
+  a.phase = PH_BALANCE;
+  if (err < 2.0f * DEG || o.t > 3.0f + goal_ / TURN_RATE * 2) {
+    a.status = DONE;
+    a.cmd_w = 0;
+  }
+  return a;
+}
+
+void DriveStraight::start(const Obs& o) {
+  goal_ = (o.arg != 0 ? o.arg : 500.0f) / 1000.0f;
+  dist_ = yaw_ = 0;
+}
+
+Action DriveStraight::step(const Obs& o) {
+  dist_ += o.v_wheel / 1000.0f * o.dt;
+  yaw_ += o.yaw_rate * DEG * o.dt;
+  const float err = goal_ - dist_;
+  const float v = clampf(DRIVE_GAIN * err, -DRIVE_SPEED, DRIVE_SPEED);
+  Action a;
+  a.wheels = W_BALANCE;
+  a.cmd_v = v * 1000.0f;
+  a.cmd_w = -3.0f * yaw_ * 1000.0f;
+  a.phase = PH_BALANCE;
+  if (fabsf(err) < 0.01f || o.t > 2.0f + fabsf(goal_) / DRIVE_SPEED * 3) {
+    a.status = DONE;
+    a.cmd_v = a.cmd_w = 0;
+  }
+  return a;
+}
+
+// ---------------------------------------------------------------- policies
+void obs_vector(const Policy& p, const Obs& o, float progress, float* x) {
+  const float pr = o.pitch * DEG;
+  for (uint8_t i = 0; i < p.n_obs; ++i) {
+    float v = 0;
+    switch (p.obs[i]) {
+      case OBS_PITCH: v = pr; break;
+      case OBS_PITCH_RATE: v = o.pitch_rate * DEG; break;
+      case OBS_YAW_RATE: v = o.yaw_rate * DEG; break;
+      case OBS_V_WHEEL: v = o.v_wheel / 1000.0f; break;
+      case OBS_STAND: v = o.stand * DEG; break;
+      case OBS_STAND_CMD: v = o.stand_cmd * DEG; break;
+      case OBS_T: v = o.t; break;
+      case OBS_REST_PITCH: v = rest_pitch_deg(o.rest_deg) * DEG; break;
+      case OBS_SIN_PITCH: v = sinf(pr); break;
+      case OBS_COS_PITCH: v = cosf(pr); break;
+      case OBS_TARGET: v = o.arg; break;
+      case OBS_PROGRESS: v = progress; break;
+      case OBS_ACCEL_X: v = o.accel_x; break;
+      case OBS_ACCEL_Z: v = o.accel_z; break;
+      default: break;
+    }
+    x[i] = v;
+  }
+}
+
+bool mlp_eval(const Policy& p, const float* x, float* out) {
+  float a[MAX_WIDTH], b[MAX_WIDTH];
+  if (p.n_obs > MAX_WIDTH) return false;
+  for (uint8_t i = 0; i < p.n_obs; ++i) {
+    const float sd = p.obs_std[i] > 1e-9f ? p.obs_std[i] : 1.0f;
+    a[i] = (x[i] - p.obs_mean[i]) / sd;
+  }
+  uint16_t n = p.n_obs;
+  float* in = a;
+  float* nx = b;
+  for (uint8_t l = 0; l < p.n_layers; ++l) {
+    const Layer& L = p.layers[l];
+    if (L.n_in != n || L.n_out > MAX_WIDTH) return false;
+    for (uint16_t j = 0; j < L.n_out; ++j) {
+      float s = L.b[j];
+      const float* w = L.W + (size_t)j * L.n_in;
+      for (uint16_t k = 0; k < L.n_in; ++k) s += w[k] * in[k];
+      if (L.act == ACT_TANH) s = tanhf(s);
+      else if (L.act == ACT_RELU) s = s > 0 ? s : 0;
+      nx[j] = s;
+    }
+    n = L.n_out;
+    float* t = in;
+    in = nx;
+    nx = t;
+  }
+  if (n != p.n_act) return false;
+  for (uint8_t i = 0; i < p.n_act; ++i) out[i] = p.act_offset[i] + p.act_scale[i] * in[i];
+  return true;
+}
+
+void sequence_eval(const Policy& p, float t, float* out) {
+  const uint16_t nf = p.n_frames;
+  const uint8_t na = p.n_act;
+  if (nf == 0) {
+    for (uint8_t i = 0; i < na; ++i) out[i] = 0;
+    return;
+  }
+  if (t <= p.kf_t[0]) {
+    for (uint8_t i = 0; i < na; ++i) out[i] = p.kf_v[i];
+    return;
+  }
+  for (uint16_t f = 0; f + 1 < nf; ++f) {
+    const float t0 = p.kf_t[f], t1 = p.kf_t[f + 1];
+    if (t < t1) {
+      const float* v0 = p.kf_v + (size_t)f * na;
+      const float* v1 = v0 + na;
+      if (p.step_interp || t1 <= t0) {
+        for (uint8_t i = 0; i < na; ++i) out[i] = v0[i];
+      } else {
+        const float u = (t - t0) / (t1 - t0);
+        for (uint8_t i = 0; i < na; ++i) out[i] = v0[i] + (v1[i] - v0[i]) * u;
+      }
+      return;
+    }
+  }
+  for (uint8_t i = 0; i < na; ++i) out[i] = p.kf_v[(size_t)(nf - 1) * na + i];
+}
+
+void PolicySkill::start(const Obs&) {
+  ok_t_ = 0;
+  progress_ = 0;
+}
+
+Action PolicySkill::step(const Obs& o) {
+  Action a;
+  a.phase = PH_BALANCE;
+  const Policy& p = *pol_;
+  if (p.kind == POLICY_GAINS) {
+    a.wheels = W_BALANCE;
+    a.status = DONE;
+    return a;
+  }
+  if (id == SK_TURN_LEFT || id == SK_TURN_RIGHT || id == SK_SPIN) progress_ += o.yaw_rate * DEG * o.dt;
+  else if (id == SK_DRIVE_STRAIGHT) progress_ += o.v_wheel / 1000.0f * o.dt;
+  float y[ACTN_COUNT * 2] = {0};
+  if (p.n_act > ACTN_COUNT * 2) {
+    a.status = FAILED;
+    return a;
+  }
+  if (p.kind == POLICY_SEQUENCE) {
+    sequence_eval(p, o.t, y);
+  } else {
+    float x[MAX_WIDTH];
+    obs_vector(p, o, progress_, x);
+    if (!mlp_eval(p, x, y)) {
+      a.status = FAILED;
+      return a;
+    }
+  }
+  bool have[ACTN_COUNT] = {false};
+  float v[ACTN_COUNT] = {0};
+  for (uint8_t i = 0; i < p.n_act; ++i)
+    if (p.act[i] < ACTN_COUNT) { have[p.act[i]] = true; v[p.act[i]] = y[i]; }
+  if (have[ACTN_WHEEL_ACCEL]) { a.wheels = W_ACCEL; a.accel = v[ACTN_WHEEL_ACCEL]; }
+  else if (have[ACTN_WHEEL_SPEED]) { a.wheels = W_SPEED; a.speed = v[ACTN_WHEEL_SPEED] * 1000.0f; }
+  else if (have[ACTN_BALANCE_TRIM]) { a.wheels = W_BALANCE; a.trim = v[ACTN_BALANCE_TRIM]; }
+  else a.wheels = W_OFF;
+  if (have[ACTN_YAW_RATE]) a.cmd_w = v[ACTN_YAW_RATE] * 1000.0f;
+  if (have[ACTN_STAND]) { a.has_stand = true; a.stand = clampf(v[ACTN_STAND] * RAD, 0.0f, STAND_MAX_DEG); }
+  if (have[ACTN_STAND_RATE]) a.stand_rate = maxf(1.0f, fabsf(v[ACTN_STAND_RATE]) * RAD);
+  const float tilt = o.pitch - o.pitch_trim;
+  a.phase = fabsf(tilt) > 15 ? PH_STAND_PUSH : PH_BALANCE;
+  if (id == SK_GET_UP) {
+    const bool ok = fabsf(tilt) < GETUP_OK_DEG && fabsf(o.pitch_rate) < GETUP_OK_RATE_DPS &&
+                    o.stand < GETUP_STOWED_DEG;
+    ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
+    if (ok_t_ >= GETUP_OK_S) a.status = DONE;
+  } else if (id == SK_REST_DOWN) {
+    a.phase = tilt > -REST_TOUCH_DEG ? PH_LOWER : PH_SETTLE;
+    const bool ok = fabsf(o.pitch - rest_pitch_deg(o.rest_deg)) < REST_OK_DEG &&
+                    fabsf(o.pitch_rate) < REST_OK_RATE_DPS;
+    ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
+    if (ok_t_ >= REST_OK_S) a.status = DONE;
+  }
+  if (have[ACTN_DONE] && v[ACTN_DONE] > 0.5f) a.status = DONE;
+  if (o.t > p.timeout_s && a.status == RUNNING)
+    a.status = (id == SK_GET_UP || id == SK_REST_DOWN || id == SK_CATCH) ? FAILED : DONE;
+  return a;
+}
+
+// ---------------------------------------------------------------- runtime
+void Runtime::begin(const StandGeometry& g, const Policy* const* policies, size_t n) {
+  geom_ = g;
+  Skill* all[] = {&get_up_, &rest_down_, &catch_, &turn_left_, &turn_right_, &spin_, &drive_};
+  const uint8_t ids[] = {SK_GET_UP, SK_REST_DOWN, SK_CATCH, SK_TURN_LEFT, SK_TURN_RIGHT, SK_SPIN,
+                         SK_DRIVE_STRAIGHT};
+  for (int i = 0; i < 7; ++i) {
+    all[i]->geom = &geom_;
+    all[i]->id = ids[i];
+  }
+  n_pkg_ = 0;
+  for (size_t i = 0; policies && i < n && n_pkg_ < MAX_PACKAGES; ++i) {
+    if (!policies[i]) continue;
+    pkg_[n_pkg_].geom = &geom_;
+    pkg_[n_pkg_].bind(policies[i]);
+    ++n_pkg_;
+  }
+  stop();
+}
+
+Skill* Runtime::find(uint8_t id) {
+  for (int i = 0; i < n_pkg_; ++i)
+    if (pkg_[i].id == id) return &pkg_[i];
+  switch (id) {
+    case SK_GET_UP: return &get_up_;
+    case SK_REST_DOWN: return &rest_down_;
+    case SK_CATCH: return &catch_;
+    case SK_TURN_LEFT: return &turn_left_;
+    case SK_TURN_RIGHT: return &turn_right_;
+    case SK_SPIN: return &spin_;
+    case SK_DRIVE_STRAIGHT: return &drive_;
+    default: return nullptr;
+  }
+}
+
+bool Runtime::known(uint8_t id) const {
+  if (id == SK_BALANCE) return true;
+  for (int i = 0; i < n_pkg_; ++i)
+    if (pkg_[i].id == id) return true;
+  return id >= SK_GET_UP && id <= SK_CATCH;
+}
+
+const float* Runtime::balance_gains() const {
+  for (int i = 0; i < n_pkg_; ++i)
+    if (pkg_[i].id == SK_BALANCE && pkg_[i].policy()->kind == POLICY_GAINS) return pkg_[i].policy()->gains;
+  return nullptr;
+}
+
+bool Runtime::start(uint8_t id, Obs o) {
+  Skill* s = find(id);
+  if (!s) {
+    stop();
+    return false;
+  }
+  active_ = s;
+  active_id_ = id;
+  t_ = 0;
+  status_ = RUNNING;
+  o.t = 0;
+  s->start(o);
+  return true;
+}
+
+void Runtime::stop() {
+  active_ = nullptr;
+  active_id_ = 0;
+  t_ = 0;
+  status_ = RUNNING;
+}
+
+Action Runtime::step(Obs o) {
+  if (!active_) return Action();
+  o.t = t_;
+  Action a = active_->step(o);
+  status_ = a.status;
+  t_ += o.dt;
+  return a;
+}
+
+// ---------------------------------------------------------------- stand manager
+float StandManager::target(uint8_t state, uint8_t override_mode, float override_rest, const Obs& o,
+                           float prev) {
+  const float rest = override_rest > 0 ? override_rest : o.rest_deg;
+  const float q_rest = geom_->q_touch_deg(rest_pitch_deg(rest));
+  if (state == ST_ESTOP) return prev > q_rest ? prev : q_rest;
+  if (state == ST_RESTING) {
+    const float err = rest_pitch_deg(rest) - o.pitch;
+    if (fabsf(err) > 1.0f)
+      trim_ = clampf(trim_ + RESTING_TRIM_DPS * err * o.dt, -RESTING_TRIM_MAX_DEG, RESTING_TRIM_MAX_DEG);
+    return clampf(q_rest + trim_, 0.0f, STAND_MAX_DEG);
+  }
+  trim_ = 0;
+  if (override_mode == 0) return 0;
+  if (override_mode == 1) return q_rest;
+  if (state == ST_FALLEN) return q_rest;
+  if (state == ST_IDLE) return fabsf(o.pitch - o.pitch_trim) > o.fall_angle ? q_rest : prev;
+  if (state == ST_ARMED_WAIT || state == ST_BALANCING || state == ST_WHEELS_TEST) return 0;
+  return prev;
+}
+
+}  // namespace skills

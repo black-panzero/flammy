@@ -102,7 +102,9 @@ final class SimulatedRobot {
         case .wifiSet(let ssid, _):
             reply(.ack(ackedType: frame.type, ackedSeq: frame.seq, status: 0))
             reply(.log(level: 1, text: "Saved Wi-Fi \(String(decoding: ssid, as: UTF8.self)) (simulated)"))
-        case .emoteLED, .state, .param, .info, .log, .ack, .joints:
+        case .stand, .skill:   // the simulated robot has no kickstand: refuse like a robot without one
+            reply(.ack(ackedType: frame.type, ackedSeq: frame.seq, status: 1))
+        case .emoteLED, .state, .param, .info, .log, .ack, .joints, .imu, .actuators:
             break
         }
     }

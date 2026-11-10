@@ -18,6 +18,7 @@ export const PAGES = {
   firmware: { name: 'Firmware', icon: 'chip' },
   tune: { name: 'Tune', icon: 'tune' },
   train: { name: 'Simulate & Train', icon: 'simulate' },
+  arena: { name: 'Arena', icon: 'arena' },
   missions: { name: 'Missions', icon: 'missions' },
   hardware: { name: 'Hardware', icon: 'builder' },
   logs: { name: 'Logs', icon: 'logs' },

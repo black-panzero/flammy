@@ -1,6 +1,6 @@
 """Robot registry: robots/*/robot.yaml manifests + each robot's parameter schema.
 
-Flamy's params are FWP1 ids 1-25 (protocol.PARAMS); every other robot lists its own under `params:`
+Flamy's params are FWP1 ids 1-31 (protocol.PARAMS); every other robot lists its own under `params:`
 in its manifest (ids 32-127, PROTOCOL.md "Multi-robot notes")."""
 from __future__ import annotations
 

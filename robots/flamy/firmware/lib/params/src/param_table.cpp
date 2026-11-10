@@ -31,6 +31,12 @@ const Def TABLE[COUNT] = {
     {23, "max_turn_mrad_s", 3000.0f, 100.0f, 10000.0f},
     {24, "kp_motor_dc", 0.8f, 0.0f, 10.0f},
     {25, "deadband_dc", 0.06f, 0.0f, 0.5f},
+    {26, "stand_rest_deg", 45.0f, 1.0f, 60.0f},
+    {27, "stand_auto", 1.0f, 0.0f, 1.0f},
+    {28, "getup_enable", 1.0f, 0.0f, 1.0f},
+    {29, "stand_speed_dps", 120.0f, 10.0f, 600.0f},
+    {30, "getup_max_tries", 3.0f, 1.0f, 10.0f},
+    {31, "stand_trim_deg", 0.0f, -20.0f, 20.0f},
 };
 
 const Def* find(uint8_t id) {

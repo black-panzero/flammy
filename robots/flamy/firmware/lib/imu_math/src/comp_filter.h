@@ -34,6 +34,13 @@ inline float accel_trust(float ax, float ay, float az, float dev_max_g = 0.5f) {
 
 inline float accel_pitch_deg(float ax, float az) { return atan2f(-ax, az) * RAD2DEG; }
 
+// Angle difference wrapped to (-180, 180] (pitch stays valid lying down / upside down).
+inline float wrap180(float d) {
+  while (d > 180.0f) d -= 360.0f;
+  while (d <= -180.0f) d += 360.0f;
+  return d;
+}
+
 class ComplementaryFilter {
  public:
   // Initialise straight from the accelerometer (call once at start / after a
@@ -53,8 +60,9 @@ class ComplementaryFilter {
     rate_ = b.gy;
     const float gyro_pitch = pitch_ + rate_ * dt;
     const float acc_pitch = accel_pitch_deg(b.ax, b.az);
-    const float k = (1.0f - alpha) * accel_trust(b.ax, b.ay, b.az);
-    pitch_ = (1.0f - k) * gyro_pitch + k * acc_pitch;
+    trust_ = accel_trust(b.ax, b.ay, b.az);
+    const float k = (1.0f - alpha) * trust_;
+    pitch_ = wrap180(gyro_pitch + k * wrap180(acc_pitch - gyro_pitch));
     last_k_ = k;
     return pitch_;
   }
@@ -62,6 +70,7 @@ class ComplementaryFilter {
   float pitch_deg() const { return pitch_; }
   float pitch_rate_dps() const { return rate_; }
   float last_accel_weight() const { return last_k_; }
+  float accel_trust_last() const { return trust_; }  // 0..1, IMU frame accel_trust
   bool initialised() const { return initialised_; }
   void invalidate() { initialised_ = false; }
 
@@ -69,6 +78,7 @@ class ComplementaryFilter {
   float pitch_ = 0.0f;
   float rate_ = 0.0f;
   float last_k_ = 0.0f;
+  float trust_ = 0.0f;
   bool initialised_ = false;
 };
 

@@ -19,6 +19,7 @@ import { setupView } from './views/setup.js';
 import { firmwareView } from './views/firmware.js';
 import { tuneView } from './views/tune.js';
 import { trainView } from './views/train.js';
+import { arenaPage } from './views/arena.js';
 import { missionsView } from './views/missions.js';
 import { hardwareView } from './views/hardware.js';
 import { logsView } from './views/logs.js';
@@ -57,7 +58,7 @@ function cycleTheme() {
 }
 
 // ---------------------------------------------------------------- pages
-const MAKERS = { overview: overviewView, live: liveView, setup: setupView, firmware: firmwareView, tune: tuneView, train: trainView, missions: missionsView, hardware: hardwareView, logs: logsView };
+const MAKERS = { overview: overviewView, live: liveView, setup: setupView, firmware: firmwareView, tune: tuneView, train: trainView, arena: arenaPage, missions: missionsView, hardware: hardwareView, logs: logsView };
 const LEGACY = { simulate: 'train', builder: 'hardware' };   // old #/simulate, #/builder links
 
 const main = h('main.main#main', { tabindex: '-1' });
@@ -78,11 +79,12 @@ let home = null;
 
 // ---------------------------------------------------------------- rail
 const homeLink = h('a.rail-home', { href: '#/', 'data-id': 'home' }, icon('robots'), h('span.rail-label', 'All robots'), h('span.rail-key', '0'));
-const railLinks = PAGE_ORDER.map((p, i) => h('a', { href: '#/', 'data-id': p }, icon(PAGES[p].icon), h('span.rail-label', PAGES[p].name), h('span.rail-key', String(i + 1))));
+const railLinks = PAGE_ORDER.map((p, i) => h('a', { href: '#/', 'data-id': p }, icon(PAGES[p].icon), h('span.rail-label', PAGES[p].name), i < 9 ? h('span.rail-key', String(i + 1)) : null));
 const railFoot = h('div.rail-foot');
 const rail = h('nav.rail', { 'aria-label': 'Sections' }, homeLink, h('hr.rail-sep'), railLinks, railFoot);
 function renderRail() {
   const id = activeId(), pages = new Set(descriptor(id)?.pages || PAGE_ORDER);
+  if (pages.has('train')) pages.add('arena');   // the arena comes with the simulator (older descriptors don't list it)
   railLinks.forEach(a => { a.hidden = !pages.has(a.dataset.id); a.href = `#/${id}/${a.dataset.id}`; });
 }
 store.on('robotId', renderRail);
@@ -240,9 +242,10 @@ setTimeout(() => { if (!ready) { ready = true; renderRail(); route(); } }, 3500)
 // ---------------------------------------------------------------- commands
 function commands() {
   const id = activeId(), d = descriptor(id) || {};
-  const armed = !['idle', 'estop', 'boot', undefined].includes(store.get('robot')?.state_name);
+  const armed = !['idle', 'estop', 'boot', 'resting', 'lowering', undefined].includes(store.get('robot')?.state_name);
   const rec = store.get('recording')?.active;
   const controls = d.live?.controls || [];
+  const stand = !!store.get('hasAct') || (d.joints || []).includes('stand_joint');
   let o = 0;
   const c = (group, title, ic, run, extra = {}) => ({ group, title, icon: ic, run, order: o++, ...extra });
   const page = current?.home ? 'overview' : current?.page || 'overview';
@@ -262,7 +265,14 @@ function commands() {
     c(d.name || 'Robot', 'Save params to robot', 'flash', () => { send({ type: 'param_save' }); store.set('saved', { ...store.get('params') }); toast('Saved to robot (NVS)'); }),
     ...workspaceIds().filter(w => w !== id).map(w => c('Workspaces', `Switch to ${descriptor(w)?.name || w}`, 'robots', () => go(page, w), { keywords: `robot workspace select ${descriptor(w)?.kind || ''}` })),
     c('Workspaces', 'All robots', 'robots', () => go('home'), { keywords: 'home picker workspaces', hint: '0' }),
-    ...PAGE_ORDER.map((p, i) => c('Go to', `Go to ${PAGES[p].name}`, PAGES[p].icon, () => go(p), { hint: String(i + 1), keywords: p })),
+    ...PAGE_ORDER.map((p, i) => c('Go to', `Go to ${PAGES[p].name}`, PAGES[p].icon, () => go(p), { hint: i < 9 ? String(i + 1) : undefined, keywords: p })),
+    c('Simulate', 'Open the training arena', 'arena', () => go('arena'), { keywords: 'arena terrain skills evaluate' }),
+    ...(stand ? [
+    c(d.name || 'Robot', 'Skill: Get up', 'sparkle', () => send({ type: 'skill', skill: 'get_up', skill_id: 2, action: 'start', arg: 0 }), { keywords: 'stand recover' }),
+    c(d.name || 'Robot', 'Skill: Rest down', 'sparkle', () => send({ type: 'skill', skill: 'rest_down', skill_id: 3, action: 'start', arg: 0 }), { keywords: 'stand lie' }),
+    c(d.name || 'Robot', 'Stand: deploy', 'arm', () => send({ type: 'stand', mode: 'deploy', angle_deg: 0 }), { keywords: 'kickstand' }),
+    c(d.name || 'Robot', 'Stand: stow', 'arm', () => send({ type: 'stand', mode: 'stow', angle_deg: 0 }), { keywords: 'kickstand' }),
+    ] : []),
     ...Object.entries(PRESETS).map(([pid, p]) => c('Drive', `Speed: ${p.label}`, 'drive', () => setPreset(pid), { keywords: 'preset' })),
     c('Drive', 'Clear odometry trail', 'reset', resetTrail),
     c('Simulate', 'Start sim', 'play', () => send({ type: 'sim', action: 'start' })),

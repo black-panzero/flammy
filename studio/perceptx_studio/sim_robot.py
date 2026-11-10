@@ -1,7 +1,8 @@
 """SimRobot: runs a robot simulator (robots/<id>/sim/<id>_sim.py, loaded by perceptx_studio.sims from the
 manifest `sim:` block, protocol/SIM_INTERFACE.md) in a real-time background thread and exposes it as an FWP1
 UDP endpoint on 127.0.0.1:4211 (src = 4), so RobotLink — or the iPhone app, or any tool — talks to the
-sim exactly like to the real robot. Robots with joints also get JOINTS frames at JOINTS_HZ.
+sim exactly like to the real robot. Robots with joints also get JOINTS frames at JOINTS_HZ; sims with imu() /
+actuators() (Flamy) send IMU / ACTUATORS with every STATE, and drain_logs() becomes broadcast LOG frames.
 """
 from __future__ import annotations
 
@@ -170,6 +171,7 @@ class SimRobot:
         next_t = time.perf_counter()
         next_telem = next_joints = sim.time
         has_joints = callable(getattr(sim, "joints", None))
+        has_logs = callable(getattr(sim, "drain_logs", None))
         rtf_wall, rtf_sim = time.perf_counter(), sim.time
         while not self._stop.is_set():
             self._drain_cmds()
@@ -183,6 +185,8 @@ class SimRobot:
             if has_joints and sim.time >= next_joints:
                 next_joints = sim.time + 1.0 / JOINTS_HZ
                 self._broadcast_joints(sock)
+            if has_logs:
+                self._broadcast_logs(sock)
             now = time.perf_counter()
             if now - rtf_wall >= 1.0:
                 self.realtime_factor = (sim.time - rtf_sim) / (now - rtf_wall)
@@ -280,9 +284,27 @@ class SimRobot:
         st = self.sim.state()
         if not getattr(st, "loop_us", 0):
             st.loop_us = loop_us
-        payload = st.pack()
+        frames = [(P.STATE, st.pack())]
+        for name, typ in (("imu", P.IMU), ("actuators", P.ACTUATORS)):
+            fn = getattr(self.sim, name, None)
+            if callable(fn):
+                try:
+                    frames.append((typ, fn().pack()))
+                except Exception as e:  # a sim bug must not kill telemetry
+                    log.debug("sim %s() failed: %s", name, e)
         for addr in list(self._subs):
-            self._sendto(sock, P.STATE, payload, addr)
+            for t, payload in frames:
+                self._sendto(sock, t, payload, addr)
+
+    def _broadcast_logs(self, sock: socket.socket) -> None:
+        try:
+            entries = self.sim.drain_logs() or []
+        except Exception as e:
+            log.debug("sim drain_logs() failed: %s", e)
+            return
+        for level, text in entries:
+            for addr in list(self._subs):
+                self._sendto(sock, P.LOG, P.log(int(level), str(text)), addr)
 
     def _broadcast_joints(self, sock: socket.socket) -> None:
         if not self._subs:

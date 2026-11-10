@@ -78,7 +78,7 @@ struct FWP1Tests {
     @Test("vector file is bundled and complete")
     func vectorFileIsBundledAndComplete() throws {
         let file = try VectorFile.load()
-        #expect(file.vectors.count == 20)
+        #expect(file.vectors.count == 25)
         #expect(Set(file.vectors.map(\.type)) == Set(FWP1.MessageType.allCases.map(\.rawValue)))
     }
 
@@ -196,6 +196,31 @@ struct FWP1Tests {
             #expect((force ? 1.0 : 0.0) == (try v.number("value")))
         case .paramGet(let id):
             #expect(Double(id) == (try v.number("value")))
+        case .stand(let mode, let angle):
+            #expect(Double(mode) == (try v.number("mode")))
+            #expect(Double(angle) == (try v.number("angle_cdeg")))
+            #expect(FWP1.StandMode(rawValue: mode)?.wireName == v.decoded["mode_name"]?.string)
+        case .skill(let id, let action, let arg):
+            #expect(Double(id) == (try v.number("skill_id")))
+            #expect(Double(action) == (try v.number("action")))
+            #expect(Double(arg) == (try v.number("arg")))
+            #expect(FWP1.skillNames[id] == v.decoded["skill"]?.string)
+        case .imu(let m):
+            #expect(Double(m.tMs) == (try v.number("t_ms")))
+            for (got, key) in [(m.ax, "ax"), (m.ay, "ay"), (m.az, "az"), (m.gx, "gx"), (m.gy, "gy"), (m.gz, "gz"),
+                               (m.pitch, "pitch"), (m.roll, "roll"), (m.accelTrust, "accel_trust")] {
+                #expect(abs(got - (try v.number(key))) < 1e-9)
+            }
+        case .actuators(let a):
+            #expect(Double(a.tMs) == (try v.number("t_ms")))
+            for (got, key) in [(a.thrustL, "thrust_l"), (a.thrustR, "thrust_r"), (a.dutyL, "duty_l"), (a.dutyR, "duty_r"),
+                               (a.standDeg, "stand_deg"), (a.standCmdDeg, "stand_cmd_deg")] {
+                #expect(abs(got - (try v.number(key))) < 1e-9)
+            }
+            #expect(Double(a.phase) == (try v.number("phase")))
+            #expect(a.phaseName == v.decoded["phase_name"]?.string)
+            #expect(a.skillName == v.decoded["skill"]?.string)
+            #expect(Double(a.skillTMs) == (try v.number("skill_t_ms")))
         case .estop, .paramSave, .wifiSet, .emoteLED:
             break   // the reference decodes no fields for these
         }
@@ -260,6 +285,29 @@ struct FWP1Tests {
         case .paramSave: return .paramSave
         case .wifiSet: return .wifi(ssid: "HomeNet", password: "s3cret!")          // inputs from protocol.py _vectors()
         case .emoteLED: return .emoteLED(r: 255, g: 96, b: 32, pattern: 1)        // inputs from protocol.py _vectors()
+        case .stand:
+            return .standCommand(try #require(FWP1.StandMode(rawValue: UInt8(try v.number("mode")))),
+                                 restDeg: try v.number("angle_cdeg") / 100)
+        case .skill:
+            return .skillCommand(id: UInt8(try v.number("skill_id")), start: try v.number("action") != 0,
+                                 arg: try v.number("arg"))
+        case .imu:
+            var m = FWP1.Imu()
+            m.tMs = UInt32(try v.number("t_ms"))
+            m.ax = try v.number("ax"); m.ay = try v.number("ay"); m.az = try v.number("az")
+            m.gx = try v.number("gx"); m.gy = try v.number("gy"); m.gz = try v.number("gz")
+            m.pitch = try v.number("pitch"); m.roll = try v.number("roll")
+            m.accelTrust = try v.number("accel_trust")
+            return .imu(m)
+        case .actuators:
+            var a = FWP1.Actuators()
+            a.tMs = UInt32(try v.number("t_ms"))
+            a.thrustL = try v.number("thrust_l"); a.thrustR = try v.number("thrust_r")
+            a.dutyL = try v.number("duty_l"); a.dutyR = try v.number("duty_r")
+            a.standDeg = try v.number("stand_deg"); a.standCmdDeg = try v.number("stand_cmd_deg")
+            a.phase = UInt8(try v.number("phase")); a.skillID = UInt8(try v.number("skill_id"))
+            a.skillTMs = Int(try v.number("skill_t_ms"))
+            return .actuators(a)
         case .state:
             var s = FWP1.State()
             s.tMs = UInt32(try v.number("t_ms"))

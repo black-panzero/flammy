@@ -29,8 +29,9 @@ void Supervisor::begin(uint32_t now_ms, uint8_t boot_faults) {
   event("boot complete");
 }
 
-void Supervisor::event(const char* e) {
+void Supervisor::event(const char* e, int level) {
   event_ = e;
+  event_level_ = level;
   ++event_n_;
 }
 
@@ -38,6 +39,7 @@ void Supervisor::enter(uint8_t st) {
   if (st == state_) return;
   state_ = st;
   upright_timing_ = false;
+  skill_req_ = SK_NONE;
   if (st == ST_BALANCING) reset_req_ = true;
   if (st != ST_BALANCING && st != ST_WHEELS_TEST) {
     cmd_v_ = cmd_w_ = 0;
@@ -46,13 +48,60 @@ void Supervisor::enter(uint8_t st) {
   }
 }
 
+// BALANCING without resetting the controller (get_up hands over a running balance loop).
+void Supervisor::enter_keep(uint8_t st) {
+  const bool was = reset_req_;
+  enter(st);
+  reset_req_ = was;
+}
+
+void Supervisor::request_skill(uint8_t id, int16_t arg) {
+  skill_req_ = id;
+  skill_arg_ = arg;
+  ++skill_epoch_;
+}
+
+bool Supervisor::lying() const {
+  return fabsf(pitch_ - cfg_.pitch_trim_deg) > cfg_.fall_angle_deg;
+}
+
+bool Supervisor::known(uint8_t id) const {
+  if (skill_known_) return skill_known_(id);
+  return id >= SK_BALANCE && id <= SK_DRIVE_STRAIGHT;
+}
+
+void Supervisor::start_getup() {
+  getup_tries_ = 0;
+  faults_ &= (uint8_t)~F_TILT;
+  enter(ST_GETTING_UP);
+  request_skill(SK_GET_UP);
+  event("getting up");
+}
+
+void Supervisor::start_lowering(uint8_t skill, const char* why) {
+  enter(ST_LOWERING);
+  request_skill(skill);
+  event(why);
+}
+
+// STAND / SKILL: owner only; with no owner yet the sender becomes it (like ARM).
+bool Supervisor::owner_ok(uint32_t now, uint8_t src) {
+  if (owner_ == src) return true;
+  if (owner_ == 0 && claim_allowed(now, src, false)) {
+    owner_ = src;
+    return true;
+  }
+  return false;
+}
+
 void Supervisor::disarm_to(uint8_t st) {
   armed_ = false;
   enter(st);
 }
 
 bool Supervisor::motors_enabled() const {
-  return state_ == ST_BALANCING || state_ == ST_WHEELS_TEST;
+  return state_ == ST_BALANCING || state_ == ST_WHEELS_TEST || state_ == ST_GETTING_UP ||
+         state_ == ST_LOWERING;
 }
 bool Supervisor::balancing() const { return state_ == ST_BALANCING; }
 bool Supervisor::wheels_test() const { return state_ == ST_WHEELS_TEST; }
@@ -78,7 +127,9 @@ void Supervisor::apply_mode_state() {
   }
   switch (mode_) {
     case MODE_BALANCE:
-      if (state_ != ST_BALANCING && state_ != ST_FALLEN) enter(ST_ARMED_WAIT);
+      if (state_ != ST_BALANCING && state_ != ST_FALLEN && state_ != ST_GETTING_UP &&
+          state_ != ST_LOWERING && state_ != ST_RESTING)
+        enter(ST_ARMED_WAIT);
       break;
     case MODE_WHEELS_TEST:
       enter(ST_WHEELS_TEST);
@@ -97,8 +148,17 @@ RxResult Supervisor::do_arm(uint32_t now, uint8_t src, uint8_t on) {
       return {true, ACK_OK};
     }
     if (state_ == ST_CALIBRATING) return {true, ACK_OK};
-    disarm_to(ST_IDLE);
-    event("disarmed");
+    armed_ = false;
+    if (state_ == ST_BALANCING && cfg_.stand_auto) {
+      start_lowering(SK_REST_DOWN, "disarmed: resting down on the stand");
+    } else if (state_ == ST_GETTING_UP) {
+      start_lowering(SK_CATCH, "get-up aborted: back onto the stand");
+    } else if (state_ == ST_LOWERING || state_ == ST_RESTING) {
+      event("disarmed");
+    } else {
+      disarm_to(ST_IDLE);
+      event("disarmed");
+    }
     return {true, ACK_OK};
   }
   // ARM(1)
@@ -123,8 +183,19 @@ RxResult Supervisor::do_arm(uint32_t now, uint8_t src, uint8_t on) {
   }
   faults_ &= (uint8_t) ~(F_TILT | F_CMD_TIMEOUT | F_BROWNOUT);
   if (mode_ != MODE_BALANCE && mode_ != MODE_WHEELS_TEST) mode_ = MODE_BALANCE;
+  const bool was_armed = armed_;
   armed_ = true;
   if (state_ == ST_ESTOP) state_ = ST_IDLE;  // ARM is the only way out of ESTOP
+  const bool lying_rest =
+      state_ == ST_RESTING || state_ == ST_FALLEN || (state_ == ST_IDLE && lying());
+  if (mode_ == MODE_BALANCE && cfg_.getup_enable && lying_rest) {
+    start_getup();
+    return {true, ACK_OK};
+  }
+  if (state_ == ST_LOWERING) {  // finish lowering, then get straight back up
+    if (!was_armed) event("armed: getting up once resting");
+    return {true, ACK_OK};
+  }
   apply_mode_state();
   event("armed");
   return {true, ACK_OK};
@@ -134,6 +205,10 @@ RxResult Supervisor::do_mode(uint32_t now, uint8_t src, uint8_t m) {
   (void)now;
   if (m > MODE_CALIBRATE_IMU) return {true, ACK_BAD_PAYLOAD};
   if (owner_ != 0 && owner_ != src) return {true, ACK_NOT_OWNER};
+  if (state_ == ST_GETTING_UP || state_ == ST_LOWERING) {
+    event("mode refused: skill running");
+    return {true, ACK_REFUSED};
+  }
   if (m == MODE_CALIBRATE_IMU) {
     if (state_ == ST_BALANCING || state_ == ST_ESTOP) {
       event("calibrate refused: disarm first");
@@ -146,13 +221,75 @@ RxResult Supervisor::do_mode(uint32_t now, uint8_t src, uint8_t m) {
     return {true, ACK_OK};
   }
   if (state_ == ST_CALIBRATING) return {true, ACK_REFUSED};
-  if (m == MODE_WHEELS_TEST && (state_ == ST_BALANCING || state_ == ST_FALLEN)) {
+  if (m == MODE_WHEELS_TEST &&
+      (state_ == ST_BALANCING || state_ == ST_FALLEN || state_ == ST_RESTING)) {
     event("wheels test refused while balancing: disarm first");
     return {true, ACK_REFUSED};
   }
   mode_ = m;
   if (m == MODE_IDLE) armed_ = false;
   apply_mode_state();
+  return {true, ACK_OK};
+}
+
+RxResult Supervisor::do_stand(uint32_t now, uint8_t src, const uint8_t* p, size_t len) {
+  Stand st;
+  if (!parse_stand(p, len, &st)) return {true, ACK_BAD_PAYLOAD};
+  if (st.mode > STAND_AUTO || !(st.angle_cdeg == 0 || (st.angle_cdeg >= 100 && st.angle_cdeg <= 6000)))
+    return {true, ACK_BAD_PAYLOAD};
+  if (!owner_ok(now, src)) return {true, ACK_NOT_OWNER};
+  if (state_ == ST_ESTOP) return {true, ACK_REFUSED};
+  if (st.mode == STAND_STOW &&
+      (state_ == ST_RESTING || state_ == ST_LOWERING || state_ == ST_GETTING_UP)) {
+    event("stand stow refused: the robot is resting on it");
+    return {true, ACK_REFUSED};
+  }
+  stand_override_ = st.mode;
+  stand_rest_override_ = st.angle_cdeg / 100.0f;
+  event(st.mode == STAND_STOW ? "stand: stow" : st.mode == STAND_DEPLOY ? "stand: deploy" : "stand: auto");
+  return {true, ACK_OK};
+}
+
+RxResult Supervisor::do_skill(uint32_t now, uint8_t src, const uint8_t* p, size_t len) {
+  Skill sk;
+  if (!parse_skill(p, len, &sk)) return {true, ACK_BAD_PAYLOAD};
+  if (!owner_ok(now, src)) return {true, ACK_NOT_OWNER};
+  if (sk.skill_id == SK_CATCH || !known(sk.skill_id)) return {true, ACK_UNKNOWN_SKILL};
+  if (sk.action == 0) {
+    if (skill_req_ == sk.skill_id && state_ == ST_BALANCING) {
+      skill_req_ = SK_NONE;
+      event("skill stopped");
+    } else if (state_ == ST_GETTING_UP && sk.skill_id == SK_GET_UP) {
+      return do_arm(now, src, 0);
+    } else if (state_ == ST_LOWERING) {
+      return {true, ACK_REFUSED};
+    }
+    return {true, ACK_OK};
+  }
+  if (sk.action != 1) return {true, ACK_BAD_PAYLOAD};
+  if (sk.skill_id == SK_BALANCE) return do_arm(now, src, 1);
+  if (sk.skill_id == SK_GET_UP) {
+    if (state_ == ST_BALANCING || state_ == ST_GETTING_UP) return {true, ACK_OK};
+    if (state_ == ST_ESTOP || state_ == ST_CALIBRATING || (faults_ & (F_IMU | F_MOTOR | F_LOW_BATT)))
+      return {true, ACK_REFUSED};
+    if (state_ == ST_RESTING || state_ == ST_FALLEN || lying()) {
+      armed_ = true;
+      mode_ = MODE_BALANCE;
+      start_getup();
+      return {true, ACK_OK};
+    }
+    return {true, ACK_REFUSED};
+  }
+  if (state_ != ST_BALANCING) return {true, ACK_REFUSED};
+  if (sk.skill_id == SK_REST_DOWN) {
+    armed_ = false;
+    start_lowering(SK_REST_DOWN, "resting down on the stand");
+    return {true, ACK_OK};
+  }
+  request_skill(sk.skill_id, sk.arg);
+  target_v_ = target_w_ = 0;
+  drive_active_ = false;
+  event("skill started");
   return {true, ACK_OK};
 }
 
@@ -198,8 +335,16 @@ RxResult Supervisor::on_frame(uint32_t now, uint8_t src, uint8_t type, const uin
       uint32_t ttl = d.ttl_ms > MAX_TTL_MS ? MAX_TTL_MS : d.ttl_ms;
       drive_expiry_ms_ = now + ttl;
       drive_active_ = ttl > 0;
+      if ((d.v_mm_s || d.w_mrad_s) && state_ == ST_BALANCING && skill_req_ >= SK_TURN_LEFT) {
+        skill_req_ = SK_NONE;  // the operator takes over from a motion skill
+        event("skill cancelled by DRIVE");
+      }
       return {false, ACK_OK};  // DRIVE is not ACKed on success (rate)
     }
+    case T_STAND:
+      return do_stand(now, src, p, len);
+    case T_SKILL:
+      return do_skill(now, src, p, len);
     case T_ARM: {
       uint8_t on;
       if (!parse_u8(p, len, &on)) return {true, ACK_BAD_PAYLOAD};
@@ -238,7 +383,55 @@ void Supervisor::calibration_done(bool ok) {
     faults_ &= (uint8_t)~F_IMU;
     event("IMU calibration done");
   } else {
-    event("IMU calibration failed: robot moved");
+    event("IMU calibration failed: robot moved", EVENT_WARN);
+  }
+}
+
+void Supervisor::skill_finished(uint8_t id, bool ok) {
+  if (id != skill_req_ || id == SK_NONE) return;
+  if (id == SK_GET_UP && state_ == ST_GETTING_UP) {
+    if (ok) {
+      armed_ = true;
+      faults_ &= (uint8_t)~F_TILT;
+      enter_keep(ST_BALANCING);
+      event("got up: balancing");
+      return;
+    }
+    ++getup_tries_;
+    if (getup_tries_ < cfg_.getup_max_tries) {
+      ++skill_epoch_;  // same skill again
+      event("get-up attempt failed: retrying", EVENT_WARN);
+    } else {
+      armed_ = false;
+      faults_ |= F_TILT;
+      enter(ST_FALLEN);
+      event("get-up failed after max tries: help me up", EVENT_WARN);
+    }
+    return;
+  }
+  if ((id == SK_REST_DOWN || id == SK_CATCH) && state_ == ST_LOWERING) {
+    if (ok) {
+      if (armed_ && cfg_.getup_enable) {
+        start_getup();
+      } else {
+        armed_ = false;
+        enter(ST_RESTING);
+        event("resting on the stand");
+      }
+    } else if (id == SK_REST_DOWN) {
+      request_skill(SK_CATCH);
+      event("rest-down lost the body: catching", EVENT_WARN);
+    } else {
+      armed_ = false;
+      faults_ |= F_TILT;
+      enter(ST_FALLEN);
+      event("fallen: not on the stand", EVENT_WARN);
+    }
+    return;
+  }
+  if (state_ == ST_BALANCING) {
+    skill_req_ = SK_NONE;
+    event(ok ? "skill done" : "skill failed");
   }
 }
 
@@ -246,13 +439,15 @@ void Supervisor::tick(const TickIn& in) {
   const uint32_t now = in.now_ms;
   now_ = now;
   if (state_ == ST_BOOT) return;
+  pitch_ = in.pitch_deg;
   const float dt = (in.dt > 0 && in.dt < 0.1f) ? in.dt : 0.005f;
 
   // --- motor fault (init failure) is permanent
   if (!in.motor_ok) {
     if (!(faults_ & F_MOTOR)) event("motor driver fault");
     faults_ |= F_MOTOR;
-    if (motors_enabled() || state_ == ST_ARMED_WAIT || state_ == ST_FALLEN) disarm_to(ST_IDLE);
+    if (motors_enabled() || state_ == ST_ARMED_WAIT || state_ == ST_FALLEN || state_ == ST_RESTING)
+      disarm_to(ST_IDLE);
   }
 
   // --- IMU health
@@ -261,8 +456,7 @@ void Supervisor::tick(const TickIn& in) {
     if (++imu_fail_ >= IMU_FAIL_TICKS) {
       if (!(faults_ & F_IMU)) event("IMU fault: motors off");
       faults_ |= F_IMU;
-      if (state_ == ST_BALANCING || state_ == ST_WHEELS_TEST || state_ == ST_ARMED_WAIT ||
-          state_ == ST_FALLEN)
+      if (motors_enabled() || state_ == ST_ARMED_WAIT || state_ == ST_FALLEN)
         disarm_to(ST_IDLE);
     }
   } else {
@@ -279,7 +473,7 @@ void Supervisor::tick(const TickIn& in) {
       if (!low_timing_) { low_timing_ = true; low_since_ = now; }
       if (!(faults_ & F_LOW_BATT) && since(now, low_since_) >= (int32_t)LOW_BATT_HOLD_MS) {
         faults_ |= F_LOW_BATT;
-        event("low battery");
+        event("low battery", EVENT_WARN);
       }
     } else if (in.vbat_mv > cfg_.vbat_low_mv + LOW_BATT_HYST_MV) {
       low_timing_ = false;
@@ -316,8 +510,13 @@ void Supervisor::tick(const TickIn& in) {
     case ST_BALANCING:
       if (fabsf(in.pitch_deg) > cfg_.fall_angle_deg) {
         faults_ |= F_TILT;
-        enter(ST_FALLEN);
-        event("fallen: motors off");
+        if (cfg_.stand_auto) {
+          armed_ = false;
+          start_lowering(SK_CATCH, "fallen: catching on the stand");
+        } else {
+          enter(ST_FALLEN);
+          event("fallen: motors off");
+        }
       }
       break;
     case ST_FALLEN:
@@ -338,7 +537,7 @@ void Supervisor::tick(const TickIn& in) {
 
   // --- setpoint: TTL / timeout -> 0, then ramp
   float tv = 0, tw = 0;
-  const bool active = motors_enabled();
+  const bool active = state_ == ST_BALANCING || state_ == ST_WHEELS_TEST;
   if (active && drive_active_ && since(now, drive_expiry_ms_) < 0 &&
       !(faults_ & F_CMD_TIMEOUT)) {
     tv = target_v_;

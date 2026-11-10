@@ -18,6 +18,16 @@ struct Telemetry {
   uint32_t loop_us;
   uint32_t loop_max_us;
   uint32_t tick;  // increments every control tick (stall detection)
+  // IMU frame (body axes, bias removed)
+  float ax, ay, az;  // g
+  float gx, gy, gz;  // deg/s
+  float roll_deg, accel_trust;
+  // ACTUATORS frame
+  float thrust_l, thrust_r;  // m/s² wheel accel command
+  float duty_l, duty_r;      // -1..1 (stepper: speed cmd / max speed)
+  float stand_deg, stand_cmd_deg;
+  uint8_t phase, skill_id;
+  uint32_t skill_t_ms;
 };
 
 extern params::Store g_params;

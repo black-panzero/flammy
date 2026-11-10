@@ -4,7 +4,7 @@
 //   `workspace` message for a robot yet. A server descriptor always wins.
 //   WORKSPACE_BLOCKS mirror the `workspace:` blocks in robots/*/robot.yaml for the built-in robots.
 
-export const PAGE_IDS = ['overview', 'live', 'setup', 'firmware', 'tune', 'train', 'missions', 'hardware', 'logs'];
+export const PAGE_IDS = ['overview', 'live', 'setup', 'firmware', 'tune', 'train', 'arena', 'missions', 'hardware', 'logs'];
 
 const RENDERS = {
   flamy: ['flamy_front34.png', 'flamy_side.png', 'flamy_rear34.png', 'flamy_top.png', 'flamy_exploded.png'],
@@ -33,6 +33,7 @@ export const WORKSPACE_BLOCKS = {
       { title: 'Turning', params: ['k_yaw', 'kp_yaw', 'max_turn_mrad_s'] },
       { title: 'Limits', params: ['fall_angle_deg', 'max_speed_mm_s', 'max_accel_mm_s2', 'cmd_timeout_ms'] },
       { title: 'Filters', params: ['comp_alpha'] },
+      { title: 'Stand & get-up', params: ['stand_rest_deg', 'stand_auto', 'getup_enable', 'stand_speed_dps', 'getup_max_tries', 'stand_trim_deg'] },
       { title: 'Hardware', params: ['wheel_diameter_mm', 'track_mm', 'steps_per_rev', 'vbat_scale', 'vbat_low_mv', 'telem_hz', 'invert_left', 'invert_right', 'kp_motor_dc', 'deadband_dc'] },
     ] },
     missions: { skills: ['go_to', 'check_place', 'come_here', 'follow', 'turn_around', 'patrol'] },

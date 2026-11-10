@@ -43,7 +43,7 @@
     <jointpos name="door_angle" joint="door_hinge"/>
   </sensor>
   <keyframe>
-    <!-- Flamy standing upright at the origin, door ajar 0.4 rad -->
-    <key name="home" qpos="0 0 0.045 1 0 0 0 0 0 0.4"/>
+    <!-- Flamy standing upright at the origin (stand stowed), door ajar 0.4 rad -->
+    <key name="home" qpos="0 0 0.045 1 0 0 0 0 0 0 0.4"/>
   </keyframe>
 </mujoco>

@@ -54,7 +54,7 @@ on first start (flamy gets the old recordings/train; places → shared).
 | `workspace` | the full **WorkspaceDescriptor** of the active robot. Sent on connect and after every switch. |
 | `workspace_switch` | `{status: "ok" \| "refused" \| "confirm", from, to, reason}` |
 | `setup` | `{robot, steps: [{id, title, doc_url, action, done, done_at}] , progress: 0..1}` |
-| `firmware` | `{robot, project_exists, envs, default_env, pio_available}` (build/flash arrive in W3) |
+| `firmware` | `{robot, project_exists, envs, default_env, pio_available, status, monitor_baud}` + the Firmware tool state (`history`, `job`, `monitor`, `pio_path`; jobs and the serial monitor: STUDIO_API.md "Firmware") |
 
 **WorkspaceCard** `{id, name, kind, glyph, render_url|null, status: "sim"|"online"|"offline", sim_available,
 setup_progress: 0..1, last_session: iso|null, firmware_status: "ready"|"planned"}`

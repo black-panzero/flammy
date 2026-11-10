@@ -11,6 +11,8 @@ import { cadView } from '../components/cad_view.js';
 import { joystick } from '../components/joystick.js';
 import { PRESETS, setPreset, setJoy, presetFor } from '../drive.js';
 import { human } from './common.js';
+import { imuTile, driveBars, recoveryPanel } from '../components/recovery.js';
+import { imu } from '../model.js';
 
 const GAITS = [['tripod', 'Tripod'], ['ripple', 'Ripple'], ['wave', 'Wave']];
 
@@ -77,24 +79,46 @@ export function liveView(ws) {
   let instUrl = D.live?.instrument_url;
   ws.on('descRev', () => { const u = ws.desc()?.live?.instrument_url; if (u !== instUrl) { instUrl = u; mountInstrument(); } });
 
+  // IMU and odometry share the middle slot on robots that send IMU (one segmented control in each head)
+  let midTab = 'imu';
+  const midSegs = [];
+  const midSeg = () => { const sg = h('div.seg.inst-seg', { role: 'tablist', 'aria-label': 'Instrument' },
+    [['imu', 'IMU'], ['odo', 'Odometry']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setMid(k) }, l))); midSegs.push(sg); return sg; };
+  const imuT = imuTile({ tabs: midSeg() });
   const odoSub = h('span.inst-sub.num');
   const odoCanvas = h('canvas.inst-canvas', { role: 'img', 'aria-label': 'Top-down odometry trail' });
   const odoTile = h('section.card.inst.inst-odo',
     h('div.inst-head', h('div', h('h2', 'Odometry'), odoSub),
-      h('button.btn.btn-sm.btn-quiet', { onclick: resetTrail, title: 'Clear the trail' }, icon('reset'), 'Clear')),
+      h('div.inst-head-r', h('button.btn.btn-sm.btn-quiet.btn-icon', { onclick: resetTrail, title: 'Clear the trail', 'aria-label': 'Clear the trail' }, icon('reset')), midSeg())),
     h('div.inst-body', odoCanvas));
+  function setMid(k) {
+    midTab = k;
+    for (const sg of midSegs) sg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
+    imuT.el.classList.toggle('is-off', k !== 'imu');
+    odoTile.classList.toggle('is-off', k !== 'odo');
+  }
   odometryView(odoCanvas);
 
   const wl = h('span.num'), wr = h('span.num');
   const wheelCanvas = h('canvas.inst-canvas', { role: 'img', 'aria-label': 'Wheel speeds, left and right, with commanded speed' });
+  const thrustCanvas = h('canvas.inst-canvas.thrust-canvas', { role: 'img', 'aria-label': 'Per wheel: measured speed and commanded thrust' });
+  const wheelSub = h('span.inst-sub', 'mm/s');
+  // robots that send ACTUATORS: speed (v) and thrust (a) per wheel, duty in the legend
+  const A = {};
+  for (const k of ['vl', 'vr', 'al', 'ar', 'dl', 'dr']) A[k] = h('span.num');
+  const thrustLegend = h('div.thrust-legend',
+    h('span.faint', ''), h('span.faint.tl-h', 'L'), h('span.faint.tl-h', 'R'),
+    h('span.faint', 'v'), A.vl, A.vr, h('span.faint', 'a'), A.al, A.ar, h('span.faint', 'duty'), A.dl, A.dr);
   const wheelTile = h('section.card.inst.inst-wheels',
-    h('div.inst-head', h('div', h('h2', 'Wheels'), h('span.inst-sub', 'mm/s'))),
-    h('div.inst-body', wheelCanvas),
-    h('div.wheel-legend', h('span', h('span.faint', 'L '), wl), h('span', h('span.faint', 'R '), wr)));
+    h('div.inst-head', h('div', h('h2', 'Wheels'), wheelSub)),
+    h('div.inst-body', wheelCanvas, thrustCanvas),
+    h('div.wheel-legend', h('span', h('span.faint', 'L '), wl), h('span', h('span.faint', 'R '), wr)),
+    thrustLegend);
   wheelBars(wheelCanvas);
+  driveBars(thrustCanvas);
 
   const wheelTitle = wheelTile.querySelector('h2');
-  const instruments = h('div.live-instr', instTile, odoTile, wheelTile);
+  const instruments = h('div.live-instr', instTile, imuT.el, odoTile, wheelTile);
 
   // ---------- drive ----------
   const srcTag = h('span.tag', 'Idle');
@@ -127,10 +151,12 @@ export function liveView(ws) {
   const modeLabel = h('span', 'Mode');
   const modeRow = h('div.field-row', h('div.row-label', modeLabel), modeSeg, terrainSeg, gaitSeg);
   const keysHint = h('p.drive-keys');
+  const keysMini = h('span.keys-mini', { title: 'Drive with W A S D or the arrow keys (also while the CAD view has focus; Shift + arrows orbit it)' },
+    ['W', 'A', 'S', 'D'].map(k => h('span.kbd', k)), h('span.faint', '/'), ['←', '↑', '↓', '→'].map(k => h('span.kbd', k)));
   const linearLabel = h('span.faint', 'Linear'), turnLabel = h('span.faint', 'Turn'), turnUnit = h('span.unit', 'rad/s');
 
   const driveCard = h('section.card.drive-card',
-    h('div.card-head', h('h2', 'Drive'), gpTag, srcTag),
+    h('div.card-head', h('h2', 'Drive'), keysMini, gpTag, srcTag),
     h('div.card-body',
       h('div.joy-wrap', joy, armHint),
       h('div.drive-readout',
@@ -153,6 +179,9 @@ export function liveView(ws) {
     const name = ws.desc()?.name || 'the robot';
     armHint.hidden = canDrive;
     if (!canDrive) setText(armHint.querySelector('span'), s.state_name === 'estop' ? 'E-stopped. Arm to resume.'
+      : s.state_name === 'getting_up' ? `${name} is getting up. Drive once it balances.`
+      : s.state_name === 'resting' ? `Resting on the stand. Arm to get ${name} up.`
+      : s.state_name === 'lowering' ? 'Lowering onto the stand.'
       : s.state_name === 'fallen' ? (controls.has('mode') ? `Fallen. Stand ${name} upright; it re-arms itself.` : `${name} tipped over. Reset the sim or set it upright.`)
       : s.state_name === 'armed_wait' ? `Hold ${name} upright to start balancing.` : 'Not armed. Arm in the top bar to drive.');
     joy.classList.toggle('is-off', !canDrive);
@@ -171,6 +200,21 @@ export function liveView(ws) {
       row('heading', 'Heading', '°'), row('loop', 'Loop', 'µs'),
       row('owner', 'Owner'), row('faults', 'Faults')));
   const rxEl = teleCard.querySelector('[data-k="rx"]');
+  const teleGrid = teleCard.querySelector('.tl-grid');
+
+  // ---------- stand & skills (robots that send ACTUATORS), sharing a card with the telemetry ----------
+  const rec = recoveryPanel();
+  const recPanel = h('div.card-body.rec-body.scroll-y', rec.el);
+  const telePanel = h('div.card-body.rec-tele');
+  const recSeg = h('div.seg.inst-seg', { role: 'tablist', 'aria-label': 'Side panel' },
+    [['rec', 'Stand & skills'], ['tele', 'Telemetry']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setSide(k) }, l)));
+  const recRx = h('span.sub.num');
+  const recCard = h('section.card.recovery-card', { 'aria-label': 'Stand, skills and telemetry' }, h('div.card-head', recSeg, recRx), recPanel, telePanel);
+  function setSide(k) {
+    recSeg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
+    recPanel.hidden = k !== 'rec'; telePanel.hidden = k !== 'tele';
+  }
+  setSide('rec');
 
   let lastV = -1;
   onFrame(() => {
@@ -185,11 +229,16 @@ export function liveView(ws) {
     setText(T.owner, OWNERS[s.owner] || String(s.owner));
     setText(T.faults, (s.fault_names || []).join(', ') || 'none');
     T.faults.classList.toggle('is-bad', !!(s.fault_names || []).length);
-    setText(rxEl, `${Math.round(rxHz())} Hz`);
+    setText(rxEl, `${Math.round(rxHz())} Hz`); setText(recRx, `${Math.round(rxHz())} Hz`);
+    if (imu.act) {
+      const a = imu.act, f1 = (v) => (v == null ? '—' : sfmt(v, 1)), pc = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
+      setText(A.vl, sfmt(s.v_left, 0)); setText(A.vr, sfmt(s.v_right, 0));
+      setText(A.al, f1(a.thrust_l)); setText(A.ar, f1(a.thrust_r)); setText(A.dl, pc(a.duty_l)); setText(A.dr, pc(a.duty_r));
+    }
   });
 
   const left = h('div.live-main', camCard, speech, instruments);
-  const right = h('div.live-side', driveCard, teleCard);
+  const right = h('div.live-side', driveCard, recCard, teleCard);
   const root = h('div.view-inner.live', left, right);
 
   // ---------- per robot (from the descriptor's live.controls) ----------
@@ -206,6 +255,21 @@ export function liveView(ws) {
     : [h('span.kbd', 'W'), h('span.kbd', 'A'), h('span.kbd', 'S'), h('span.kbd', 'D'), h('span', 'or arrows, gamepad left stick, B to stop')]);
   joy.setAttribute('aria-label', holo ? 'Joystick: up walks forward, sideways strafes' : 'Joystick: up drives forward, sideways turns');
 
+  // IMU / ACTUATORS appear when the robot sends them (Flamy); other robots keep the classic layout
+  const applyCaps = () => {
+    const hasImu = !!store.get('hasImu'), hasAct = !!store.get('hasAct');
+    root.classList.toggle('has-imu', hasImu); root.classList.toggle('has-act', hasAct);
+    imuT.el.hidden = !hasImu;
+    if (!hasImu) { odoTile.classList.remove('is-off'); for (const sg of midSegs) sg.hidden = true; }
+    else { for (const sg of midSegs) sg.hidden = false; setMid(midTab); }
+    recCard.hidden = !hasAct; teleCard.hidden = hasAct;
+    if (hasAct && teleGrid.parentElement !== telePanel) telePanel.append(teleGrid);
+    if (!hasAct && teleGrid.parentElement !== teleCard) teleCard.append(teleGrid);
+    setText(wheelSub, hasAct ? 'speed v · thrust a' : 'mm/s');
+  };
+  ws.on('hasImu', applyCaps); ws.on('hasAct', applyCaps);
+  applyCaps();
+
   store.on('phone', (p) => {
     const has = !!p?.connected;
     root.classList.toggle('no-phone', !has);
@@ -214,5 +278,5 @@ export function liveView(ws) {
     renderMode();
   }, { now: true });
 
-  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); } };
+  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); } };
 }

@@ -24,6 +24,8 @@ class FakeSim:
         self.st = 1
         self.owner = 0
         self.pushes = 0
+        self.stand_cmds: List[Tuple[int, int]] = []     # STAND (mode, angle_cdeg) received
+        self.skill_cmds: List[Tuple[int, int, int]] = []  # SKILL (id, action, arg) received
 
     def handle(self, t: int, p: bytes, src: int) -> List[Tuple[int, bytes]]:
         if t == P.HELLO:
@@ -49,7 +51,19 @@ class FakeSim:
             v, w, ttl = struct.unpack("<hhH", p)
             self.cmd = (v / 1000, w / 1000)
             self.ttl_until = self.time + ttl / 1000
+        elif t == P.STAND:
+            self.stand_cmds.append(struct.unpack("<Bh", p))
+            return [(P.ACK, P.ack(t, 0, 0))]
+        elif t == P.SKILL:
+            self.skill_cmds.append(struct.unpack("<BBh", p))
+            return [(P.ACK, P.ack(t, 0, 0 if p[0] < 32 else P.ACK_UNKNOWN_SKILL))]
         return []
+
+    def imu(self) -> P.Imu:
+        return P.Imu(t_ms=int(self.time * 1000), az=1.0, gy=1.5, pitch=-2.0, accel_trust=1.0)
+
+    def actuators(self) -> P.Actuators:
+        return P.Actuators(t_ms=int(self.time * 1000), thrust_l=0.5, thrust_r=0.5, stand_deg=12.5, phase=5)
 
     def step(self, dt: float) -> None:
         self.time += dt

@@ -34,9 +34,15 @@ enum Id : uint8_t {
   MAX_TURN_MRAD_S = 23,
   KP_MOTOR_DC = 24,
   DEADBAND_DC = 25,
+  STAND_REST_DEG = 26,
+  STAND_AUTO = 27,
+  GETUP_ENABLE = 28,
+  STAND_SPEED_DPS = 29,
+  GETUP_MAX_TRIES = 30,
+  STAND_TRIM_DEG = 31,
 };
 
-constexpr uint8_t COUNT = 25;
+constexpr uint8_t COUNT = 31;
 constexpr uint8_t ALL = 0xFF;
 
 struct Def {

@@ -15,6 +15,7 @@ from typing import Any, Callable, Deque, Dict, Optional, Set
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 
 from . import __version__, protocol as P, registry
+from .firmware import FirmwareRunner, SerialError
 from .http_static import StaticServer
 from .link import RobotLink
 from .logs import LogBuffer
@@ -32,6 +33,7 @@ STUDIO_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = STUDIO_DIR.parent
 UI_STATE_HZ = 30.0
 UI_JOINTS_HZ = 20.0
+UI_TELEM_HZ = 30.0   # imu / actuators relay (STUDIO_API.md)
 
 
 @dataclass
@@ -51,6 +53,8 @@ class Config:
     robot: Optional[str] = None                           # active robot at startup (--robot); None = last session
     sim_factory: Optional[Callable[[], Any]] = None       # override for the startup robot's sim
     sim_factories: Dict[str, Callable[[], Any]] = field(default_factory=dict)  # per-robot overrides
+    pio: Optional[str] = None                             # firmware: pio executable (None = $PERCEPTX_PIO / ~/.local/bin / PATH)
+    pio_lock: Optional[str] = None                        # firmware: shared flock file (None = /tmp/perceptx_pio.lock)
 
 
 class Studio:
@@ -76,10 +80,14 @@ class Studio:
         self.sim.robot_id = self.robot_id
         self.last_joints: Optional[Dict[str, Any]] = None
         self._last_ui_joints = 0.0
+        self.last_telem: Dict[str, Dict[str, Any]] = {}      # "imu" / "actuators" -> last relayed message
+        self._last_ui_telem: Dict[str, float] = {"imu": 0.0, "actuators": 0.0}
+        self._telem_rx: Dict[str, Deque[float]] = {"imu": collections.deque(), "actuators": collections.deque()}
         self._sim_wanted = cfg.sim  # the operator is working against the sim (kept across robot switches)
         self.phone = PhoneLink()
         self.recorder = Recorder(self.active.data_dir)
         self.trainer = Trainer(self.broadcast, self.active)
+        self.firmware = FirmwareRunner(self.broadcast, cfg.pio, cfg.pio_lock)
         self.places = Places(self.shared_dir)
         self.missions = MissionRunner(self, self.places, self._mission_emit)
         self.missions.history = self.active.mission_history()
@@ -131,6 +139,7 @@ class Studio:
             t.cancel()
         await self.missions.shutdown()
         await self.trainer.shutdown()
+        await self.firmware.shutdown()
         self._remember_link()
         self.active.touch_session()
         await self.link.close()
@@ -227,6 +236,10 @@ class Studio:
     def workspace_message(self) -> Dict[str, Any]:
         return self.active.descriptor(self.ws_status(self.robot_id), self._sim_available(self.robot_id))
 
+    def firmware_message(self) -> Dict[str, Any]:
+        """`firmware`: the descriptor's firmware facts + pio path, history, current job and monitor state."""
+        return {**self.active.firmware_message(), **self.firmware.status(self.active)}
+
     def robot_message(self) -> Dict[str, Any]:
         ok, why = self._sim_available(self.robot_id)
         m = self.manifest()
@@ -254,7 +267,7 @@ class Studio:
         self._send_link()
         self._send_sim()
         self.broadcast(self.active.setup_message())
-        self.broadcast(self.active.firmware_message())
+        self.broadcast(self.firmware_message())
 
     async def _reply(self, ws: Optional[ServerConnection], msg: Dict[str, Any]) -> None:
         if ws is None:
@@ -286,6 +299,10 @@ class Studio:
             await self._reply(requester, {"type": "workspace_switch", "status": "refused", "from": frm,
                                           "to": robot_id, "reason": "Disarm first"})
             return "refused"
+        if self.firmware.flashing():
+            await self._reply(requester, {"type": "workspace_switch", "status": "refused", "from": frm,
+                                          "to": robot_id, "reason": "A firmware upload is running"})
+            return "refused"
         if self.trainer.busy and not confirm:
             await self._reply(requester, {"type": "workspace_switch", "status": "confirm", "from": frm,
                                           "to": robot_id, "reason": "Training job running; switching stops it"})
@@ -310,6 +327,7 @@ class Studio:
         if await self.trainer.stop_all():
             self.logbuf.add("info", f"{old.name} training stopped by the workspace switch", "studio")
         self.missions.abort()
+        self.firmware.monitor_stop()    # the serial port belongs to the robot we leave
         await asyncio.to_thread(self.sim.stop)
         await self.link.close()
         self.direct = False
@@ -326,6 +344,7 @@ class Studio:
         self.trainer.bind(ws)
         self.missions.history = ws.mission_history()
         self.last_state = self.last_info = self.last_joints = None
+        self.last_telem = {}
         self._saved_addr = None
         self.logbuf.add("info", f"active robot: {ws.name}", "studio")
         self.broadcast(self.robot_message())
@@ -422,6 +441,8 @@ class Studio:
                             "value": d["value"]})
         elif t == P.JOINTS:
             self._on_joints(d)
+        elif t in (P.IMU, P.ACTUATORS):
+            self._on_telem(d, "link")
         elif t == P.INFO:
             self.last_info = d
             self.broadcast(d)
@@ -429,7 +450,7 @@ class Studio:
             self.logbuf.add(d["level"], d["text"], "robot")
         elif t == P.ACK:
             if d["status"] != 0:
-                why = {1: "refused", 2: "bad payload", 3: "not owner"}.get(d["status"], str(d["status"]))
+                why = {1: "refused", 2: "bad payload", 3: "not owner", 4: "unknown skill"}.get(d["status"], str(d["status"]))
                 tn = P.TYPE_NAMES.get(d["acked_type"], hex(d["acked_type"]))
                 self.logbuf.add("warn", f"robot {why}: {tn}", "robot")
 
@@ -444,6 +465,28 @@ class Studio:
         if now - self._last_ui_joints >= 1.0 / UI_JOINTS_HZ - 0.002:
             self._last_ui_joints = now
             self.broadcast(msg)
+
+    def _on_telem(self, d: Dict[str, Any], source: str) -> None:
+        """FWP1 IMU / ACTUATORS (or the phone's relayed dicts) -> `imu` / `actuators` at <= 30 Hz + recorder."""
+        kind = d.get("type")
+        if kind not in ("imu", "actuators"):
+            return
+        active = "phone" if self.transport() == "via_phone" else "link"
+        if source != active:
+            return
+        now = time.monotonic()
+        q = self._telem_rx[kind]
+        q.append(now)
+        while q and now - q[0] > 1.0:
+            q.popleft()
+        if now - self._last_ui_telem[kind] < 1.0 / UI_TELEM_HZ - 0.002:
+            return
+        self._last_ui_telem[kind] = now
+        msg = {k: v for k, v in d.items() if k not in ("seq", "src")}
+        msg.update(type=kind, robot=self.robot_id, rx_hz=len(q))
+        self.last_telem[kind] = msg
+        self.recorder.event(kind, {k: v for k, v in msg.items() if k != "type"})
+        self.broadcast(msg)
 
     def _on_state(self, d: Dict[str, Any], source: str) -> None:
         now = time.monotonic()
@@ -504,6 +547,50 @@ class Studio:
                              "value": value})
         else:
             self.link.param_set(pid, value)
+
+    def robot_stand(self, mode: Any, angle_deg: Any = None) -> None:
+        """UI `stand` -> FWP1 STAND (mode stow/deploy/auto, rest angle from the ground in deg, 0 = param)."""
+        if isinstance(mode, str):
+            if mode not in P.STAND_MODES:
+                raise ValueError(f"unknown stand mode {mode!r} (use {', '.join(P.STAND_MODES)})")
+            m = P.STAND_MODES.index(mode)
+        else:
+            m = int(_num(mode, -1))
+            if not 0 <= m < len(P.STAND_MODES):
+                raise ValueError(f"unknown stand mode {mode!r}")
+        ang = _num(angle_deg)
+        if ang and not 1.0 <= ang <= 60.0:
+            raise ValueError(f"stand angle_deg {ang} outside 1..60")
+        if self.transport() == "via_phone":
+            self._phone_cmd({"type": "stand", "mode": P.STAND_MODES[m], "angle_deg": ang})
+        else:
+            self.link.send(P.STAND, P.stand(m, ang * 100.0))
+
+    def robot_skill(self, skill: Any, action: Any = "start", arg: Any = None) -> None:
+        """UI `skill` -> FWP1 SKILL. Turn args in deg -> cdeg, drive_straight in m -> mm."""
+        if isinstance(skill, str) and not skill.lstrip("-").isdigit():
+            if skill not in P.SKILL_IDS or skill in ("none", "catch"):
+                raise ValueError(f"unknown skill {skill!r}")
+            sid = P.SKILL_IDS[skill]
+        else:
+            sid = int(_num(skill, -1))
+            if not 0 < sid < 256:
+                raise ValueError(f"unknown skill {skill!r}")
+        if isinstance(action, str):
+            if action not in ("start", "stop"):
+                raise ValueError(f"unknown skill action {action!r}")
+            act = 1 if action == "start" else 0
+        else:
+            act = 1 if action is None or bool(action) else 0
+        a = _num(arg)
+        wire = a * 1000.0 if sid == P.SKILL_IDS["drive_straight"] else (
+            a * 100.0 if sid in (P.SKILL_IDS["turn_left"], P.SKILL_IDS["turn_right"], P.SKILL_IDS["spin_in_place"])
+            else a)
+        if self.transport() == "via_phone":
+            self._phone_cmd({"type": "skill", "skill": P.SKILLS.get(sid, sid), "action": "start" if act else "stop",
+                             **({"arg": a} if arg is not None else {})})
+        else:
+            self.link.send(P.SKILL, P.skill(sid, act, wire))
 
     def robot_param_save(self) -> None:
         if self.transport() == "via_phone":
@@ -583,7 +670,8 @@ class Studio:
             self.link_status(),
             {"type": "sim", **self.sim.status()},
             self.active.setup_message(),
-            self.active.firmware_message(),
+            self.firmware_message(),
+            *self.firmware.replay(self.robot_id),
             self.phone.status(),
             {"type": "recording", **self.recorder.status()},
             self.places.message(),
@@ -601,12 +689,13 @@ class Studio:
             out.append(self.last_state)
         if self.last_joints:
             out.append(self.last_joints)
+        out += [self.last_telem[k] for k in ("imu", "actuators") if k in self.last_telem]
         return out
 
     async def handle_ui(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
         t = msg.get("type")
         if t in ("drive", "estop", "arm", "mode", "claim", "param_set", "param_save", "connect", "mission", "say",
-                 "robot", "workspace"):
+                 "robot", "workspace", "stand", "skill"):
             self.recorder.command(msg)
         if t == "drive":
             v, w, vy = _num(msg.get("v")), _num(msg.get("w")), _num(msg.get("vy"))
@@ -632,6 +721,10 @@ class Studio:
             self.robot_arm(bool(msg.get("on")))
         elif t == "mode":
             self.robot_mode(str(msg.get("mode")))
+        elif t == "stand":
+            self.robot_stand(msg.get("mode"), msg.get("angle_deg"))
+        elif t == "skill":
+            self.robot_skill(msg.get("skill"), msg.get("action", "start"), msg.get("arg"))
         elif t == "claim":
             self.link.send(P.CLAIM, P.claim(bool(msg.get("force"))))
             if self.link.target != "none":
@@ -659,6 +752,8 @@ class Studio:
             await self._sim_action(msg)
         elif t == "train":
             self.trainer.start(str(msg.get("kind")), msg.get("config") or {})
+        elif t == "firmware":
+            await self._firmware(msg, ws)
         elif t == "mission":
             await self._mission(msg)
         elif t == "place":
@@ -729,6 +824,49 @@ class Studio:
             self.sim.scenario = scenario
         self._send_sim()
 
+    async def _firmware(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
+        """Firmware page (STUDIO_API.md "Firmware"): build / upload / clean / test, cancel, ports, monitor."""
+        action = str(msg.get("action", ""))
+        fw, active = self.firmware, self.active
+
+        def reply(m: Dict[str, Any]) -> None:
+            asyncio.ensure_future(self._reply(ws, m))
+        port = msg.get("port") or None
+        if action in ("build", "upload", "clean", "test"):
+            env = msg.get("env") or None
+            job_id = fw.start(active, action, str(env) if env else None, str(port) if port else None,
+                              armed=self.armed(), reply=reply)
+            if job_id is None and action == "upload":
+                self.logbuf.add("warn", f"{active.name} upload refused", "studio")
+        elif action == "cancel":
+            if not await fw.cancel():
+                reply({"type": "firmware_job", "robot": active.id, "job_id": None, "action": "cancel",
+                       "status": "refused", "reason": "no firmware job running"})
+        elif action == "ports":
+            reply(await fw.ports(active))
+        elif action == "monitor":
+            try:
+                fw.monitor_start(active, str(port) if port else None, int(_num(msg.get("baud"))) or None)
+            except SerialError as e:
+                reply({"type": "firmware_monitor", "robot": active.id, "open": False, "port": port,
+                       "baud": msg.get("baud"), "error": str(e)})
+        elif action == "send":
+            eol = {"lf": "\n", "crlf": "\r\n", "cr": "\r", "none": ""}.get(str(msg.get("eol", "lf")), "\n")
+            try:
+                fw.monitor_send(str(msg.get("line", "")), eol)
+            except SerialError as e:
+                reply({"type": "firmware_monitor", "robot": active.id, **fw.monitor_status(), "error": str(e)})
+        elif action == "stop":
+            if not fw.monitor_stop():
+                reply({"type": "firmware_monitor", "robot": active.id, "open": False, "port": None, "baud": None,
+                       "error": None})
+        elif action == "status":
+            reply(self.firmware_message())
+            for m in fw.replay(active.id):
+                reply(m)
+        else:
+            raise ValueError(f"unknown firmware action {action!r}")
+
     async def _mission(self, msg: Dict[str, Any]) -> None:
         action = msg.get("action")
         if action == "start":
@@ -794,6 +932,8 @@ class Studio:
             self._on_state(dict(msg), "phone")
             if self.transport() != was:
                 self._send_link()
+        elif t in ("imu", "actuators"):
+            self._on_telem(dict(msg), "phone")
         elif t in ("phone_frame", "phone_pose", "speech", "emote", "info", "param"):
             self.broadcast(msg)
             if t in ("speech", "emote"):
