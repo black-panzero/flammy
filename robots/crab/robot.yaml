@@ -79,6 +79,16 @@ params:
   - {id: 38, name: max_turn_mrad_s, default: 800, min: 100, max: 2000, unit: mrad/s}
   - {id: 39, name: cmd_timeout_ms, default: 500, min: 100, max: 5000, unit: ms}
 
+skills:                         # setup / maintenance skills: SKILL ids 64-127 (PROTOCOL.md "Setup skills"), run from Setup
+  imu_check:  {id: 64, expect: 1, ranges: {noise_dps: [0, 0.5]}, title: IMU check, needs: [disarmed], timeout_s: 10,
+               description: "Hold still 1 s: reports pitch, roll and gyro bias; PASS when the gyro is still (bias < 1 deg/s, noise < 0.5 deg/s) and |a| is 1 g"}
+  servo_scan: {id: 65, expect: 18, ranges: {volt: [9.0, 13.0], temp: [0, 60]}, title: Servo bus scan, needs: [disarmed], timeout_s: 10,
+               description: "Pings servo ids 1-18 on the STS bus, one LOG line per servo (id, joint, position, voltage, temperature); PASS when all 18 answer within limits"}
+  zero_pose:  {id: 66, expect: 1, ranges: {max_err_deg: [0, 5]}, arg: 60, title: Zero pose (horn alignment), needs: [disarmed, lifted], timeout_s: 15,
+               description: "Torque on, every joint to 0 (legs straight and flat) for fitting the horns; holds for arg seconds (default 60) or until stopped, then goes limp"}
+  stand_test: {id: 67, expect: 1, ranges: {max_tilt_deg: [0, 10]}, title: Stand test, needs: [disarmed], timeout_s: 20,
+               description: "Stands up, holds 3 s, sits down; PASS when the body reached body_height_mm (+-20 %) and stayed level (< 10 deg)"}
+
 firmware:
   status: ready                 # robots/crab/firmware builds (crab_esp32s3); untested on hardware
   boards:
@@ -95,14 +105,17 @@ workspace:
   live:
     instrument: ui/instrument.js          # top-down leg diagram
     controls: [drive, strafe, gait]
-  setup:
+  setup:                                  # action: firmware.<x> | mode.<mode> | skill.<name> (top-level skills:); check: STUDIO_API.md "Setup"
     - {id: print,  title: Print shell, coxa brackets, femurs, tibias, doc: docs/ASSEMBLY.md}
     - {id: ids,    title: Set servo IDs 1-18 on the bus,         doc: docs/WIRING.md}
     - {id: wire,   title: Wire the servo bus and power branches, doc: docs/WIRING.md}
-    - {id: flash,  title: Flash firmware,                        action: firmware.upload}
-    - {id: zero,   title: Zero all 18 servos (legs straight),    doc: docs/BRINGUP.md}
-    - {id: imu,    title: Calibrate the IMU,                     action: mode.calibrate_imu}
-    - {id: stand,  title: First stand-up (supported),            doc: docs/BRINGUP.md}
+    - {id: flash,  title: Flash firmware,                        action: firmware.upload, check: "link == 'real' and state != 'boot'"}
+    - {id: batt,   title: Charge the 3S pack (above 11.0 V),     doc: docs/BRINGUP.md, check: "vbat_mv > 11000 and 'low_batt' not in faults"}
+    - {id: scan,   title: Scan the servo bus (all 18 answer),    action: skill.servo_scan, check: servo_scan.pass, doc: docs/BRINGUP.md}
+    - {id: zero,   title: Zero all 18 servos (legs straight) and fit the horns, action: skill.zero_pose, doc: docs/BRINGUP.md}
+    - {id: imu,    title: Calibrate the IMU (crab still),        action: mode.calibrate_imu, doc: docs/BRINGUP.md}
+    - {id: imuchk, title: Check the IMU reads level and still,   action: skill.imu_check, check: imu_check.pass}
+    - {id: stand,  title: First stand-up (supported),            action: skill.stand_test, check: stand_test.pass, doc: docs/BRINGUP.md}
     - {id: phone,  title: Mount the iPhone cradle and pair,      doc: docs/BRINGUP.md}
   firmware: {project: firmware, envs: [crab_esp32s3], default_env: crab_esp32s3, monitor_baud: 115200}
   training: {module: training/jobs.py}
@@ -110,5 +123,10 @@ workspace:
     groups:
       - {title: Gait,   params: [gait, step_height_mm, stride_mm, body_height_mm, cycle_s]}
       - {title: Limits, params: [max_speed_mm_s, max_turn_mrad_s, cmd_timeout_ms]}
+    charts:                               # live telemetry series for the Tune page (STATE / IMU field names)
+      - {title: Body speed, unit: mm/s,  series: [cmd_v, v_left, v_right]}
+      - {title: Turn rate,  unit: deg/s, series: [yaw_rate_dps]}
+      - {title: Attitude,   unit: deg,   series: [pitch_deg, roll]}
+      - {title: Battery,    unit: mV,    series: [vbat_mv]}
   missions: {skills: [go_to, check_place, come_here, follow, sidestep, patrol]}
   sim: {scenarios: [default], terrains: [flat, rough, rocks, ramp]}

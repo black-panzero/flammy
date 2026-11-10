@@ -67,6 +67,19 @@ MOTOR_RATED_V = 6.0
 I_STALL_A = 0.75                 # N20 6 V stall current
 I_IDLE_A = 0.18                  # ESP32-S3 + IMU + drivers
 
+# setup / maintenance skills (robot.yaml `skills:`, PROTOCOL.md "Setup skills"): SKILL id -> name.
+# Mirrors robots/rover/firmware/lib/rover_core/src/rover_skills.cpp. Each ends with the LOG line
+# "skill <name> done PASS|FAIL <summary>" (Studio's setup_action finish signal).
+SETUP_SKILLS = {64: "imu_check", 65: "channel_test", 66: "suspension_check"}
+CHANNELS = ["lff", "lfr", "lrf", "lrr", "rff", "rfr", "rrf", "rrr"]   # robot.yaml firmware.boards pin order
+CHANNEL_TEST_S = 0.4             # per direction
+IMU_CHECK_S = 1.0
+IMU_STILL_BIAS_DPS = 1.0         # |mean gyro| per axis
+IMU_STILL_NOISE_DPS = 0.5        # gyro std per axis
+SUSP_MIN_SWING_DEG = 4.0
+SUSP_DRIVE_MM_S = 150.0
+SUSP_MAX_S = 14.0
+
 DEFAULT_MJCF = os.path.join(_PKG, "mjcf", "scene.xml")
 MANIFEST = os.path.join(_PKG, "robot.yaml")
 
@@ -384,6 +397,9 @@ class RoverSim:
         wj = [m.joint(w + "_joint") for w in self._wheels]
         self._wdof = np.array([j.dofadr[0] for j in wj])
         self._wside = np.array([1 if w.startswith("left") else -1 for w in self._wheels])
+        # wheel k (1..8 per side, 2p-1 outer / 2p inner at position p, front = 1) -> drive channel 0..7
+        self._wchan = np.array([(int(w.rsplit("_", 1)[1]) + 1) // 2 - 1 + (0 if w.startswith("left") else 4)
+                                for w in self._wheels])
         self._tyre = np.array([m.geom(w + "_tyre").id for w in self._wheels])
         self._tyre_set = {int(g): i for i, g in enumerate(self._tyre)}
         self._wheel_r = float(m.geom_size[self._tyre[0], 0])
@@ -470,6 +486,11 @@ class RoverSim:
         self._duty = np.zeros(m.nu)
         self._yaw_i = 0.0
         self.channel_duty = dict(FL=0.0, RL=0.0, FR=0.0, RR=0.0)
+        self._logs: List[Tuple[int, str]] = []
+        self._skill: Optional[list] = None          # [id, name, generator] of the running setup skill
+        self._skill_duty: Optional[np.ndarray] = None   # per-channel duty override while a skill drives
+        self._gyro = np.zeros(3)
+        self._acc = np.array([0.0, 0.0, G])
         self._place(self.terrain)
 
     def _place(self, name):
@@ -545,7 +566,144 @@ class RoverSim:
                 ack(ACK_BAD_PAYLOAD)
             else:
                 self.led = tuple(payload)
+        elif msg_type == P.SKILL:
+            ack(self._on_skill(payload, src))
+        if self._skill and (msg_type == P.ESTOP or (msg_type == P.ARM and n == 1 and payload[0])
+                            or msg_type == P.MODE):
+            self._skill_end(False, f"aborted by {str(P.TYPE_NAMES.get(msg_type, msg_type)).upper()}")
         return out
+
+    # ------------------------------------------------------------------ setup skills
+    def _log(self, level: int, text: str) -> None:
+        self._logs.append((level, text))
+
+    def drain_logs(self) -> List[Tuple[int, str]]:
+        out, self._logs = self._logs, []
+        return out
+
+    def _on_skill(self, payload: bytes, src: int) -> int:
+        if len(payload) != 4:
+            return ACK_BAD_PAYLOAD
+        sid, act, arg = struct.unpack("<BBh", payload)
+        if act > 1:
+            return ACK_BAD_PAYLOAD
+        if sid not in SETUP_SKILLS:
+            return P.ACK_UNKNOWN_SKILL
+        if self.sup.owner not in (0, src):
+            return ACK_NOT_OWNER
+        name = SETUP_SKILLS[sid]
+        if act == 0:
+            if self._skill and self._skill[0] == sid:
+                self._skill_end(False, "stopped")
+            return ACK_OK
+        if self._skill:
+            self._log(2, f"skill {name} refused: {self._skill[1]} is running")
+            return ACK_REFUSED
+        if self.sup.state != S_IDLE:
+            self._log(2, f"skill {name} refused: disarm first (state {P.STATES[self.sup.state]})")
+            return ACK_REFUSED
+        self.sup.owner = self.sup.owner or src
+        self._skill = [sid, name, getattr(self, "_sk_" + name)(arg)]
+        self._log(1, f"skill {name} start")
+        return ACK_OK
+
+    def _skill_end(self, ok: bool, summary: str) -> None:
+        name = self._skill[1] if self._skill else "?"
+        self._skill, self._skill_duty = None, None
+        self._log(1 if ok else 2, f"skill {name} done {'PASS' if ok else 'FAIL'} {summary}".rstrip())
+
+    def _skill_tick(self) -> None:
+        if not self._skill:
+            return
+        if self.sup.state != S_IDLE:
+            self._skill_end(False, f"aborted: state {P.STATES[self.sup.state]}")
+            return
+        try:
+            next(self._skill[2])
+        except StopIteration as e:
+            ok, summary = e.value if isinstance(e.value, tuple) else (False, "no result")
+            self._skill_end(bool(ok), str(summary))
+
+    def _hold(self, seconds: float, sample=None):
+        t_end = self.time + seconds - 1e-9
+        while self.time < t_end:
+            if sample:
+                sample()
+            yield
+
+    def _channel_speed(self, ch: int) -> float:
+        wv = self.d.qvel[self._wdof] * self._wheel_r * 1000.0
+        return float(np.mean(wv[self._wchan == ch]))
+
+    def _sk_imu_check(self, arg: int):
+        rows = []
+        yield from self._hold(IMU_CHECK_S, lambda: rows.append((self.pitch, self.roll, *self._gyro,
+                                                                float(np.linalg.norm(self._acc)) / G)))
+        a = np.array(rows)
+        mean, std = a.mean(axis=0), a.std(axis=0)
+        bias, noise, acc_g = mean[2:5], float(std[2:5].max()), float(mean[5])
+        ok = bool(np.all(np.abs(bias) < IMU_STILL_BIAS_DPS) and noise < IMU_STILL_NOISE_DPS and abs(acc_g - 1) < 0.1)
+        self._log(1 if ok else 2, f"imu pitch_deg={mean[0]:+.2f} roll_deg={mean[1]:+.2f} gyro_bias_x={bias[0]:+.3f} "
+                                  f"gyro_bias_y={bias[1]:+.3f} gyro_bias_z={bias[2]:+.3f} noise_dps={noise:.3f} "
+                                  f"accel_g={acc_g:.3f} " + ("ok" if ok else "FAIL - not still or not calibrated"))
+        return ok, (f"still (bias {np.abs(bias).max():.2f} deg/s, noise {noise:.2f} deg/s)" if ok else
+                    f"not still or not calibrated (bias {np.abs(bias).max():.2f} deg/s, noise {noise:.2f} deg/s, "
+                    f"|a| {acc_g:.2f} g)")
+
+    def _sk_channel_test(self, arg: int):
+        duty = clampf((arg or 40) / 100.0, 0.1, 1.0)
+        bad = []
+        for ch, cname in enumerate(CHANNELS):
+            speeds = []
+            for sign in (1.0, -1.0):
+                self._skill_duty = np.zeros(8)
+                self._skill_duty[ch] = sign * duty
+                t_mid = self.time + CHANNEL_TEST_S / 2
+                vs: List[float] = []
+                yield from self._hold(CHANNEL_TEST_S, lambda: vs.append(self._channel_speed(ch)) if self.time >= t_mid else None)
+                speeds.append(float(np.mean(vs)) if vs else 0.0)
+            self._skill_duty = np.zeros(8)
+            yield from self._hold(0.1)
+            fwd, back = speeds
+            verdict = "fwd_back" if fwd > 20 and back < -20 else ("rev" if fwd < -20 and back > 20 else "stalled")
+            if verdict != "fwd_back":
+                bad.append(cname)
+            self._log(1 if verdict == "fwd_back" else 2,
+                      f"ch {ch + 1} name={cname} side={'left' if ch < 4 else 'right'} duty_pct={duty * 100:.0f} "
+                      f"fwd_mm_s={fwd:+.0f} back_mm_s={back:+.0f} dir={verdict} expected=fwd_back "
+                      + ("ok" if verdict == "fwd_back" else
+                         ("FAIL - reversed (swap the motor leads)" if verdict == "rev" else "FAIL - stalled")))
+        return (not bad), ("8/8 channels forward then back" if not bad else f"check {', '.join(bad)}")
+
+    def _sk_suspension_check(self, arg: int):
+        prev = self.terrain
+        self.set_terrain("step")
+        yield from self._hold(0.3)
+        v0 = self._w0_nom * (self.vbat / 1000.0 / MOTOR_RATED_V) * self._wheel_r * 1000.0
+        q = np.array(self.joints())
+        lo, hi = q.copy(), q.copy()
+        t_end = self.time + SUSP_MAX_S
+        while self.time < t_end:
+            self._skill_duty = np.full(8, FF_GAIN * SUSP_DRIVE_MM_S / v0 + FF_STATIC_DUTY)
+            q = np.array(self.joints())
+            lo, hi = np.minimum(lo, q), np.maximum(hi, q)
+            if np.all(np.degrees(hi[:4] - lo[:4]) > 2 * SUSP_MIN_SWING_DEG) and self.x > 900:
+                break
+            yield
+        self._skill_duty = np.zeros(8)
+        yield from self._hold(0.3)
+        swing = np.degrees(hi - lo)
+        bad = []
+        for i, name in enumerate(self.joint_names):
+            stiff = i < 4 and swing[i] < SUSP_MIN_SWING_DEG
+            if stiff:
+                bad.append(name)
+            self._log(1 if not stiff else 2, f"joint {name} name={name} swing_deg={swing[i]:.1f} "
+                                             f"min_deg={math.degrees(lo[i]):+.1f} max_deg={math.degrees(hi[i]):+.1f} "
+                                             + ("FAIL - stiff: check the pivot" if stiff else "ok"))
+        self.set_terrain(prev)
+        return (not bad), (f"over the 60 mm step: 4 bogies swung {swing[:4].min():.0f}-{swing[:4].max():.0f} deg"
+                           if not bad else f"stiff: {', '.join(bad)}")
 
     # ------------------------------------------------------------------ physics + firmware loop
     def push(self, force_n: float, duration_s: float = 0.2) -> None:
@@ -600,6 +758,7 @@ class RoverSim:
         self.filt.update(a, g, dt)
         self.pitch, self.roll = self.filt.pitch, self.filt.roll
         self.roll_rate, self.pitch_rate, self.yaw_rate = float(g[0]), float(g[1]), float(g[2])
+        self._gyro, self._acc = g, a
         # 2. battery: OCV(soc) - I R, coulomb counting on the 3000 mAh pack
         tau = np.abs(d.actuator_force)
         self.current_a = I_IDLE_A + float(np.sum(tau)) / max(self._ts_nom, 1e-9) * I_STALL_A
@@ -607,6 +766,7 @@ class RoverSim:
         self.vbat = max(5000.0, self._ocv() - 1000.0 * self.current_a * self.sim_cfg["r_int_ohm"])
         # 3. supervisor
         self.sup.tick(now, dt, self.pitch, self.roll, self.vbat)
+        self._skill_tick()
         # 4. skid steer -> 4 channels (FL, RL, FR, RR); all 4 motors of a channel share one duty
         if self.sup.motors_enabled():
             v, w = self.sup.cmd_v, self.sup.cmd_w * 0.001
@@ -625,6 +785,8 @@ class RoverSim:
             self._yaw_i = 0.0
         self.channel_duty = dict(FL=dl, RL=dl, FR=dr, RR=dr)
         self._duty = np.where(self._wside > 0, dl, dr)
+        if self._skill_duty is not None:                                  # setup skill drives channels directly
+            self._duty = self._skill_duty[self._wchan].astype(float)
         # 5. side speeds + odometry (heading from the gyro)
         wv = d.qvel[self._wdof] * self._wheel_r * 1000.0
         self.v_left = float(np.mean(wv[self._wside > 0]))

@@ -1,4 +1,4 @@
-# Workspace contract (W1 + W2)
+# Workspace contract (W1 + W2, W4 additions)
 
 Binding interface between the Studio backend and the web UI for robot workspaces. Plan: docs/WORKSPACES.md.
 Source of the per-robot content: the `workspace:` block in `robots/<id>/robot.yaml`.
@@ -35,6 +35,7 @@ a subprocess (existing train_worker) with the package dir as cwd context.
 
 ## Data layout
 `studio/data/workspaces/<id>/{recordings/, train/, params/, missions/, setup.json, link.json, session.json}`
+(W4: `setup.json` = `{steps: {id: {done, done_at, auto?}}, skills: {name: last result}}`; `params/` = Tune snapshots)
 `studio/data/shared/{places.json, datasets/, phone/}`. Migrate existing `studio/data/{recordings,train,places.json}`
 on first start (flamy gets the old recordings/train; places → shared).
 
@@ -53,7 +54,9 @@ on first start (flamy gets the old recordings/train; places → shared).
 | `hello` | + `workspaces`: [WorkspaceCard], + `active_workspace`: id |
 | `workspace` | the full **WorkspaceDescriptor** of the active robot. Sent on connect and after every switch. |
 | `workspace_switch` | `{status: "ok" \| "refused" \| "confirm", from, to, reason}` |
-| `setup` | `{robot, steps: [{id, title, doc_url, action, done, done_at}] , progress: 0..1}` |
+| `setup` | `{robot, steps: [{id, title, doc_url, action, done, done_at, auto, skill?, check?, check_status?, check_error?}] , progress: 0..1}` (W4: STUDIO_API.md "Setup") |
+| `setup_action` | `{robot, step, action, skill?, status: running\|done\|failed\|refused, lines: [], result, reason?, needs?, needs_confirm?}` (W4) |
+| `tune_snapshots` / `tune_diff` / `tune_result` | Tune page answers (W4: STUDIO_API.md "Tune") |
 | `firmware` | `{robot, project_exists, envs, default_env, pio_available, status, monitor_baud}` + the Firmware tool state (`history`, `job`, `monitor`, `pio_path`; jobs and the serial monitor: STUDIO_API.md "Firmware") |
 
 **WorkspaceCard** `{id, name, kind, glyph, render_url|null, status: "sim"|"online"|"offline", sim_available,
@@ -64,11 +67,13 @@ setup_progress: 0..1, last_session: iso|null, firmware_status: "ready"|"planned"
 { id, name, kind, glyph, version, status, capabilities,
   drive: {...}, holonomic: bool, joints: [names], physical: {...}, mass_properties: {...}, components: {...},
   params_schema: [{id,name,default,min,max,unit,note}], tune_groups: [{title, params:[names]}],
+  tune_charts: [{title, unit, series: [STATE/IMU field names]}],      # W4, manifest workspace.tune.charts
+  skills: [{name, id, arg, title, description, needs, timeout_s, expect?, ranges?}],   # W4, manifest skills:
   pages: ["overview","live","setup","firmware","tune","train","missions","hardware","logs"],
   live: {instrument_url: "/robots/<id>/ui/instrument.js" | null, controls: [...]},
   setup: {steps: [...], progress},
   firmware: {project_exists, envs, default_env, monitor_baud, status: "ready"|"planned", pins: {...}},
-  training: {jobs: [{kind, title, description, config}], history: [last 20 results summaries]},
+  training: {jobs: [{kind, title, description, config}], history: [last 20 results summaries, each with `params` {name: value} | null]},
   sim: {available, error, scenarios, terrains},
   missions: {skills: [...], history: [last 20]},
   hardware: {renders: [urls], docs: [{title, url}], bom: components,
@@ -81,6 +86,8 @@ setup_progress: 0..1, last_session: iso|null, firmware_status: "ready"|"planned"
 |---|---|
 | `workspace` | `{action: "select", id, confirm?: bool}` — switch flow below. The old `robot` select stays as an alias. |
 | `setup` | `{action: "set", step, done: bool}` → persisted to setup.json, answered with `setup` |
+| `action` | `{name: "skill.<n>" \| "mode.<m>" \| "firmware.<a>", step?, confirm?, arg?, stop?}` → `setup_action` (W4) |
+| `tune` | `{action: snapshots\|save\|restore\|delete\|diff\|export\|import\|apply_result, …}` (W4) |
 | `train` | `{kind, config}` resolved against the **active workspace's** JOBS |
 
 ### Switch flow (server)

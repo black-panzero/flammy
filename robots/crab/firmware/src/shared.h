@@ -19,6 +19,8 @@ struct Telemetry {
   uint32_t tick;                               // increments every control tick (stall detection)
   bool torque;                                 // servos holding
   bool walking;                                // gait running (PARAM_SAVE / WIFI_SET refused)
+  uint8_t skill_id;                            // running setup skill (0 none)
+  uint32_t skill_ms;
   float joints[crab::JOINTS];                  // measured angles (rad), manifest order
 };
 

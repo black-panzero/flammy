@@ -111,6 +111,14 @@ void set_sides(float dl, float dr) {
   }
 }
 
+void set_channels(const float duty[8]) {
+  for (int ch = 0; ch < N_CH; ++ch) {
+    float d = duty[ch];
+    if (ROVER_CH_INVERT & (1u << ch)) d = -d;
+    write(ch, d);
+  }
+}
+
 void brake_all() {
   for (int ch = 0; ch < N_CH; ++ch) write(ch, 0.0f);
 }

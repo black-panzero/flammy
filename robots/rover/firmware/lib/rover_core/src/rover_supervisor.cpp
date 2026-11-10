@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "fwp1.h"
+#include "rover_skills.h"
 
 namespace rover {
 
@@ -62,10 +63,44 @@ safety_core::RxResult Supervisor::on_robot_frame(uint32_t, uint8_t src, uint8_t 
   if (type == T_SKILL) {
     Skill k;
     if (!parse_skill(p, len, &k) || k.action > 1 /* start */) return {true, ACK_BAD_PAYLOAD};
-    if (!is_owner(src)) return {true, ACK_NOT_OWNER};
-    return {true, ACK_UNKNOWN_SKILL};
+    if (!rover_skills::known(k.skill_id)) return {true, is_owner(src) ? (uint8_t)ACK_UNKNOWN_SKILL : (uint8_t)ACK_NOT_OWNER};
+    if (owner_ != 0 && src != owner_) return {true, ACK_NOT_OWNER};
+    if (k.action == 0) {  // stop: always accepted (a no-op when nothing runs)
+      skill_req_ = true;
+      skill_id_ = k.skill_id;
+      skill_action_ = 0;
+      skill_arg_ = 0;
+      return {true, ACK_OK};
+    }
+    if (k.skill_id == rover_skills::SUSPENSION_CHECK) {
+      event(rover_skills::SUSPENSION_MANUAL);
+      return {true, ACK_REFUSED};
+    }
+    if (state_ != ST_IDLE) {
+      event("setup skill refused: disarm first (needs IDLE)");
+      return {true, ACK_REFUSED};
+    }
+    if (skill_busy_) {
+      event("setup skill refused: another skill is running");
+      return {true, ACK_REFUSED};
+    }
+    if (owner_ == 0) owner_ = src;
+    skill_req_ = skill_busy_ = true;
+    skill_id_ = k.skill_id;
+    skill_action_ = 1;
+    skill_arg_ = k.arg;
+    return {true, ACK_OK};
   }
   return {false, ACK_OK};
+}
+
+bool Supervisor::take_skill_request(uint8_t* id, uint8_t* action, int16_t* arg) {
+  if (!skill_req_) return false;
+  skill_req_ = false;
+  *id = skill_id_;
+  *action = skill_action_;
+  *arg = skill_arg_;
+  return true;
 }
 
 safety_core::Config config_from(float max_speed, float max_turn, float max_accel, float cmd_timeout,

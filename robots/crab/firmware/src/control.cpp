@@ -18,6 +18,7 @@
 #include "crab_gait.h"
 #include "crab_ik.h"
 #include "crab_params.h"
+#include "crab_skills.h"
 #include "fwp1.h"
 #include "imu_mpu6050.h"
 #include "links.h"
@@ -54,6 +55,24 @@ int g_rr = 0;  // round-robin index for the READ fallback
 bool g_torque = false;
 uint32_t g_torque_sent_ms = 0;
 double g_q_written[JOINTS];
+SkillRunner g_skills;  // setup skills (SKILL 64-67)
+
+// servo_scan's view of the bus: ping, then one feedback read
+class BusReader : public ServoReader {
+ public:
+  bool read(uint8_t id, ServoReading* r) override {
+    uint8_t err = 0;
+    if (!g_bus.ping(id, &err)) return false;
+    sts::Feedback f;
+    if (!g_bus.read_feedback(id, &f)) return false;
+    r->pos = f.position;
+    r->volt = f.voltage_dv / 10.0f;
+    r->temp_c = f.temp_c;
+    r->error = err;
+    return true;
+  }
+};
+BusReader g_reader;
 
 // gyro calibration over the supervisor's CALIBRATING window (2 s)
 double g_cal_sum[3];
@@ -116,11 +135,10 @@ void read_feedback(uint32_t now) {
   }
 }
 
-void write_goals() {
+void write_goals(const double* q) {
   int16_t pos[JOINTS];
   uint16_t spd[JOINTS];
   uint8_t acc[JOINTS];
-  const double* q = g_motion.q_cmd();
   const double period = (double)SERVO_WRITE_DIV / CRAB_CONTROL_HZ;
   for (int k = 0; k < JOINTS; ++k) {
     pos[k] = sts::rad_to_steps(q[k], g_dir[k], g_off[k]);
@@ -131,8 +149,8 @@ void write_goals() {
   g_bus.sync_write_pos(g_ids, JOINTS, pos, spd, acc);
 }
 
-void set_torque(bool on, uint32_t now) {
-  if (on) write_goals();  // goals = the current command (tracks the measured pose while limp)
+void set_torque(bool on, uint32_t now, const double* q) {
+  if (on) write_goals(q);  // goals = the current command (tracks the measured pose while limp)
   g_bus.torque_all(on);
   g_torque = on;
   g_torque_sent_ms = now;
@@ -265,6 +283,9 @@ void control_task(void*) {
     uint8_t state, faults, owner;
     double cmd[3];
     Request req;
+    uint8_t sk_id = 0, sk_act = 0;
+    int16_t sk_arg = 0;
+    bool sk_req;
     {
       SupLock l;
       if (imu_fail >= IMU_LOST_TICKS) g_sup.fault_stop(F_IMU, "IMU lost: sitting down");
@@ -274,6 +295,7 @@ void control_task(void*) {
       faults = g_sup.faults();
       owner = g_sup.owner();
       memcpy(cmd, g_sup.cmd(), sizeof cmd);
+      sk_req = g_sup.take_skill_request(&sk_id, &sk_act, &sk_arg);
     }
 
     // 3. Gyro calibration during CALIBRATING (servos are limp: disarm is required)
@@ -307,8 +329,33 @@ void control_task(void*) {
     }
     prev_state = state;
 
+    // 3b. Setup skills (robot disarmed; leaving IDLE aborts them and releases a held zero pose)
+    SkillIn sin;
+    sin.now_ms = now;
+    sin.imu = {pitch, roll, body.gx, body.gy, body.gz,
+               sqrtf(body.ax * body.ax + body.ay * body.ay + body.az * body.az), imu_ok};
+    sin.q_meas = g_q_meas;
+    sin.motion = g_motion.mode();
+    sin.reachable = g_motion.reachable();
+    if (sk_req) {
+      if (sk_act) g_skills.start(sk_id, sk_arg, sin);
+      else if (g_skills.id() == sk_id) g_skills.stop("stopped");
+    }
+    if ((g_skills.active() || g_skills.holding()) && state != S_IDLE) g_skills.stop("aborted: the robot left IDLE");
+    SkillOut sout;
+    g_skills.tick(sin, g_reader, &sout);
+    if (!g_skills.active()) {
+      SupLock l;
+      g_sup.skill_finished();
+    }
+    {
+      setup_skills::Line ln;
+      if (g_skills.pop_line(&ln)) log_post(ln.level, "%s", ln.text);
+    }
+
     // 4. Motion layer -> 18 joint goals
     const int gp = (int)lroundf(P(crab_params::GAIT));
+    if (req == REQ_NONE) req = sout.request;  // supervisor requests win over a skill's
     if (req != REQ_NONE) g_motion.request(req, g_q_meas, gp);
     const bool stood = g_motion.step(DT, gait_cfg(), gp, cmd, pitch * (M_PI / 180.0), roll * (M_PI / 180.0), g_q_meas);
     if (stood) {
@@ -316,15 +363,16 @@ void control_task(void*) {
       g_sup.stood_up();
     }
 
-    // 5. Servo bus
-    const bool want = g_motion.torque();
+    // 5. Servo bus (a setup skill holding the joints overrides the limp motion layer)
+    const double* goals = sout.hold_joints ? sout.q : g_motion.q_cmd();
+    const bool want = g_motion.torque() || sout.hold_joints;
     if (want != g_torque) {
-      set_torque(want, now);
+      set_torque(want, now, goals);
     } else if ((int32_t)(now - g_torque_sent_ms) > SERVO_TORQUE_REFRESH_MS) {
       g_bus.torque_all(want);
       g_torque_sent_ms = now;
     }
-    if (g_torque && (tick % SERVO_WRITE_DIV) == 0) write_goals();
+    if (g_torque && (tick % SERVO_WRITE_DIV) == 0) write_goals(goals);
     if ((tick % 10) == 1 || (tick % 10) == 6) read_feedback(now);  // 20 Hz, never on a write tick
     check_servos(now);
 
@@ -359,6 +407,8 @@ void control_task(void*) {
     t.tick = tick;
     t.torque = g_torque;
     t.walking = g_motion.walking();
+    t.skill_id = g_skills.id();
+    t.skill_ms = g_skills.elapsed_ms(now);
     for (int k = 0; k < JOINTS; ++k) t.joints[k] = (float)g_q_meas[k];
     telemetry_publish(t);
 

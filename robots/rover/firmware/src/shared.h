@@ -18,6 +18,8 @@ struct Telemetry {
   float duty_l, duty_r;
   uint32_t loop_us;
   uint32_t tick;  // increments every control tick (stall detection)
+  uint8_t skill_id;   // running setup skill (0 none)
+  uint32_t skill_ms;  // time in it
 };
 
 extern params_core::Store g_params;

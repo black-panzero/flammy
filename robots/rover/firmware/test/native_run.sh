@@ -11,10 +11,13 @@ CXX="${CXX:-g++}"
 FLAGS=(-std=c++17 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -DNATIVE_TEST
        -I$COMMON/test/support/unity_shim -I$COMMON/test/support
        -I$COMMON/lib/fwp1/src -I$COMMON/lib/params_core/src -I$COMMON/lib/safety_core/src
-       -I$COMMON/lib/imu_mpu6050/src -I$COMMON/lib/board_pins_common/src -Ilib/rover_core/src)
+       -I$COMMON/lib/imu_mpu6050/src -I$COMMON/lib/board_pins_common/src -I$COMMON/lib/setup_skills/src
+       -Ilib/rover_core/src)
 LIBS=($COMMON/lib/fwp1/src/fwp1.cpp $COMMON/lib/params_core/src/params_core.cpp
       $COMMON/lib/safety_core/src/safety_core.cpp
-      lib/rover_core/src/rover_params.cpp lib/rover_core/src/skid_steer.cpp lib/rover_core/src/rover_supervisor.cpp)
+      $COMMON/lib/setup_skills/src/setup_skills.cpp
+      lib/rover_core/src/rover_params.cpp lib/rover_core/src/skid_steer.cpp lib/rover_core/src/rover_supervisor.cpp
+      lib/rover_core/src/rover_skills.cpp)
 status=0
 for suite in test/test_*/; do
   name="$(basename "$suite")"

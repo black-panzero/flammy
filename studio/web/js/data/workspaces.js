@@ -17,15 +17,19 @@ export const WORKSPACE_BLOCKS = {
     live: { instrument: 'ui/instrument.js', controls: ['drive', 'mode'] },
     setup: [
       { id: 'print', title: 'Print and assemble the body', doc: 'docs/ASSEMBLY.md' },
-      { id: 'wire', title: 'Wire ESP32, drivers and MPU-6050', doc: 'docs/WIRING.md' },
+      { id: 'wire', title: 'Wire ESP32, drivers and MPU-6050', doc: 'docs/WIRING.md', check: 'imu_present' },
       { id: 'vref', title: 'Set A4988 current limit (VREF)', doc: 'docs/WIRING.md' },
-      { id: 'flash', title: 'Flash firmware', action: 'firmware.upload' },
-      { id: 'imu', title: 'Calibrate the IMU (robot still)', action: 'mode.calibrate_imu' },
+      { id: 'flash', title: 'Flash firmware', action: 'firmware.upload', check: 'firmware_version' },
+      { id: 'imu', title: 'Calibrate the IMU (robot still)', action: 'mode.calibrate_imu', check: 'imu_level' },
       { id: 'wheels', title: 'Wheels test on a stand', action: 'mode.wheels_test' },
+      { id: 'stand', title: 'Sweep the kickstand', action: 'skill.stand_sweep', doc: 'docs/ASSEMBLY.md' },
       { id: 'com', title: 'Measure the real centre of mass', doc: 'docs/ASSEMBLY.md' },
-      { id: 'balance', title: 'First balance (hand ready)', doc: 'docs/BRINGUP.md' },
-      { id: 'phone', title: 'Dock the iPhone and pair', doc: 'docs/BRINGUP.md' },
+      { id: 'balance', title: 'First balance (hand ready)', doc: 'docs/BRINGUP.md', check: 'balancing' },
+      { id: 'phone', title: 'Dock the iPhone and pair', doc: 'docs/BRINGUP.md', check: 'phone_link' },
     ],
+    skills: {
+      stand_sweep: { id: 20, title: 'Kickstand sweep', description: 'Drives the kickstand servo 0 to 60° and back, reading angle and current at each stop.', needs: ['disarmed'] },
+    },
     firmware: { project: 'firmware', envs: ['esp32dev', 'esp32dev_dc', 'esp32s3', 'esp32s3_dc', 'esp32c3', 'esp32s2'], default_env: 'esp32s3', monitor_baud: 115200 },
     tune: { groups: [
       { title: 'Balance', params: ['kp_pitch', 'ki_pitch', 'kd_pitch', 'pitch_trim_deg'] },
@@ -35,6 +39,9 @@ export const WORKSPACE_BLOCKS = {
       { title: 'Filters', params: ['comp_alpha'] },
       { title: 'Stand & get-up', params: ['stand_rest_deg', 'stand_auto', 'getup_enable', 'stand_speed_dps', 'getup_max_tries', 'stand_trim_deg'] },
       { title: 'Hardware', params: ['wheel_diameter_mm', 'track_mm', 'steps_per_rev', 'vbat_scale', 'vbat_low_mv', 'telem_hz', 'invert_left', 'invert_right', 'kp_motor_dc', 'deadband_dc'] },
+    ], charts: [
+      { title: 'Pitch', series: ['pitch_deg', 'target_pitch_deg'] },
+      { title: 'Wheel speed', series: ['v_left', 'v_right', 'cmd_v'] },
     ] },
     missions: { skills: ['go_to', 'check_place', 'come_here', 'follow', 'turn_around', 'patrol'] },
     sim: { scenarios: ['flat_floor', 'randomized', 'heavy_phone', 'light_phone'], terrains: [] },
@@ -45,16 +52,23 @@ export const WORKSPACE_BLOCKS = {
       { id: 'print', title: 'Print body, bogies and wheel-pair beams', doc: 'docs/ASSEMBLY.md' },
       { id: 'motors', title: 'Fit 16 N20 motors and wheels', doc: 'docs/ASSEMBLY.md' },
       { id: 'wire', title: 'Wire 4x TB6612 (8 channels)', doc: 'docs/WIRING.md' },
-      { id: 'flash', title: 'Flash firmware', action: 'firmware.upload' },
-      { id: 'imu', title: 'Calibrate the IMU', action: 'mode.calibrate_imu' },
-      { id: 'chan', title: 'Check each drive channel direction', doc: 'docs/BRINGUP.md' },
-      { id: 'susp', title: 'Check bogies swing freely', doc: 'docs/BRINGUP.md' },
-      { id: 'phone', title: 'Mount the iPhone on the mast and pair', doc: 'docs/BRINGUP.md' },
+      { id: 'flash', title: 'Flash firmware', action: 'firmware.upload', check: 'firmware_version' },
+      { id: 'imu', title: 'Calibrate the IMU', action: 'mode.calibrate_imu', check: 'imu_level' },
+      { id: 'chan', title: 'Check each drive channel direction', action: 'skill.channel_test', doc: 'docs/BRINGUP.md', check: 'channels' },
+      { id: 'susp', title: 'Check bogies swing freely', action: 'skill.bogie_check', doc: 'docs/BRINGUP.md' },
+      { id: 'phone', title: 'Mount the iPhone on the mast and pair', doc: 'docs/BRINGUP.md', check: 'phone_link' },
     ],
+    skills: {
+      channel_test: { id: 20, title: 'Channel test', description: 'Pulses each of the 8 drive channels forward for 0.4 s and reads the wheel speed back, so a reversed motor shows up before the first drive.', needs: ['disarmed', 'lifted'], ranges: { ma: [120, 900] } },
+      bogie_check: { id: 21, title: 'Bogie check', description: 'Reads each bogie angle while you swing it to both stops by hand.', needs: ['disarmed'] },
+    },
     firmware: { project: 'firmware', envs: ['rover_esp32s3'], default_env: 'rover_esp32s3', monitor_baud: 115200 },
     tune: { groups: [
       { title: 'Driving', params: ['max_speed_mm_s', 'max_turn_mrad_s', 'max_accel_mm_s2', 'turn_slip_gain'] },
       { title: 'Safety', params: ['cmd_timeout_ms', 'fall_angle_deg'] },
+    ], charts: [
+      { title: 'Side speeds', series: ['v_left', 'v_right', 'cmd_v'] },
+      { title: 'Body attitude', series: ['pitch_deg', 'roll_deg'] },
     ] },
     missions: { skills: ['go_to', 'check_place', 'follow', 'patrol', 'explore'] },
     sim: { scenarios: ['default'], terrains: ['flat', 'rough', 'rocks', 'step', 'ramp'] },
@@ -63,18 +77,26 @@ export const WORKSPACE_BLOCKS = {
     live: { instrument: 'ui/instrument.js', controls: ['drive', 'strafe', 'gait'] },
     setup: [
       { id: 'print', title: 'Print shell, coxa brackets, femurs, tibias', doc: 'docs/ASSEMBLY.md' },
-      { id: 'ids', title: 'Set servo IDs 1-18 on the bus', doc: 'docs/WIRING.md' },
       { id: 'wire', title: 'Wire the servo bus and power branches', doc: 'docs/WIRING.md' },
-      { id: 'flash', title: 'Flash firmware', action: 'firmware.upload' },
-      { id: 'zero', title: 'Zero all 18 servos (legs straight)', doc: 'docs/BRINGUP.md' },
-      { id: 'imu', title: 'Calibrate the IMU', action: 'mode.calibrate_imu' },
-      { id: 'stand', title: 'First stand-up (supported)', doc: 'docs/BRINGUP.md' },
-      { id: 'phone', title: 'Mount the iPhone cradle and pair', doc: 'docs/BRINGUP.md' },
+      { id: 'flash', title: 'Flash firmware', action: 'firmware.upload', check: 'firmware_version' },
+      { id: 'ids', title: 'Scan servo IDs 1-18 on the bus', action: 'skill.servo_scan', doc: 'docs/WIRING.md', check: 'servo_bus' },
+      { id: 'zero', title: 'Zero all 18 servos (legs straight)', action: 'skill.servo_zero', doc: 'docs/BRINGUP.md' },
+      { id: 'imu', title: 'Calibrate the IMU', action: 'mode.calibrate_imu', check: 'imu_level' },
+      { id: 'stand', title: 'First stand-up (supported)', action: 'skill.stand_up', doc: 'docs/BRINGUP.md', check: 'standing' },
+      { id: 'phone', title: 'Mount the iPhone cradle and pair', doc: 'docs/BRINGUP.md', check: 'phone_link' },
     ],
+    skills: {
+      servo_scan: { id: 20, title: 'Servo scan', description: 'Pings IDs 1 to 18 on the bus and reads each servo\'s position, voltage and temperature.', needs: ['disarmed'], ranges: { v: [6.8, 8.4], temp: [0, 55], pos: [1800, 2300] } },
+      servo_zero: { id: 21, title: 'Zero servos', description: 'Stores the current pose as zero for all 18 servos. Hold the legs straight out first.', needs: ['disarmed', 'lifted'] },
+      stand_up: { id: 22, title: 'Stand up', description: 'Lifts the body from crouch to standing height and levels it. Keep a hand under the shell.', needs: ['armed'] },
+    },
     firmware: { project: 'firmware', envs: ['crab_esp32s3'], default_env: 'crab_esp32s3', monitor_baud: 115200 },
     tune: { groups: [
       { title: 'Gait', params: ['gait', 'step_height_mm', 'stride_mm', 'body_height_mm', 'cycle_s'] },
       { title: 'Limits', params: ['max_speed_mm_s', 'max_turn_mrad_s', 'cmd_timeout_ms'] },
+    ], charts: [
+      { title: 'Body pitch', series: ['pitch_deg'] },
+      { title: 'Speed', series: ['v', 'cmd_v'] },
     ] },
     missions: { skills: ['go_to', 'check_place', 'come_here', 'follow', 'sidestep', 'patrol'] },
     sim: { scenarios: ['default'], terrains: ['flat', 'rough', 'rocks', 'ramp'] },
@@ -127,6 +149,7 @@ export function buildDescriptor(m, extra = {}) {
   const steps = (block.setup || []).map(s => ({
     id: s.id, title: s.title, doc_url: s.doc ? base + s.doc : null, action: s.action || null,
     done: !!setupDone[s.id], done_at: setupDone[s.id] || null,
+    ...(s.check ? { check: s.check, check_status: extra.checks?.[s.id]?.check_status || 'unknown', auto: !!extra.checks?.[s.id]?.auto } : {}),
   }));
   const params = (m.params_schema || m.params || []).map(p => ({ ...p }));
   const fwStatus = m.firmware?.status || (id === 'flamy' ? 'ready' : 'planned');
@@ -140,6 +163,8 @@ export function buildDescriptor(m, extra = {}) {
     layout: m.layout, suspension: m.suspension,
     params_schema: params,
     tune_groups: block.tune?.groups || [],
+    tune: { charts: block.tune?.charts || null },
+    skills: block.skills || {},
     pages: PAGE_IDS.slice(),
     live: { instrument_url: block.live?.instrument ? base + block.live.instrument : null, controls: block.live?.controls || ['drive'] },
     setup: { steps, progress: steps.length ? steps.filter(s => s.done).length / steps.length : 0 },
@@ -184,7 +209,7 @@ export const DEMO = {
   },
   rover: {
     status: 'sim', lastSession: ago(86400 * 1 + 3600 * 3),
-    setupDone: { print: ago(86400 * 4), motors: ago(86400 * 3) },
+    setupDone: { print: ago(86400 * 4), motors: ago(86400 * 3), wire: ago(86400 * 2), flash: ago(86400 * 2), imu: ago(3600 * 20) },
     trainHistory: [
       { job_id: 'r1', kind: 'terrain_sweep', status: 'done', t: t(86400 + 5000), config: { speeds: 3, duration_s: 20 }, result: { terrains: 5, worst: 'step', stalls: 1, max_bogie_deg: 31.2, traction_loss_pct: 6.4 } },
       { job_id: 'r2', kind: 'eval', status: 'done', t: t(86400 + 1200), config: { episodes: 12, terrain: 'rocks' }, result: { episodes: 12, tip_overs: 0, track_rmse_mm_s: 38.5, mean_speed_m_s: 0.24, stalls: 0 } },
@@ -196,11 +221,11 @@ export const DEMO = {
   },
   crab: {
     status: 'sim', lastSession: ago(60 * 60 * 5),
-    setupDone: { print: ago(86400 * 6), ids: ago(86400 * 5), wire: ago(86400 * 4) },
+    setupDone: { print: ago(86400 * 6), wire: ago(86400 * 4), flash: ago(86400 * 3) },
     trainHistory: [
-      { job_id: 'c1', kind: 'gait_search', status: 'done', t: t(3600 * 26), config: { generations: 8, population: 24, gait: 'tripod', method: 'cem' }, result: { gait: 'tripod', step_height_mm: 32, stride_mm: 74, cycle_s: 0.82, speed_m_s: 0.142, sway_deg: 2.1, score: 0.71 } },
+      { job_id: 'c1', kind: 'gait_search', status: 'done', t: t(3600 * 26), params: { gait: 0, step_height_mm: 32, stride_mm: 74, cycle_s: 0.82 }, config: { generations: 8, population: 24, gait: 'tripod', method: 'cem' }, result: { gait: 'tripod', step_height_mm: 32, stride_mm: 74, cycle_s: 0.82, speed_m_s: 0.142, sway_deg: 2.1, score: 0.71 } },
       { job_id: 'c2', kind: 'eval', status: 'done', t: t(3600 * 25), config: { episodes: 10, gait: 'tripod', terrain: 'rough' }, result: { episodes: 10, stumbles: 1, speed_m_s: 0.131, sway_deg: 3.4, slip_pct: 4.2 } },
-      { job_id: 'c3', kind: 'gait_search', status: 'done', t: t(3600 * 6), config: { generations: 8, population: 24, gait: 'ripple', method: 'cem' }, result: { gait: 'ripple', step_height_mm: 38, stride_mm: 58, cycle_s: 1.10, speed_m_s: 0.097, sway_deg: 1.2, score: 0.64 } },
+      { job_id: 'c3', kind: 'gait_search', status: 'done', t: t(3600 * 6), params: { gait: 1, step_height_mm: 38, stride_mm: 58, cycle_s: 1.1 }, config: { generations: 8, population: 24, gait: 'ripple', method: 'cem' }, result: { gait: 'ripple', step_height_mm: 38, stride_mm: 58, cycle_s: 1.10, speed_m_s: 0.097, sway_deg: 1.2, score: 0.64 } },
     ],
     missionHistory: [
       { id: 'cm1', t: t(3600 * 5.5), title: 'Sidestep along the sofa to the window', status: 'done', steps: [{ label: 'Understand request', status: 'done' }, { label: 'Sidestep to Living room window', status: 'done' }, { label: 'Report', status: 'done' }], report: { text: 'At the living room window, facing the sofa the whole way.', verdict: 'Arrived', confidence: 0.93 } },

@@ -180,11 +180,44 @@ robots without a stand.
 
 Skill ids: 1 balance, 2 get_up, 3 rest_down, 4 turn_left, 5 turn_right, 6 spin_in_place, 7 drive_straight, 8 catch
 (internal: started by the supervisor on a fall and reported in ACTUATORS `skill_id` during the catch; SKILL start of
-8 → ACK 4 unknown skill); ids ≥ 32 are robot-package custom skills
+8 → ACK 4 unknown skill); ids 32–63 are robot-package custom skills (64–127: setup skills, below)
 (`robots/<id>/skills/`, see docs/FLAMY_SKILLS_PLAN.md §3.4). SKILL start rules: 1 balance = ARM(1); 2 get_up from
 RESTING/FALLEN/IDLE-lying; 3 rest_down from BALANCING (= ARM(0) with a stand); 4–7 only while BALANCING, arg = turn
 angle in cdeg (4/5/6, default 9000 / 9000 / 36000) or distance in mm (7, default 500), they end by themselves and
 any DRIVE from the owner cancels them. SKILL stop of a running motion skill ends it; stop of get_up = ARM(0).
+
+## Setup skills (SKILL ids 64–127, every robot)
+
+Bring-up and maintenance routines run from Studio's Setup page, declared per robot in `robot.yaml` `skills:`
+(`{name: {id, arg?, title, description, needs: [disarmed|armed|lifted], timeout_s?, expect?, ranges?}}`).
+Skill id ranges: 1–31 built-in motion skills (Flamy, above), 32–63 robot-package motion skills, **64–127 setup
+skills**, 128–255 reserved. 64 is `imu_check` on every robot.
+
+| robot | id | name | does |
+|---|---|---|---|
+| all | 64 | imu_check | 1 s still: pitch, roll, gyro bias + noise, \|a\|; PASS when \|bias\| < 1 °/s per axis, noise < 0.5 °/s, \|a\| = 1 ± 0.1 g |
+| rover | 65 | channel_test | each of the 8 channels forward then back for 0.4 s at `arg` % duty (default 40), in pin order lff lfr lrf lrr rff rfr rrf rrr |
+| rover | 66 | suspension_check | sim: drives over the step lane and reports each joint's swing. Firmware: **ACK 1** + a LOG (a manual check) |
+| crab | 65 | servo_scan | pings servo ids 1–18 and reads position, voltage, temperature |
+| crab | 66 | zero_pose | torque on, all joints to 0 (legs straight) over 1.5 s, reports done, holds `arg` s (default 60) or until SKILL stop |
+| crab | 67 | stand_test | stand up, hold 3 s, sit; PASS when level (< 10°) and the IK stayed reachable |
+
+Rules (firmware and sims): SKILL start of a setup skill is accepted only while the robot is **IDLE** (disarmed,
+not ESTOP / CALIBRATING) and no other setup skill runs, else ACK 1 + a LOG with the reason. With no owner the
+sender becomes the owner; another client gets ACK 3. Unknown ids → ACK 4. SKILL stop (action 0) is always ACK 0
+and ends the running skill (FAIL "stopped"; for zero_pose it also releases the held pose). ESTOP, ARM(1), MODE
+or any state change aborts a running setup skill (FAIL "aborted …").
+
+**Reporting (LOG 0x83).** A run logs `skill <name> start`, then one line per item,
+`<label> key=value key=value … ok|PASS|FAIL [- note]` (e.g. `servo 7 id=7 joint=leg2_coxa pos=2048 deg=+0.0
+volt=12.1 temp=31 err=0 ok`, `ch 6 name=rfr side=right … FAIL - reversed`), and always ends with exactly one
+**finish line**, the done signal (SKILL has no completion frame):
+
+    skill <name> done PASS <summary>
+    skill <name> done FAIL <summary>
+
+ACTUATORS `skill_id` / `skill_t_ms` show the running setup skill on robots that send ACTUATORS (rover firmware).
+Shared firmware helpers: `firmware/common/lib/setup_skills` (line queue, finish line, the IMU check).
 
 ## Multi-robot notes (rover, crab)
 

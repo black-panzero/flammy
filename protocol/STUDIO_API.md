@@ -20,7 +20,7 @@ ids 1–25 = Flamy), the joint names, the drive interface, the sim (`sim: {file,
 imported by path), and the `workspace:` block (setup, firmware, training jobs, tune groups, missions, sim scenarios).
 
 Data: `data/workspaces/<id>/{recordings/, train/, params/, missions/, setup.json, link.json, session.json}` and
-`data/shared/{places.json, datasets/, phone/}`. Recorder, trainer, missions and param snapshots (`param_save`) write
+`data/shared/{places.json, datasets/, phone/}`. Recorder, trainer, missions and param snapshots (`param_save`, the Tune page's `tune`) write
 into the active workspace; places are shared. An old `data/{recordings,train}` moves to `workspaces/flamy/`, and
 `data/places.json` to `shared/`, on first start. A robot whose sim is not ready can still be selected: the sim stays
 stopped, `sim.error` says why, and a `log` reports "<Name> sim unavailable: …".
@@ -35,7 +35,11 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `hello` | `workspaces`: [WorkspaceCard], `active_workspace`: id, `studio_version`, `robots`: [manifest summary from robots/*/robot.yaml, ordered flamy, rover, crab, …; each adds `path`, `assets`, `renders`: [URL], `sim_available`: bool, `sim_error`], `active_robot`: id, `params_schema`: [{id,name,default,min,max[,unit,note]}] of the active robot |
 | `workspace` | the active **WorkspaceDescriptor** (WORKSPACE_CONTRACT.md), sent on connect and after every switch. Extras: `hardware.urdf_url` (flat URDF for the Overview CAD view, or null), `training.error` (jobs.py failed to import), `training.jobs[].options` (enum choices per config key, when jobs.py gives them), `training.history[]` = {job_id, kind, status, finished_at, metrics, summary, file}, `hardware.docs[]` also has `file` |
 | `workspace_switch` | `status`: "ok" \| "refused" \| "confirm", `from`, `to`, `reason`. "ok" is broadcast; "refused" / "confirm" go to the requesting client only |
-| `setup` | `robot`, `steps`: [{id, title, doc_url, action, done, done_at}], `progress` 0..1 |
+| `setup` | `robot`, `steps`: [{id, title, doc_url, action, done, done_at, `auto`, `skill`?, `check`?, `check_status`?, `check_error`?}], `progress` 0..1 — see "Setup" below. Re-sent whenever a check status changes or a check auto-passes a step |
+| `setup_action` | `robot`, `step` (or null), `action` ("skill.<name>" \| "mode.<m>" \| "firmware.<a>"), `skill`?, `status`: "running" \| "done" \| "failed" \| "refused", `lines`: [str] (cumulative), `result`, `reason`? — see "Setup" |
+| `tune_snapshots` | `robot`, `snapshots`: [{id, name, t, source, note, count}] newest first — see "Tune" |
+| `tune_diff` | `robot`, `a`, `b` (the refs asked), `a_name`, `b_name`, `rows`: [{id, name, unit, group, a, b, delta, changed}], `changed`, `total` |
+| `tune_result` | `robot`, `action`, `ok`, `error`? + per action (see "Tune") — to the requester only |
 | `firmware` | `robot`, `project_exists`, `envs` (from platformio.ini `[env:*]`, else the manifest), `default_env`, `pio_available`, `status` ("ready" \| "planned"), `monitor_baud`, plus the Firmware tool state: `pio_path`, `has_native_tests`, `project_dir`, `lock`, `history` (last 20 jobs), `job` (current / last `firmware_job` or null), `monitor` {open, port, baud} — see "Firmware" below |
 | `robot` | `active`: id, `name`, `drive`: manifest drive block, `holonomic`: bool, `joints`: [names, JOINTS order], `params_schema`, `sim_available`, `sim_error`. Sent on connect and after every switch |
 | `link` | `target`: "real" \| "sim" \| "none", `transport`: "udp" \| "via_phone" \| "none", `addr`, `rtt_ms`, `connected`: bool, `robot`: active id |
@@ -65,7 +69,9 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `drive` | `v` (m/s), `w` (rad/s), optional `vy` (m/s, + = left) — UI sends at 20 Hz while held; server forwards with ttl 300 ms as DRIVE, or as DRIVE3 (vx = v) when `vy` ≠ 0 or the active robot is holonomic (crab) |
 | `workspace` | `action`: "select", `id`, `confirm`?: bool — switch flow: refused while armed (BALANCING/ACTIVE/ARMED_WAIT) or for an unknown id; "confirm" while a training job runs unless `confirm` is true; else stop drive → stop recorder → stop job → stop sim → close link → activate → restore link (sim if the previous robot was on sim, else this robot's `link.json` last_addr) → `workspace`, `robot`, `link`, `sim`, `setup`, `firmware` (params arrive from the robot) → `workspace_switch` ok. Phone link and places persist |
 | `robot` | `action`: "select", `id` — alias of `workspace` select (same rules, also answered with `workspace_switch`); unknown ids are a logged error |
-| `setup` | `action`: "set", `step`, `done`: bool → persisted to setup.json, broadcast as `setup`; unknown step → logged error |
+| `setup` | `action`: "set", `step`, `done`: bool → persisted to setup.json (clears `auto`), broadcast as `setup`; unknown step → logged error |
+| `action` | `name`: "skill.<name>" \| "mode.<mode>" \| "firmware.<build\|upload\|clean\|test>", `step`?, `confirm`?: bool (answers `needs_confirm`), `arg`? (skill arg, default the manifest's), `stop`?: true (SKILL stop), `env`?, `port`? → `setup_action` — see "Setup" |
+| `tune` | `action`: "snapshots" \| "save" \| "restore" \| "delete" \| "diff" \| "export" \| "import" \| "apply_result", … → `tune_snapshots` / `tune_diff` / `tune_result` — see "Tune" |
 | `estop` | — |
 | `arm` | `on`: bool |
 | `mode` | `mode`: "idle" \| "balance" \| "wheels_test" \| "calibrate_imu" |
@@ -117,6 +123,71 @@ Server → UI:
 
 A switch is refused while an upload runs; switching closes the monitor. Build / test jobs keep running across a
 switch and stay tagged with their `robot`.
+
+## Setup (the Setup page, `perceptx_studio/setup.py`)
+
+Steps come from the manifest `workspace.setup`: `{id, title, doc?, action?, check?, auto_in_sim?}`. Robot setup
+skills come from the manifest `skills:` (PROTOCOL.md "Setup skills", SKILL ids 64–127) and are listed in the
+descriptor as `skills`: [{name, id, arg, title, description, needs, timeout_s, expect?, ranges?: {key: [min, max]}}].
+A step whose action is `skill.<name>` also carries `skill`: {name, id, title, description, needs}.
+
+**Actions** (`{type: "action", name, step?, confirm?, arg?, stop?}`):
+- `mode.<idle|balance|wheels_test|calibrate_imu>` → MODE; `setup_action` "done" with the line `MODE <m> sent`.
+- `firmware.<build|upload|clean|test>` → the Firmware tool job (progress as `firmware_job` / `firmware_log`).
+- `skill.<name>` → checks the skill's `needs` first and answers `setup_action` "refused" (requester only) with
+  `reason`, `needs`, `needs_confirm`:
+  - `disarmed`: STATE is `idle` (not ESTOP — "arm and disarm once to clear it" — not CALIBRATING, not armed);
+  - `armed`: balancing / active / armed_wait / …;
+  - `lifted`: the operator confirms: refused with `needs_confirm: true` until resent with `confirm: true`;
+  - no robot linked → refused. One setup skill at a time (refused while one runs).
+
+  Then SKILL(id, 1, arg) goes to the robot (UDP, or via the phone as `skill` {skill: id}) and `setup_action`
+  "running" is broadcast. Every robot LOG line while it runs is appended to `lines` and re-broadcast. It ends on
+  the robot's finish line `skill <name> done PASS|FAIL <summary>` → "done" (PASS) / "failed" (FAIL); on a SKILL
+  ACK ≠ 0 → "refused" 0.4 s later (with the robot's LOG reason as `result.summary`, e.g. the rover's manual
+  suspension check); after `timeout_s` without a finish line → "failed" (+ SKILL stop); a workspace switch → "failed".
+  `stop: true` sends SKILL stop (the robot then ends the run with FAIL "stopped").
+- `result` while running: {total (= `expect`), passed, failed, items}; at the end: {pass, summary, items, passed,
+  failed, total?, duration_s, link ("sim" \| "real"), t, t_unix, reason?}. `items` = the item lines parsed:
+  `<label> key=value … ok|PASS|FAIL [- note]` → {label, kind, <key>: number|str, verdict, note?}.
+- Finished runs (done / failed) are stored per robot in `setup.json` `skills.<name>` (last result).
+
+**Checks.** `check:` is a small expression evaluated server-side (~1 Hz and after every skill run), parsed by hand
+(no `eval`): literals (numbers, 'strings', true/false/none, [lists]), `and or not`, `== != < <= > >= in not in`,
+`+ - * /`, parentheses, and whitelisted names only:
+- STATE: `t_ms pitch_deg pitch_rate_dps yaw_rate_dps v_left v_right x_mm y_mm heading_deg vbat_mv owner cmd_v
+  cmd_w loop_us rx_hz`, `state` (state name: 'boot', 'idle', 'active', …), `faults` (list: 'imu', 'low_batt', …);
+- IMU: `roll accel_trust ax ay az gx gy gz`; link: `link` ('real' \| 'sim' \| 'none'), `connected`, `sim_running`;
+- skill results: `<skill>.pass`, `<skill>.done`, `<skill>.age_s` (only results measured on the current link kind);
+- params: `param.<name>`.
+Calls, indexing, other attribute access and names starting with `_` are rejected. Each step gets
+`check_status`: "pass" \| "fail" \| "unknown" (no telemetry yet / a bad check, with `check_error`). A passing check
+marks the step done with `auto: true` (persisted) when the link is a **real** robot, or on any link for steps with
+`auto_in_sim: true`; a sim never ticks real-robot steps by itself. Done steps stay done.
+
+## Tune (the Tune page, `perceptx_studio/tune.py`)
+
+Snapshots are JSON files in `data/workspaces/<id>/params/`:
+`{format: "perceptx-params", version: 1, robot, name, t, source: "save" | "param_save" | "import" | "training" |
+"restore_backup", note?, params: {name: value}}` (`param_save` writes one automatically; older files without a name
+read as source "param_save"). Param refs for diff / export: a snapshot id or name, `@robot` (live params from the
+robot), `@saved` (the newest `param_save` snapshot), `@default` (manifest defaults); `live` / `defaults` are aliases.
+Unknown param names are dropped (reported as `skipped`).
+
+| action | fields | answer |
+|---|---|---|
+| `snapshots` | — | `tune_snapshots` |
+| `save` | `name`, `params`? (default: live), `note`? | `tune_result` {snapshot} + `tune_snapshots` broadcast |
+| `restore` | `id` or `name`, `save`?: bool | PARAM_SET of every param (+ PARAM_SAVE) → `tune_result` {id, name, applied, skipped, saved} |
+| `delete` | `id` or `name` | `tune_result` {id, name} + `tune_snapshots` |
+| `diff` | `a` / `name` / `id` (default `@robot`), `b` / `against` (default `@default`), `all`?: bool (also unchanged rows) | `tune_diff` |
+| `export` | `id` / `name` (default `@robot`) | `tune_result` {data: the snapshot JSON, filename} (the browser saves it) |
+| `import` | `data`: {name?, robot?, params} (or a JSON string / bare {name: value}), `name`?, `force`? (other robot) | `tune_result` {snapshot, skipped} + `tune_snapshots` |
+| `apply_result` | `job_id` or `file` (in this workspace's train/), `save`?, `backup`? (default true), `snapshot`? (default true) | backs up live params as "before <job>", applies `result.params` → `tune_result` {job, applied, skipped, params, backup, snapshot, saved} |
+
+Errors → `tune_result` {ok: false, error}. The descriptor's `training.history[]` entries carry `params` ({name: number}
+from the job's `result.params`, or null) and `tune_charts`: [{title, unit, series: [STATE / IMU field names]}] from
+the manifest `workspace.tune.charts`.
 
 ## Phone ⇄ Server (`/phone`)
 

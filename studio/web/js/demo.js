@@ -4,6 +4,7 @@
 import { PARAMS, FLAMY } from './data/flamy.js';
 import { createRover, createCrab, TOYS, flamyImu, flamyAct, standFor, restPitchFor, STAND_MAX_DEG, demoSkills, createArena } from './demo_toys.js';
 import { buildDescriptor, cardFrom, DEMO, JOBS, demoJobResult } from './data/workspaces.js';
+import { createW4 } from './demo_w4.js';
 
 const G = 9.81, DT = 0.005, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 // The toy plant is stiffer than the real robot, so the speed-loop gains are scaled to keep
@@ -571,9 +572,13 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
   // ---------- workspaces ----------
   const setup = Object.fromEntries(['flamy', 'rover', 'crab'].map(id => [id, { ...DEMO[id].setupDone }]));
   const lastSession = Object.fromEntries(['flamy', 'rover', 'crab'].map(id => [id, DEMO[id].lastSession]));
+  // Setup actions + checks, Tune snapshots (W4): demo_w4.js
+  const w4 = createW4({ emit, active: () => active, params: () => (toy ? toy.P : P), schema: (id) => schemaOf(id), apply: (msg) => handle(msg),
+    isArmed: () => isArmed(), history: (id) => history[id] || [], setupDone: (id) => setup[id], markDone: (id, step) => { setup[id][step] = new Date().toISOString(); },
+    emitSetup: () => emitSetup(), later, phone: () => withPhone, stateName: () => (toy ? toy.state : s.state) });
   function descriptorFor(id) {
     const m = { ...manifest(id), params_schema: schemaOf(id), sim_available: true, sim_error: null };
-    return buildDescriptor(m, { status: id === active ? (s.simRunning ? 'sim' : 'offline') : 'offline', setupDone: setup[id], trainHistory: history[id], missionHistory: DEMO[id].missionHistory, lastAddr: DEMO[id].lastAddr });
+    return buildDescriptor(m, { status: id === active ? (s.simRunning ? 'sim' : 'offline') : 'offline', setupDone: setup[id], trainHistory: history[id], missionHistory: DEMO[id].missionHistory, lastAddr: DEMO[id].lastAddr, checks: w4.checks(id) });
   }
   const cardsMsg = () => ['flamy', 'rover', 'crab'].map(id => cardFrom(descriptorFor(id), { status: id === active ? 'sim' : 'offline', lastSession: lastSession[id] }));
   function emitWorkspace() { emit({ type: 'workspace', ...descriptorFor(active) }); }
@@ -601,6 +606,7 @@ export function createDemo(emit, { phone: withPhone = true, robot: initialRobot 
   }
 
   function handle(m) {
+    if (w4.handle(m)) return;
     if (m.type === 'robot') { selectRobot(m.id); emitWorkspace(); return; }
     if (m.type === 'workspace') { if (m.action === 'select') selectWorkspace(m.id, !!m.confirm); return; }
     if (m.type === 'setup') {

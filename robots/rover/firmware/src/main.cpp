@@ -101,10 +101,12 @@ class RoverRobot : public comms::Robot {
     build_imu(q, m);
     comms::broadcast(T_IMU, q, IMU_LEN, now);
 
-    Actuators a;  // rover: side duties only (no thrust model, no stand, no skills)
+    Actuators a;  // rover: side duties + the running setup skill (no thrust model, no stand)
     a.t_ms = t.t_ms;
     a.duty_l = t.duty_l;
     a.duty_r = t.duty_r;
+    a.skill_id = t.skill_id;
+    a.skill_t_ms = t.skill_ms > 65535 ? 65535 : (uint16_t)t.skill_ms;
     uint8_t r[ACTUATORS_LEN];
     build_actuators(r, a);
     comms::broadcast(T_ACTUATORS, r, ACTUATORS_LEN, now);

@@ -92,6 +92,14 @@ params:                         # ids 32-127, robot-specific
   - {id: 36, name: turn_slip_gain, default: 1.6, min: 1.0, max: 3.0, unit: "", note: skid-steer slip compensation}
   - {id: 37, name: fall_angle_deg, default: 50, min: 20, max: 80, unit: deg}
 
+skills:                         # setup / maintenance skills: SKILL ids 64-127 (PROTOCOL.md "Setup skills"), run from Setup
+  imu_check:        {id: 64, expect: 1, ranges: {noise_dps: [0, 0.5], accel_g: [0.9, 1.1]}, title: IMU check, needs: [disarmed], timeout_s: 10,
+                     description: "Hold still 1 s: reports pitch, roll and gyro bias; PASS when the gyro is still (bias < 1 deg/s, noise < 0.5 deg/s) and |a| is 1 g"}
+  channel_test:     {id: 65, expect: 8, arg: 40, title: Drive channel test, needs: [disarmed, lifted], timeout_s: 20,
+                     description: "Spins each of the 8 channels (lff lfr lrf lrr rff rfr rrf rrr) forward then back for 0.4 s at arg % duty, in order, one LOG line per channel"}
+  suspension_check: {id: 66, expect: 12, ranges: {swing_deg: [0, 40]}, title: Suspension check, needs: [disarmed], timeout_s: 30,
+                     description: "Sim: drives over the 60 mm step lane and reports each bogie's swing. Hardware: a manual check (ACK 1 + LOG): swing each bogie by hand, both must reach the 35 deg stops and fall back freely"}
+
 firmware:
   status: ready                 # robots/rover/firmware builds (rover_esp32s3); untested on hardware
   boards:
@@ -111,14 +119,16 @@ workspace:
   live:
     instrument: ui/instrument.js          # side-view bogie schematic
     controls: [drive, terrain]
-  setup:
+  setup:                                  # action: firmware.<x> | mode.<mode> | skill.<name> (top-level skills:); check: STUDIO_API.md "Setup"
     - {id: print,  title: Print body, bogies and dual-wheel carriers, doc: docs/ASSEMBLY.md}
     - {id: motors, title: Fit 16 N20 motors and wheels,          doc: docs/ASSEMBLY.md}
     - {id: wire,   title: Wire 4x TB6612 (8 channels),           doc: docs/WIRING.md}
-    - {id: flash,  title: Flash firmware,                        action: firmware.upload}
-    - {id: imu,    title: Calibrate the IMU,                     action: mode.calibrate_imu}
-    - {id: chan,   title: Check each drive channel direction,    doc: docs/BRINGUP.md}
-    - {id: susp,   title: Check bogies swing freely,             doc: docs/BRINGUP.md}
+    - {id: flash,  title: Flash firmware,                        action: firmware.upload, check: "link == 'real' and state != 'boot'"}
+    - {id: batt,   title: Charge the 2S pack (above 7.0 V),      doc: docs/BRINGUP.md, check: "vbat_mv > 7000 and 'low_batt' not in faults"}
+    - {id: imu,    title: Calibrate the IMU (rover still),       action: mode.calibrate_imu, doc: docs/BRINGUP.md}
+    - {id: imuchk, title: Check the IMU reads level and still,   action: skill.imu_check, check: imu_check.pass}
+    - {id: chan,   title: Check each drive channel direction (wheels lifted), action: skill.channel_test, doc: docs/BRINGUP.md}
+    - {id: susp,   title: Check bogies swing freely,             action: skill.suspension_check, doc: docs/BRINGUP.md}
     - {id: phone,  title: Mount the iPhone on the mast and pair, doc: docs/BRINGUP.md}
   firmware: {project: firmware, envs: [rover_esp32s3], default_env: rover_esp32s3, monitor_baud: 115200}
   training: {module: training/jobs.py}
@@ -126,5 +136,10 @@ workspace:
     groups:
       - {title: Driving, params: [max_speed_mm_s, max_turn_mrad_s, max_accel_mm_s2, turn_slip_gain]}
       - {title: Safety,  params: [cmd_timeout_ms, fall_angle_deg]}
+    charts:                               # live telemetry series for the Tune page (STATE / IMU field names)
+      - {title: Side speeds, unit: mm/s,  series: [v_left, v_right, cmd_v]}
+      - {title: Turn rate,   unit: deg/s, series: [yaw_rate_dps]}
+      - {title: Attitude,    unit: deg,   series: [pitch_deg, roll]}
+      - {title: Battery,     unit: mV,    series: [vbat_mv]}
   missions: {skills: [go_to, check_place, follow, patrol, explore]}
   sim: {scenarios: [default], terrains: [flat, rough, rocks, step, ramp]}

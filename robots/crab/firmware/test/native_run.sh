@@ -11,9 +11,10 @@ CXX="${CXX:-g++}"
 COMMON=../../../firmware/common/lib   # shared core (params_core is pure C++)
 FLAGS=(-std=c++17 -O1 -g -Wall -Wextra -Werror -Wno-unused-function -DNATIVE_TEST
        -Itest/support/unity_shim -Itest/support
-       -Ilib/ik/src -Ilib/gait/src -Ilib/sts3215/src -Ilib/crab_state/src -I$COMMON/params_core/src)
+       -Ilib/ik/src -Ilib/gait/src -Ilib/sts3215/src -Ilib/crab_state/src -I$COMMON/params_core/src -I$COMMON/setup_skills/src)
 LIBS=(lib/ik/src/crab_ik.cpp lib/gait/src/crab_gait.cpp lib/sts3215/src/sts3215.cpp
       lib/crab_state/src/crab_state.cpp lib/crab_state/src/crab_params.cpp
+      lib/crab_state/src/crab_skills.cpp $COMMON/setup_skills/src/setup_skills.cpp
       $COMMON/params_core/src/params_core.cpp)
 status=0
 for suite in test/test_*/; do

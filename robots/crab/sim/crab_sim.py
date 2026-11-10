@@ -66,6 +66,22 @@ SIT_HEIGHT_MM = 62.0               # body centre height when sitting on the bell
 STAND_FOOT_RADIUS_MM = 220.0       # nominal foot circle (from the body centre)
 PREPOSE_S, STANDUP_S, SITDOWN_S = 0.8, 1.6, 1.4
 
+# setup / maintenance skills (robot.yaml `skills:`, PROTOCOL.md "Setup skills"): SKILL id -> name.
+# Mirrors robots/crab/firmware/src/setup_skills.cpp. Each ends with the LOG line
+# "skill <name> done PASS|FAIL <summary>" (Studio's setup_action finish signal).
+SETUP_SKILLS = {64: "imu_check", 65: "servo_scan", 66: "zero_pose", 67: "stand_test"}
+IMU_CHECK_S = 1.0
+IMU_STILL_BIAS_DPS = 1.0
+IMU_STILL_NOISE_DPS = 0.5
+SCAN_PING_S = 0.04                 # one STS ping + 3 register reads per servo
+SERVO_STEPS_PER_REV = 4096         # STS3215 position units, 2048 = horn centre
+SERVO_VOLT_RANGE = (9.0, 13.0)     # V, a 3S pack at the servo
+SERVO_TEMP_MAX_C = 60.0
+ZERO_MOVE_S = 1.5
+ZERO_HOLD_DEFAULT_S = 60
+STAND_HOLD_S = 3.0
+STAND_TILT_MAX_DEG = 10.0
+
 # FSM states (protocol.STATES) and faults
 S_BOOT, S_IDLE, S_ARMED_WAIT, S_FALLEN, S_ESTOP, S_CALIBRATING, S_ACTIVE = 0, 1, 2, 4, 5, 7, 8
 F_IMU, F_LOW_BATT, F_CMD_TIMEOUT, F_TILT, F_MOTOR, F_BROWNOUT = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
@@ -684,6 +700,11 @@ class CrabSim:
         self._push_f = 0.0
         self.push_dir_deg = 0.0           # body-frame direction of push() (0 = forward)
         self.reachable = True
+        self._logs: List[Tuple[int, str]] = []
+        self._skill: Optional[list] = None          # [id, name, generator] of the running setup skill
+        self._skill_q: Optional[np.ndarray] = None  # joint targets while a skill owns the motion layer
+        self._gyro_dps = np.zeros(3)
+        self._release_at = 0.0
         for _ in range(int(0.3 / m.opt.timestep)):   # settle onto the belly
             mj.mj_step(m, d)
         mj.mj_forward(m, d)
@@ -792,7 +813,156 @@ class CrabSim:
                 ack(ACK_BAD_PAYLOAD)
             else:
                 self.led = tuple(payload)
+        elif msg_type == P.SKILL:
+            ack(self._on_skill(payload, src))
+        if self._skill and (msg_type == P.ESTOP or (msg_type == P.ARM and n == 1 and payload[0])
+                            or msg_type == P.MODE):
+            self._skill_end(False, f"aborted by {str(P.TYPE_NAMES.get(msg_type, msg_type)).upper()}",
+                            limp=msg_type != P.ARM)
         return out
+
+    # ------------------------------------------------------------------ setup skills
+    def _log(self, level: int, text: str) -> None:
+        self._logs.append((level, text))
+
+    def drain_logs(self) -> List[Tuple[int, str]]:
+        out, self._logs = self._logs, []
+        return out
+
+    def _on_skill(self, payload: bytes, src: int) -> int:
+        if len(payload) != 4:
+            return ACK_BAD_PAYLOAD
+        sid, act, arg = struct.unpack("<BBh", payload)
+        if act > 1:
+            return ACK_BAD_PAYLOAD
+        if sid not in SETUP_SKILLS:
+            return P.ACK_UNKNOWN_SKILL
+        if self.sup.owner not in (0, src):
+            return ACK_NOT_OWNER
+        name = SETUP_SKILLS[sid]
+        if act == 0:
+            if self._skill and self._skill[0] == sid:
+                self._skill_end(False, "stopped")
+            elif sid == 66 and self.motion == "skill":       # release a zero pose that already reported done
+                self.motion, self._skill_q = "limp", None
+                self._log(1, "zero pose released: servos limp")
+            return ACK_OK
+        if self._skill:
+            self._log(2, f"skill {name} refused: {self._skill[1]} is running")
+            return ACK_REFUSED
+        if self.sup.state != S_IDLE or self.motion not in ("limp", "skill"):
+            self._log(2, f"skill {name} refused: disarm first (state {P.STATES[self.sup.state]})")
+            return ACK_REFUSED
+        self.sup.owner = self.sup.owner or src
+        self._skill = [sid, name, getattr(self, "_sk_" + name)(arg)]
+        self._log(1, f"skill {name} start")
+        return ACK_OK
+
+    def _skill_end(self, ok: bool, summary: str, limp: bool = True) -> None:
+        name = self._skill[1] if self._skill else "?"
+        self._skill = None
+        if limp and self.motion == "skill":
+            self.motion, self._skill_q = "limp", None
+        self._log(1 if ok else 2, f"skill {name} done {'PASS' if ok else 'FAIL'} {summary}".rstrip())
+
+    def _skill_tick(self) -> None:
+        if not self._skill:
+            if self.motion == "skill" and self.sup.state != S_IDLE:
+                self.motion, self._skill_q = "limp", None
+            return
+        if self.sup.state != S_IDLE:
+            self._skill_end(False, f"aborted: state {P.STATES[self.sup.state]}")
+            return
+        try:
+            next(self._skill[2])
+        except StopIteration as e:
+            ok, summary = e.value if isinstance(e.value, tuple) else (False, "no result")
+            self._skill_end(bool(ok), str(summary), limp=False)
+
+    def _hold(self, seconds: float, sample=None):
+        t_end = self.time + seconds - 1e-9
+        while self.time < t_end:
+            if sample:
+                sample()
+            yield
+
+    def _sk_imu_check(self, arg: int):
+        rows = []
+        yield from self._hold(IMU_CHECK_S, lambda: rows.append((math.degrees(self.pitch), math.degrees(self.roll),
+                                                                *self._gyro_dps)))
+        a = np.array(rows)
+        mean, std = a.mean(axis=0), a.std(axis=0)
+        bias, noise = mean[2:5], float(std[2:5].max())
+        ok = bool(np.all(np.abs(bias) < IMU_STILL_BIAS_DPS) and noise < IMU_STILL_NOISE_DPS)
+        self._log(1 if ok else 2, f"imu pitch_deg={mean[0]:+.2f} roll_deg={mean[1]:+.2f} gyro_bias_x={bias[0]:+.3f} "
+                                  f"gyro_bias_y={bias[1]:+.3f} gyro_bias_z={bias[2]:+.3f} noise_dps={noise:.3f} "
+                                  + ("ok" if ok else "FAIL - not still or not calibrated"))
+        return ok, (f"still (bias {np.abs(bias).max():.2f} deg/s, noise {noise:.2f} deg/s)" if ok else
+                    f"not still or not calibrated (bias {np.abs(bias).max():.2f} deg/s, noise {noise:.2f} deg/s)")
+
+    def _sk_servo_scan(self, arg: int):
+        """Ping ids 1..18 (servo id = leg*3 + joint + 1) and read position / voltage / temperature, faked
+        realistically from the model: position from the joint angle, the pack voltage minus wiring drop,
+        temperature from ambient + load."""
+        bad = []
+        load = np.abs(self.d.actuator_force[self._act]) if self._torque else np.zeros(len(self._act))
+        for k, jname in enumerate(JOINT_NAMES):
+            yield from self._hold(SCAN_PING_S)
+            q = float(self.d.qpos[self._jq[k]])
+            pos = int(round(2048 + q * SERVO_STEPS_PER_REV / (2 * math.pi))) % SERVO_STEPS_PER_REV
+            volt = self.vbat / 1000.0 - 0.15 - 0.02 * (k // 3) + float(self.rng.normal(0, 0.03))
+            temp = int(round(27 + 2.5 * load[k] + float(self.rng.uniform(0, 4))))
+            why = ("over temperature" if temp >= SERVO_TEMP_MAX_C else
+                   "voltage out of range" if not SERVO_VOLT_RANGE[0] <= volt <= SERVO_VOLT_RANGE[1] else None)
+            if why:
+                bad.append(k + 1)
+            self._log(2 if why else 1, f"servo {k + 1} id={k + 1} joint={jname} pos={pos} deg={math.degrees(q):+.1f} "
+                                       f"volt={volt:.1f} temp={temp} " + (f"FAIL - {why}" if why else "ok"))
+        n = len(JOINT_NAMES)
+        return (not bad), (f"{n}/{n} servos answer" if not bad else
+                           f"{n - len(bad)}/{n} ok, check id {', '.join(map(str, bad))}")
+
+    def _sk_zero_pose(self, arg: int):
+        hold_s = float(arg) if arg and arg > 0 else ZERO_HOLD_DEFAULT_S
+        q0 = self.d.qpos[self._jq].copy()
+        self.motion = "skill"
+        t0 = self.time
+        while self.time - t0 < ZERO_MOVE_S:
+            self._skill_q = q0 * (1.0 - smoothstep((self.time - t0) / ZERO_MOVE_S))
+            yield
+        self._skill_q = np.zeros(len(self._jq))
+        yield from self._hold(0.3)
+        err = float(np.degrees(np.abs(self.d.qpos[self._jq]).max()))
+        self._log(1 if err < 5.0 else 2, f"zero_pose joints=18 max_err_deg={err:.1f} hold_s={hold_s:.0f} "
+                                         + ("ok - fit the horns straight; SKILL stop releases" if err < 5.0
+                                            else "FAIL - a joint did not reach 0"))
+        # report done now (the hold continues in the motion layer), release later
+        self._release_at = self.time + hold_s
+        return err < 5.0, f"legs straight, max joint error {err:.1f} deg"
+
+    def _sk_stand_test(self, arg: int):
+        H_target = self.p("body_height_mm")
+        self.motion, self._mt = "prepose", 0.0
+        self._q_from = self.d.qpos[self._jq].copy()
+        self.gait.gait = int(self.p("gait"))
+        self.gait.reset(SIT_HEIGHT_MM / 1000.0)
+        while self.motion != "active":
+            if self.motion == "limp":
+                return False, "stand-up interrupted"
+            yield
+        hs, tilts = [], []
+        yield from self._hold(STAND_HOLD_S, lambda: (hs.append(self.ground_truth()["z"] * 1000.0),
+                                                     tilts.append(max(abs(math.degrees(self.roll)),
+                                                                      abs(math.degrees(self.pitch))))))
+        h, tilt = float(np.mean(hs)), float(max(tilts))
+        self.motion, self._mt, self._H = "sitdown", 0.0, self.gait.height
+        while self.motion != "limp":
+            yield
+        ok = abs(h - H_target) < 0.2 * H_target and tilt < STAND_TILT_MAX_DEG and self.reachable
+        self._log(1 if ok else 2, f"stand height_mm={h:.0f} target_mm={H_target:.0f} max_tilt_deg={tilt:.1f} "
+                                  + ("ok" if ok else "FAIL - too low or not level"))
+        return ok, (f"stood {STAND_HOLD_S:.0f} s at {h:.0f} mm, level within {tilt:.1f} deg" if ok else
+                    f"height {h:.0f} mm (target {H_target:.0f}) / tilt {tilt:.1f} deg")
 
     # ------------------------------------------------------------------ disturbances / terrain
     def push(self, force_n: float, duration_s: float = 0.2) -> None:
@@ -887,6 +1057,7 @@ class CrabSim:
         self.roll = roll + float(self.rng.normal(0, nz))
         self.pitch = pitch + float(self.rng.normal(0, nz))
         gy = d.sensordata[self._s_gyro:self._s_gyro + 3] + self.rng.normal(0, math.radians(self.sim_cfg["gyro_noise_dps"]), 3)
+        self._gyro_dps = np.degrees(gy)
         self.pitch_rate = math.degrees(float(gy[1]))
         self.yaw_rate = math.degrees(float(gy[2]))
         # battery: idle draw + servo load
@@ -907,6 +1078,10 @@ class CrabSim:
             self.motion = "stopping" if self.motion == "active" else "sitdown"
             self._mt = 0.0
             self._H = self.gait.height
+        self._skill_tick()
+        if self.motion == "skill" and not self._skill and self.time >= getattr(self, "_release_at", 0.0):
+            self.motion, self._skill_q = "limp", None
+            self._log(1, "zero pose released: servos limp")
         # 3. motion layer -> joint targets
         H_sit = SIT_HEIGHT_MM / 1000.0
         H_stand = cfg["body_height_mm"] / 1000.0
@@ -944,6 +1119,8 @@ class CrabSim:
                 q, self.reachable = self.kin.ik_all(feet)
                 if self.motion == "stopping" and self.gait.frozen:
                     self.motion, self._mt, self._H = "sitdown", 0.0, self.gait.height
+            elif self.motion == "skill":
+                q = self._skill_q
             elif self.motion == "sitdown":
                 self._mt += dt
                 Hh = self._H + (H_sit - self._H) * smoothstep(self._mt / SITDOWN_S)

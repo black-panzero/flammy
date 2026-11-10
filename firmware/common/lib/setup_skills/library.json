@@ -1,0 +1,7 @@
+{
+  "name": "setup_skills",
+  "version": "1.0.0",
+  "description": "Setup / maintenance skill helpers (SKILL ids 64-127): LOG line queue, the 'skill <name> done PASS|FAIL' finish line, IMU still check",
+  "frameworks": "*",
+  "platforms": "*"
+}

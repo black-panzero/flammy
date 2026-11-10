@@ -25,16 +25,19 @@ namespace crab {
 namespace proto {
 constexpr uint8_t SRC_PHONE = 1, SRC_STUDIO = 2, SRC_GAMEPAD = 5;
 constexpr uint8_t T_DRIVE = 0x10, T_ESTOP = 0x11, T_ARM = 0x12, T_MODE = 0x13, T_CLAIM = 0x14,
-                  T_DRIVE3 = 0x15;
+                  T_DRIVE3 = 0x15, T_SKILL = 0x17;
 }  // namespace proto
 
 enum State : uint8_t { S_BOOT = 0, S_IDLE = 1, S_ARMED_WAIT = 2, S_FALLEN = 4, S_ESTOP = 5,
                        S_CALIBRATING = 7, S_ACTIVE = 8 };
 enum Fault : uint8_t { F_IMU = 0x01, F_LOW_BATT = 0x02, F_CMD_TIMEOUT = 0x04, F_TILT = 0x08,
                        F_MOTOR = 0x10, F_BROWNOUT = 0x20 };
-enum Ack : uint8_t { ACK_OK = 0, ACK_REFUSED = 1, ACK_BAD_PAYLOAD = 2, ACK_NOT_OWNER = 3 };
+enum Ack : uint8_t { ACK_OK = 0, ACK_REFUSED = 1, ACK_BAD_PAYLOAD = 2, ACK_NOT_OWNER = 3, ACK_UNKNOWN_SKILL = 4 };
 enum ModeCmd : uint8_t { M_IDLE = 0, M_BALANCE = 1, M_WHEELS_TEST = 2, M_CALIBRATE = 3 };
 enum Request : uint8_t { REQ_NONE = 0, REQ_STAND, REQ_SIT, REQ_LIMP };
+// Setup skills (robot.yaml `skills:`, PROTOCOL.md "Setup skills"; runner in crab_skills.h)
+enum SetupSkill : uint8_t { SK_IMU_CHECK = 64, SK_SERVO_SCAN = 65, SK_ZERO_POSE = 66, SK_STAND_TEST = 67 };
+inline bool skill_known(uint8_t id) { return id >= SK_IMU_CHECK && id <= SK_STAND_TEST; }
 
 // ---- constants (crab_sim.py)
 constexpr double CONTROL_HZ = 100.0;
@@ -100,6 +103,11 @@ class Supervisor {
   bool calibrating() const { return state_ == S_CALIBRATING; }
   const char* last_event() const { return event_; }
   uint32_t event_counter() const { return events_; }
+  // Setup skills (SKILL 64-67, crab_skills.h): accepted only while IDLE, one at a time; the control
+  // task pops the request and reports back when its runner is idle again.
+  bool take_skill_request(uint8_t* id, uint8_t* action, int16_t* arg);
+  void skill_finished() { skill_busy_ = skill_req_; }
+  bool skill_busy() const { return skill_busy_; }
 
  private:
   void enter(uint8_t st);
@@ -123,6 +131,9 @@ class Supervisor {
   uint32_t low_since_ = 0;
   uint32_t cal_until_ = 0;
   Request request_ = REQ_NONE;
+  bool skill_req_ = false, skill_busy_ = false;
+  uint8_t skill_id_ = 0, skill_action_ = 0;
+  int16_t skill_arg_ = 0;
   const char* event_ = "boot complete";
   uint32_t events_ = 0;
 };

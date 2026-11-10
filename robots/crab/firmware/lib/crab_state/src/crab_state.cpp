@@ -178,7 +178,41 @@ RxResult Supervisor::on_frame(uint32_t now, uint8_t src, uint8_t type, const uin
     ev("ownership transferred");
     return {true, ACK_OK};
   }
+  if (type == proto::T_SKILL) {
+    if (n != 4 || p[1] > 1) return {true, ACK_BAD_PAYLOAD};
+    const uint8_t id = p[0], action = p[1];
+    const int16_t arg = (int16_t)(p[2] | (p[3] << 8));
+    const bool owner_ok = owner_ == 0 || src == owner_;
+    if (!skill_known(id)) return {true, (owner_ != 0 && src == owner_) ? (uint8_t)ACK_UNKNOWN_SKILL : (uint8_t)ACK_NOT_OWNER};
+    if (!owner_ok) return {true, ACK_NOT_OWNER};
+    if (action == 1) {
+      if (state_ != S_IDLE || armed_) {
+        ev("setup skill refused: disarm first (needs IDLE)");
+        return {true, ACK_REFUSED};
+      }
+      if (skill_busy_) {
+        ev("setup skill refused: another skill is running");
+        return {true, ACK_REFUSED};
+      }
+      if (owner_ == 0) owner_ = src;
+      skill_busy_ = true;
+    }
+    skill_req_ = true;
+    skill_id_ = id;
+    skill_action_ = action;
+    skill_arg_ = action ? arg : 0;
+    return {true, ACK_OK};
+  }
   return {false, ACK_OK};
+}
+
+bool Supervisor::take_skill_request(uint8_t* id, uint8_t* action, int16_t* arg) {
+  if (!skill_req_) return false;
+  skill_req_ = false;
+  *id = skill_id_;
+  *action = skill_action_;
+  *arg = skill_arg_;
+  return true;
 }
 
 void Supervisor::stood_up() {

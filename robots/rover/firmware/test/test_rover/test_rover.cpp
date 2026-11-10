@@ -6,12 +6,15 @@
 #include <math.h>
 #include <stdio.h>
 #include <string>
+#include <string.h>
+#include <stdlib.h>
 
 #include "fwp1.h"
 #include "mini_json.h"
 #include "params_core.h"
 #include "repo_path.h"
 #include "rover_params.h"
+#include "rover_skills.h"
 #include "rover_supervisor.h"
 #include "skid_steer.h"
 
@@ -231,6 +234,119 @@ static void test_stand_skill_calibrate_and_low_batt(void) {
   TEST_ASSERT_FLOAT_WITHIN(1e-3, 300.0, r.s.cmd_w());
 }
 
+// ------------------------------------------------------------ setup skills (SKILL 64-66)
+static void test_setup_skill_frames(void) {
+  Rig r;
+  r.tick(SRC_STUDIO, 2);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+  uint8_t sk[SKILL_LEN];
+  build_skill(sk, rover_skills::CHANNEL_TEST, 1, 40);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.send(SRC_STUDIO, T_SKILL, sk, SKILL_LEN).status);  // no owner: studio takes it
+  TEST_ASSERT_EQUAL_INT(SRC_STUDIO, r.s.owner());
+  TEST_ASSERT_EQUAL_INT(ACK_NOT_OWNER, r.send(SRC_PHONE, T_SKILL, sk, SKILL_LEN).status);
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.send(SRC_STUDIO, T_SKILL, sk, SKILL_LEN).status);  // one at a time
+  uint8_t id, act;
+  int16_t arg;
+  TEST_ASSERT_TRUE(r.s.take_skill_request(&id, &act, &arg));
+  TEST_ASSERT_EQUAL_INT(65, id);
+  TEST_ASSERT_EQUAL_INT(1, act);
+  TEST_ASSERT_EQUAL_INT(40, arg);
+  TEST_ASSERT_FALSE(r.s.take_skill_request(&id, &act, &arg));
+  r.s.skill_finished();
+  TEST_ASSERT_FALSE(r.s.skill_busy());
+  build_skill(sk, rover_skills::SUSPENSION_CHECK, 1, 0);  // manual on hardware: ACK 1 + LOG
+  const uint32_t ev0 = r.s.event_counter();
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.send(SRC_STUDIO, T_SKILL, sk, SKILL_LEN).status);
+  TEST_ASSERT_TRUE(r.s.event_counter() > ev0);
+  TEST_ASSERT_TRUE(strstr(r.s.last_event(), "manual check") != nullptr);
+  build_skill(sk, 99, 1, 0);
+  TEST_ASSERT_EQUAL_INT(ACK_UNKNOWN_SKILL, r.send(SRC_STUDIO, T_SKILL, sk, SKILL_LEN).status);
+  r.u8(SRC_STUDIO, T_ARM, 1);  // armed: setup skills need IDLE
+  build_skill(sk, rover_skills::IMU_CHECK, 1, 0);
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.send(SRC_STUDIO, T_SKILL, sk, SKILL_LEN).status);
+  build_skill(sk, rover_skills::IMU_CHECK, 0, 0);  // stop is always accepted
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.send(SRC_STUDIO, T_SKILL, sk, SKILL_LEN).status);
+}
+
+static void test_channel_test_sequence(void) {
+  rover_skills::Runner run;
+  const setup_skills::ImuSample still = {0, 0, 0, 0, 0, 1.0f, true};
+  uint32_t now = 5000;
+  run.start(rover_skills::CHANNEL_TEST, 40, now);
+  int first_fwd[8], first_back[8];
+  for (int i = 0; i < 8; ++i) first_fwd[i] = first_back[i] = -1;
+  int lines = 0, chan_lines = 0, t = 0;
+  bool pass = false;
+  std::string order;
+  float duty[8];
+  for (; run.active() && t < 20000; t += 5, now += 5) {
+    run.tick(now, still, duty);
+    int nonzero = 0;
+    for (int c = 0; c < 8; ++c) {
+      if (duty[c] != 0) ++nonzero;
+      if (duty[c] > 0 && first_fwd[c] < 0) first_fwd[c] = t;
+      if (duty[c] < 0 && first_back[c] < 0) first_back[c] = t;
+      if (duty[c] != 0) TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.4f, fabsf(duty[c]));
+    }
+    TEST_ASSERT_TRUE(nonzero <= 1);  // one channel at a time
+    setup_skills::Line ln;
+    while (run.pop_line(&ln)) {
+      ++lines;
+      if (strncmp(ln.text, "ch ", 3) == 0) {
+        ++chan_lines;
+        order += strstr(ln.text, "name=") + 5;
+        order.resize(order.size() - strlen(strstr(ln.text, " side=")));
+        order += ",";
+      }
+      if (strcmp(ln.text, "skill channel_test done PASS 8/8 channels ran forward then back (verify each direction by eye)") == 0)
+        pass = true;
+    }
+  }
+  setup_skills::Line ln;
+  while (run.pop_line(&ln))
+    if (strncmp(ln.text, "skill channel_test done PASS", 28) == 0) pass = true;
+  TEST_ASSERT_FALSE(run.active());
+  TEST_ASSERT_EQUAL_INT(8, chan_lines);
+  TEST_ASSERT_TRUE(pass);
+  TEST_ASSERT_EQUAL_STRING("lff,lfr,lrf,lrr,rff,rfr,rrf,rrr,", order.c_str());
+  for (int c = 0; c < 8; ++c) {
+    TEST_ASSERT_TRUE(first_fwd[c] >= 0 && first_back[c] > first_fwd[c]);
+    TEST_ASSERT_TRUE(abs((first_back[c] - first_fwd[c]) - 400) <= 10);  // 0.4 s forward, then back
+    if (c) TEST_ASSERT_TRUE(abs((first_fwd[c] - first_fwd[c - 1]) - 900) <= 10);
+  }
+  // stop mid-run -> FAIL line
+  run.start(rover_skills::CHANNEL_TEST, 0, now);
+  run.tick(now + 5, still, duty);
+  run.stop("stopped");
+  bool fail = false;
+  while (run.pop_line(&ln)) fail |= strcmp(ln.text, "skill channel_test done FAIL stopped") == 0;
+  TEST_ASSERT_TRUE(fail);
+}
+
+static void test_imu_check(void) {
+  rover_skills::Runner run;
+  float duty[8];
+  setup_skills::Line ln;
+  for (int noisy = 0; noisy < 2; ++noisy) {
+    uint32_t now = 100;
+    run.start(rover_skills::IMU_CHECK, 0, now);
+    for (int i = 0; run.active() && i < 400; ++i, now += 5) {
+      const float n = noisy ? ((i % 2) ? 2.0f : -2.0f) : 0.05f * ((i % 3) - 1);
+      const setup_skills::ImuSample s = {0.3f, -0.2f, n, 0.1f, n, 1.01f, true};
+      run.tick(now, s, duty);
+    }
+    TEST_ASSERT_FALSE(run.active());
+    std::string done;
+    bool imu_line = false;
+    while (run.pop_line(&ln)) {
+      if (strncmp(ln.text, "imu pitch_deg=+0.30 roll_deg=-0.20", 34) == 0) imu_line = true;
+      if (strncmp(ln.text, "skill imu_check done ", 21) == 0) done = ln.text + 21;
+    }
+    TEST_ASSERT_TRUE(imu_line);
+    TEST_ASSERT_EQUAL_STRING(noisy ? "FAIL" : "PASS", done.substr(0, 4).c_str());
+  }
+}
+
 // ------------------------------------------------------------ params vs robot.yaml
 static void test_param_table_matches_robot_yaml(void) {
   std::string path = repo::find("robots/rover/robot.yaml");
@@ -270,5 +386,8 @@ int main(int, char**) {
   RUN_TEST(test_tip_over_and_rearm);
   RUN_TEST(test_stand_skill_calibrate_and_low_batt);
   RUN_TEST(test_param_table_matches_robot_yaml);
+  RUN_TEST(test_setup_skill_frames);
+  RUN_TEST(test_channel_test_sequence);
+  RUN_TEST(test_imu_check);
   return UNITY_END();
 }

@@ -13,6 +13,7 @@
 #include "links.h"
 #include "rover_config.h"
 #include "rover_params.h"
+#include "rover_skills.h"
 #include "shared.h"
 #include "skid_steer.h"
 #include "comms.h"
@@ -23,6 +24,7 @@ Mpu6050 g_imu;
 imu_math::TiltFilter g_filter;
 GyroCalibrator g_calib;
 rover::SkidSteer g_skid;
+rover_skills::Runner g_skills;
 bool g_calib_running = false;
 float g_new_bias[3] = {0, 0, 0};
 
@@ -93,6 +95,9 @@ void control_task(void*) {
     uint8_t state, faults, owner;
     float cmd_v, cmd_w;
     bool enabled, reset_req, calibrating;
+    uint8_t sk_id = 0, sk_act = 0;
+    int16_t sk_arg = 0;
+    bool sk_req;
     {
       SupLock l;
       g_sup.set_config(rover::config_from(P(rover_params::MAX_SPEED_MM_S), P(rover_params::MAX_TURN_MRAD_S),
@@ -107,6 +112,28 @@ void control_task(void*) {
       enabled = g_sup.motors_enabled();
       reset_req = g_sup.take_reset_request();
       calibrating = g_sup.calibration_requested();
+      sk_req = g_sup.take_skill_request(&sk_id, &sk_act, &sk_arg);
+    }
+
+    // 2b. Setup skills (robot disarmed; any state change aborts them)
+    if (sk_req) {
+      if (sk_act) g_skills.start(sk_id, sk_arg, now_ms);
+      else if (g_skills.active() && g_skills.id() == sk_id) g_skills.stop("stopped");
+    }
+    if (g_skills.active() && state != fwp1::ST_IDLE) g_skills.stop("aborted: the robot left IDLE");
+    float sk_duty[rover_skills::CHANNELS];
+    {
+      const setup_skills::ImuSample s = {pitch, roll, body.gx, body.gy, body.gz,
+                                         sqrtf(body.ax * body.ax + body.ay * body.ay + body.az * body.az), imu_ok};
+      const bool drives = g_skills.tick(now_ms, s, sk_duty) && g_motor_ok;
+      if (!g_skills.active()) {
+        SupLock l;
+        g_sup.skill_finished();
+      }
+      setup_skills::Line ln;
+      if (g_skills.pop_line(&ln)) log_post(ln.level, "%s", ln.text);
+      if (drives) enabled = false;  // skid steer stays off; the channels are driven below
+      sk_req = drives;
     }
 
     // 3. Gyro calibration (motors are off in CALIBRATING)
@@ -144,6 +171,10 @@ void control_task(void*) {
       dr = o.duty_r;
       drive::standby(true);
       drive::set_sides(dl, dr);
+    } else if (sk_req) {
+      g_skid.reset();
+      drive::standby(true);
+      drive::set_channels(sk_duty);
     } else {
       g_skid.reset();
       drive::brake_all();
@@ -186,6 +217,8 @@ void control_task(void*) {
     t.duty_r = dr;
     t.loop_us = loop_us;
     t.tick = ++tick;
+    t.skill_id = g_skills.id();
+    t.skill_ms = g_skills.elapsed_ms(now_ms);
     telemetry_publish(t);
 
     if (wdt) esp_task_wdt_reset();
