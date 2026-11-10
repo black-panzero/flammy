@@ -1,7 +1,8 @@
 # Crab wiring
 
-Pin numbers come from `robots/crab/robot.yaml` (`firmware.boards.esp32s3`). The firmware is planned
-(phase W3); until then `robots/crab/sim/crab_sim.py` is the reference.
+Pin numbers come from `robots/crab/robot.yaml` (`firmware.boards.esp32s3`), transcribed in
+`robots/crab/firmware/src/board_pins.h` (compile-time checked for duplicates and flash/PSRAM/USB pins).
+The firmware (PlatformIO env `crab_esp32s3`) is a port of `robots/crab/sim/crab_sim.py`.
 
 ## Servo IDs
 
@@ -18,14 +19,23 @@ Pin numbers come from `robots/crab/robot.yaml` (`firmware.boards.esp32s3`). The 
 | 5 (330 deg) | 16 | 17 | 18 |
 
 New servos all ship as ID 1: connect them **one at a time** to the bus adapter and write the new ID
-(Feetech FD tool, or the firmware ID tool in W3). Label each servo.
+with the Feetech FD tool (the firmware's `sts::Bus::set_id` does the same: unlock EPROM, write
+register 5, lock). Label each servo. At boot the firmware pings ids 1-18 and logs
+`servo bus: 18/18 STS3215 answered` or the missing ids; a missing servo sets fault MOTOR and ARM is
+refused (bench builds with `-DCRAB_ALLOW_MISSING_SERVOS=1` skip that).
 
 ## Servo bus
 
 - ESP32-S3 GPIO 17 (TX) / GPIO 18 (RX) -> bus servo adapter -> daisy-chained bus, 1 Mbaud
   (`servo_baud: 1000000`).
-- Firmware: SYNC WRITE of 18 goal positions at 100 Hz, SYNC READ of position / load / temperature at
-  20 Hz (JOINTS telemetry).
+- Firmware: control loop 100 Hz on core 1; SYNC WRITE of 18 goal positions + goal speeds at 50 Hz
+  (152 bytes, 1.5 ms of bus time); SYNC READ of position / speed / load / voltage / temperature at
+  20 Hz on the other ticks (JOINTS telemetry, servo health). Servos whose firmware has no SYNC READ
+  are read round-robin with plain READs instead (logged once).
+- The adapter must switch direction by itself (Waveshare / Feetech bus servo adapter). If yours echoes
+  the TX bytes back onto RX (single-wire + diode hack), build with `-DCRAB_SERVO_ECHO=1`.
+- Servo joint zero = 2048 steps. Direction per joint type (`CRAB_DIR_COXA/FEMUR/TIBIA`, default +1)
+  and a per-servo offset table (`CRAB_SERVO_OFFSETS`, steps) live in `firmware/src/crab_config.h`.
 
 ## Power branches
 
@@ -44,5 +54,8 @@ New servos all ship as ID 1: connect them **one at a time** to the bus adapter a
 | signal | ESP32-S3 |
 |---|---|
 | MPU-6050 SDA / SCL | GPIO 8 / 9 (I2C, addr 0x68), at the body centre |
-| battery sense divider | GPIO 1 |
+| battery sense divider | GPIO 1 (39k / 10k from the pack, ratio 4.9: 12.6 V = 2.57 V at the pin; `CRAB_VBAT_SCALE`) |
 | status LED | GPIO 48 |
+
+Without a divider fitted the firmware uses the median of the servos' own voltage readings (register 62)
+as the pack voltage; low battery is 10.5 V for 2 s (half speed, ARM refused).

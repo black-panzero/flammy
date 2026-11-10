@@ -93,7 +93,7 @@ params:                         # ids 32-127, robot-specific
   - {id: 37, name: fall_angle_deg, default: 50, min: 20, max: 80, unit: deg}
 
 firmware:
-  status: planned
+  status: ready                 # robots/rover/firmware builds (rover_esp32s3); untested on hardware
   boards:
     # 8 drive channels, one per dual-wheel carrier (L/R x front-bogie/rear-bogie x front/rear pair); left side 4 channels, right side 4
     esp32s3: {pio_env: rover_esp32s3, i2c_sda: 8, i2c_scl: 9,

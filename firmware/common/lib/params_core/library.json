@@ -1,0 +1,7 @@
+{
+  "name": "params_core",
+  "version": "1.0.0",
+  "description": "Generic FWP1 parameter table + clamped store; NVS persistence on ESP32 (robot supplies the table)",
+  "frameworks": "*",
+  "platforms": "*"
+}

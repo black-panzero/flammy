@@ -1,0 +1,7 @@
+{
+  "name": "links",
+  "version": "1.0.0",
+  "description": "Perceptx transports (BLE NUS via NimBLE, Wi-Fi UDP 4210 + soft-AP + mDNS, COBS serial) and the comms task with a robot callback interface (ESP32 Arduino)",
+  "frameworks": "arduino",
+  "platforms": "espressif32"
+}

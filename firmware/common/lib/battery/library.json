@@ -1,0 +1,7 @@
+{
+  "name": "battery",
+  "version": "1.0.0",
+  "description": "Perceptx shared battery (ESP32 Arduino; compiled out on native)",
+  "frameworks": "*",
+  "platforms": "*"
+}

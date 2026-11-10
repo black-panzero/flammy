@@ -5,27 +5,38 @@ From a wired crab (`WIRING.md`) to walking with the phone. Do every step in Stud
 
 ## 1. Flash firmware
 
-The crab firmware (PlatformIO env `crab_esp32s3`) is planned for phase W3. Until then, practise every
-step against the sim: `python3 -m perceptx_studio --sim --robot crab`.
+Setup action `firmware.upload`, or by hand from `robots/crab/firmware`:
+`pio run -e crab_esp32s3 -t upload` then `pio device monitor` (115200, the "UART" USB-C port). The
+boot log lists the MPU-6050, the servo bus (`18/18 STS3215 answered`) and the device name `Crab-XXXX`
+(BLE, soft-AP `Crab-XXXX` / `crab1234`, mDNS `crab.local`, UDP 4210). Host tests:
+`pio test -e native` or `test/native_run.sh`. Every step can also be practised against the sim:
+`python3 -m perceptx_studio --sim --robot crab`.
 
 ## 2. Zero all 18 servos (legs straight)
 
 Robot on a stand, belly supported, legs hanging free. With torque on and every joint commanded to 0,
 each leg must be **stretched flat and straight** (coxa radial, femur and tibia in line, horizontal).
 Re-seat a horn by one spline if a joint is off by more than a few degrees; finer offsets go in the
-firmware offset table. Check signs: femur + lifts the thigh, tibia + folds the shank down, coxa + is CCW
-seen from above. The Live page's leg diagram shows the same angles.
+firmware offset table (`CRAB_SERVO_OFFSETS` in `firmware/src/crab_config.h`, steps of 0.088 deg, manifest
+joint order), or use the Feetech FD tool's middle-position calibration (register 40 = 128) with the leg
+held straight. Check signs: femur + lifts the thigh, tibia + folds the shank down, coxa + is CCW seen
+from above; flip a joint type with `CRAB_DIR_COXA` / `CRAB_DIR_FEMUR` / `CRAB_DIR_TIBIA` = -1. While
+disarmed the servos are limp and the JOINTS telemetry (20 Hz) shows the measured angles, so you can
+move each leg by hand and watch the Live page's leg diagram follow.
 
 ## 3. Calibrate the IMU
 
 On flat ground, hands off: **Calibrate IMU** (Setup action `mode.calibrate_imu`). Pitch and roll read
-0 +- 1 deg afterwards.
+0 +- 1 deg afterwards. The firmware averages the gyro over the 2 s window (servos limp, ARM refused)
+and stores the bias in NVS; if the robot moved, fault IMU stays set and ARM is refused until a clean run.
 
 ## 4. First stand-up (supported)
 
-Keep a hand under the body. ARM: the crab stands from sitting (62 mm) to 110 mm (`body_height_mm`) in
-about 3 s (state ARMED_WAIT -> ACTIVE). DISARM sits it down and turns the torque off. E-stop latches
-with torque off (the body drops onto the belly pod).
+Keep a hand under the body. ARM: the crab moves its feet onto the sitting circle (0.8 s), then stands
+from sitting (62 mm) to 110 mm (`body_height_mm`) in 1.6 s (state ARMED_WAIT -> ACTIVE). DISARM
+finishes the current steps, sits down (1.4 s) and turns the torque off. E-stop latches with torque off
+(the body drops onto the belly pod). A servo that stops answering for 1 s or reports > 70 C sets fault
+MOTOR and the crab sits down; if the control loop stalls for 100 ms the comms task cuts the torque.
 
 Then walk slowly from the Live page: forward 0.05 m/s, then crab-walk sideways (`vy`), then turn.
 Defaults (Tune page): gait 0 tripod, `step_height_mm` 35, `stride_mm` 60, `cycle_s` 0.9. The

@@ -1,0 +1,7 @@
+{
+  "name": "fwp1",
+  "version": "1.0.0",
+  "description": "Perceptx FWP1 wire protocol: framing, CRC-16, COBS, typed payloads (pure C++)",
+  "frameworks": "*",
+  "platforms": "*"
+}

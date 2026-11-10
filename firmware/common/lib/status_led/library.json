@@ -1,0 +1,7 @@
+{
+  "name": "status_led",
+  "version": "1.0.0",
+  "description": "Perceptx shared status_led (ESP32 Arduino; compiled out on native)",
+  "frameworks": "*",
+  "platforms": "*"
+}

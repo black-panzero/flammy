@@ -1,0 +1,7 @@
+{
+  "name": "rover_core",
+  "version": "0.1.0",
+  "description": "Rover param table (ids 32-37), skid-steer mixer with gyro yaw loop + friction feed-forward, supervisor (pure C++)",
+  "frameworks": "*",
+  "platforms": "*"
+}

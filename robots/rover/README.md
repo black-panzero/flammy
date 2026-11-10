@@ -242,7 +242,7 @@ draw 3-4 A on one TB6612 channel, against 1.2 A continuous / 3.2 A peak. The sim
 about 2.3 A (turning in place). Either use **4 x TB6612 (8 channels, 2 motors each, with the A/B outputs paralleled)**
 or a higher-current dual driver (DRV8874 x 4, or a DRV8412). The firmware keeps the 4-channel logic either way.
 
-## Firmware plan (status: planned)
+## Firmware (status: builds, untested on hardware — see docs/BRINGUP.md and firmware/)
 
 Reuse the Flamy firmware layout (`robots/flamy/firmware`: PlatformIO, `lib/{fwp1,params,safety,imu_math,...}`,
 `src/{comms,control,battery,imu_mpu6050}.cpp`) with a rover env `rover_esp32s3`:

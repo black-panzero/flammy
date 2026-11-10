@@ -80,7 +80,7 @@ params:
   - {id: 39, name: cmd_timeout_ms, default: 500, min: 100, max: 5000, unit: ms}
 
 firmware:
-  status: planned
+  status: ready                 # robots/crab/firmware builds (crab_esp32s3); untested on hardware
   boards:
     esp32s3: {pio_env: crab_esp32s3, i2c_sda: 8, i2c_scl: 9, servo_uart_tx: 17, servo_uart_rx: 18, servo_baud: 1000000, vbat_adc: 1, led: 48}
   servo_ids: "leg*3 + joint + 1  (1..18)"

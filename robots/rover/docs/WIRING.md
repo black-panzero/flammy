@@ -1,8 +1,9 @@
 # Rover wiring
 
-Pin numbers come from `robots/rover/robot.yaml` (`firmware.boards.esp32s3`). The firmware is planned
-(Studio's Firmware page shows the status); until it is built, the sim in `robots/rover/sim/rover_sim.py`
-is the reference for everything below.
+Pin numbers come from `robots/rover/robot.yaml` (`firmware.boards.esp32s3`) and are compiled into
+`robots/rover/firmware/src/board_pins.h` (compile-time checks: no shared GPIO, no flash/PSRAM/USB pin,
+no motor output on a strapping pin). Any pin can be overridden with `-DPIN_...` in `platformio.ini`.
+The firmware mirrors `robots/rover/sim/rover_sim.py`.
 
 ## Drive: 8 channels on 4x TB6612FNG
 
@@ -22,7 +23,10 @@ side (l/r) + bogie (front/rear) + pair (front/rear).
 | TB6612 #4 B | `rrr` | right rear bogie, rear pair | GPIO 12 / 13 |
 
 - `STBY` of all four drivers: GPIO 10 (low = all motors off).
-- `PWMA` / `PWMB` tied to 3.3 V; the IN pins carry the PWM (LEDC, 20 kHz).
+- `PWMA` / `PWMB` tied to 3.3 V; the IN pins carry the PWM (LEDC, 20 kHz, 10 bit). The S3 has 8 LEDC
+  channels for the 16 IN pins, so each drive channel has one LEDC channel that the firmware routes through
+  the GPIO matrix to IN1 (forward) or IN2 (reverse); the other IN pin is held low (drive/coast).
+  Stopped = short brake (IN1 = IN2 = high).
 - `VCC` = 3.3 V from the DevKit, `VM` = battery (+VBAT, 7.4 V).
 - The right side is inverted in firmware; wire all channels with the same polarity.
 
@@ -31,7 +35,7 @@ side (l/r) + bogie (front/rear) + pair (front/rear).
 ```
 2S pack -- BMS -- KCD1 switch -- +VBAT 7.4 V --+-- VM of TB6612 #1..#4
                                               +-- MP1584 buck -> 5 V -> ESP32-S3 5V pin (+ phone top-up, optional)
-                                              `-- divider 100k / 47k -> GPIO 1 (vbat_adc)
+                                              `-- divider 100k / 47k -> GPIO 1 (vbat_adc; ratio 3.128 = ROVER_VBAT_SCALE)
 ```
 Grounds are common at the driver tray. Keep the motor leads twisted per pair.
 

@@ -1,0 +1,7 @@
+{
+  "name": "imu_mpu6050",
+  "version": "1.0.0",
+  "description": "MPU-6050 register driver + gyro calibration (ESP32) and complementary / tilt filters (pure C++)",
+  "frameworks": "*",
+  "platforms": "*"
+}

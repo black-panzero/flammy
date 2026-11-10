@@ -1,0 +1,7 @@
+{
+  "name": "safety_core",
+  "version": "1.0.0",
+  "description": "FWP1 ownership / DRIVE TTL / cmd timeout / ESTOP / arming / fault supervisor core; robots add their states",
+  "frameworks": "*",
+  "platforms": "*"
+}

@@ -67,12 +67,13 @@ def pio_available() -> bool:
     return (Path.home() / ".local" / "bin" / "pio").is_file() or shutil.which("pio") is not None
 
 
-def platformio_envs(ini: Path) -> List[str]:
+def platformio_envs(ini: Path, include_native: bool = False) -> List[str]:
     try:
         text = Path(ini).read_text()
     except OSError:
         return []
-    return re.findall(r"^\s*\[env:([^\]\s]+)\]", text, flags=re.M)
+    # flashable board envs only: `native` is the host unit-test env (run via the Test action)
+    return [e for e in re.findall(r"^\s*\[env:([^\]\s]+)\]", text, flags=re.M) if include_native or e != "native"]
 
 
 def data_layout(data_root: Path) -> Tuple[Path, Path]:
