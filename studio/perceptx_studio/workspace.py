@@ -153,6 +153,10 @@ class Workspace:
         """Manifest `skills:` (setup / maintenance skills, SKILL ids 64-127)."""
         return setup_mod.skill_specs(self.manifest)
 
+    def moves(self) -> Dict[str, Dict[str, Any]]:
+        """Manifest `moves:` (expressive moves / emotes, SKILL ids 32-63; PROTOCOL.md "Crab moves")."""
+        return move_specs(self.manifest)
+
     def _setup_file(self) -> Dict[str, Any]:
         st = read_json(self.path("setup.json"), {})
         return st if isinstance(st, dict) else {}
@@ -418,6 +422,7 @@ class Workspace:
                              "series": [str(x) for x in c.get("series") or []]}
                             for c in (self.ws.get("tune") or {}).get("charts") or [] if isinstance(c, dict)],
             "skills": [{k: v for k, v in sk.items()} for sk in self.skills().values()],
+            "moves": list(self.moves().values()),
             "pages": list(PAGES),
             "live": {"instrument_url": self.instrument_url(), "controls": list(live.get("controls") or [])},
             "setup": self.setup(),
@@ -456,3 +461,30 @@ def _params_of(result: Any) -> Optional[Dict[str, Any]]:
 def discover(repo_root: Path, data_root: Path) -> Dict[str, Workspace]:
     """Every robots/<id>/robot.yaml as a Workspace, in switcher order."""
     return {r["id"]: Workspace(r, repo_root, data_root) for r in registry.load_robots(Path(repo_root) / "robots")}
+
+
+MOVE_IDS = range(32, 64)
+FACES = ("neutral", "happy", "curious", "focused", "surprised", "sleepy", "sad", "love", "dizzy", "listening", "thinking")
+
+
+def move_specs(manifest: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Manifest `moves:` -> {name: {name, id, title, face, duration_s, description, arg?}} in id order
+    (rows with a bad id or outside 32-63 are skipped; an unknown face becomes "neutral")."""
+    rows = []
+    for name, s in (manifest.get("moves") or {}).items():
+        if not isinstance(s, dict):
+            continue
+        try:
+            mid = int(s["id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if mid not in MOVE_IDS:
+            continue
+        face = str(s.get("face", "neutral"))
+        row = {"name": str(name), "id": mid, "title": str(s.get("title") or str(name).replace("_", " ").capitalize()),
+               "face": face if face in FACES else "neutral", "duration_s": float(s.get("duration_s") or 0.0),
+               "description": str(s.get("description", ""))}
+        if s.get("arg"):
+            row["arg"] = str(s["arg"])
+        rows.append(row)
+    return {r["name"]: r for r in sorted(rows, key=lambda r: r["id"])}

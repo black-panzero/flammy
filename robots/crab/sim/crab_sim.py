@@ -871,16 +871,16 @@ class CrabSim:
         running one (it blends back to the stance first); SKILL stop ends it; a DRIVE that moves cancels it."""
         if sid not in moves.MOVES:
             return P.ACK_UNKNOWN_SKILL
+        name = moves.MOVES[sid][0]
+        if act == 1 and (self.sup.state != S_ACTIVE or self.motion != "active"):
+            self._log(2, f"move {name} refused: stand up first (state {P.STATES[self.sup.state]})")
+            return ACK_REFUSED
         if self.sup.owner == 0 or src != self.sup.owner:
             return ACK_NOT_OWNER
         if act == 0:
             if self.moves.busy and sid == self.moves.mid:
                 self.moves.stop("stopped")
             return ACK_OK
-        name = moves.MOVES[sid][0]
-        if self.sup.state != S_ACTIVE or self.motion != "active":
-            self._log(2, f"move {name} refused: stand up first (state {P.STATES[self.sup.state]})")
-            return ACK_REFUSED
         self.moves.start(sid, arg)
         return ACK_OK
 

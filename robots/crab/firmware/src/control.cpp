@@ -286,6 +286,9 @@ void control_task(void*) {
     uint8_t sk_id = 0, sk_act = 0;
     int16_t sk_arg = 0;
     bool sk_req;
+    uint8_t mv_id = 0, mv_act = 0;
+    int16_t mv_arg = 0;
+    bool mv_req, drive_moving;
     {
       SupLock l;
       if (imu_fail >= IMU_LOST_TICKS) g_sup.fault_stop(F_IMU, "IMU lost: sitting down");
@@ -296,6 +299,8 @@ void control_task(void*) {
       owner = g_sup.owner();
       memcpy(cmd, g_sup.cmd(), sizeof cmd);
       sk_req = g_sup.take_skill_request(&sk_id, &sk_act, &sk_arg);
+      mv_req = g_sup.take_move_request(&mv_id, &mv_act, &mv_arg);
+      drive_moving = g_sup.drive_moving();
     }
 
     // 3. Gyro calibration during CALIBRATING (servos are limp: disarm is required)
@@ -357,10 +362,21 @@ void control_task(void*) {
     const int gp = (int)lroundf(P(crab_params::GAIT));
     if (req == REQ_NONE) req = sout.request;  // supervisor requests win over a skill's
     if (req != REQ_NONE) g_motion.request(req, g_q_meas, gp);
+    // 4a. Crab moves (SKILL 32-51; crab_moves.h): start / stop, a DRIVE that moves cancels the move
+    g_motion.set_max_turn(sc.max_turn_mrad_s);
+    if (mv_req) {
+      if (mv_act) g_motion.start_move(mv_id, mv_arg);
+      else if (g_motion.moves().id() == mv_id) g_motion.stop_move("stopped");
+    }
+    if (req == REQ_NONE && drive_moving && g_motion.moves().busy()) g_motion.stop_move("drive command");
     const bool stood = g_motion.step(DT, gait_cfg(), gp, cmd, pitch * (M_PI / 180.0), roll * (M_PI / 180.0), g_q_meas);
     if (stood) {
       SupLock l;
       g_sup.stood_up();
+    }
+    {
+      char ev[moves::MoveRunner::EVENT_LEN];
+      while (g_motion.moves().pop_event(ev)) log_post(fwp1::LOG_INFO, "%s", ev);
     }
 
     // 5. Servo bus (a setup skill holding the joints overrides the limp motion layer)
@@ -407,8 +423,8 @@ void control_task(void*) {
     t.tick = tick;
     t.torque = g_torque;
     t.walking = g_motion.walking();
-    t.skill_id = g_skills.id();
-    t.skill_ms = g_skills.elapsed_ms(now);
+    t.skill_id = g_motion.moves().id() ? g_motion.moves().id() : g_skills.id();
+    t.skill_ms = g_motion.moves().id() ? (uint32_t)(g_motion.moves().t() * 1000.0) : g_skills.elapsed_ms(now);
     for (int k = 0; k < JOINTS; ++k) t.joints[k] = (float)g_q_meas[k];
     telemetry_publish(t);
 

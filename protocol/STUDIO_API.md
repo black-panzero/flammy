@@ -195,6 +195,17 @@ Errors → `tune_result` {ok: false, error}. The descriptor's `training.history[
 from the job's `result.params`, or null) and `tune_charts`: [{title, unit, series: [STATE / IMU field names]}] from
 the manifest `workspace.tune.charts`.
 
+## Moves (expressive moves / emotes; robot.yaml `moves:`)
+
+The WorkspaceDescriptor carries `moves: [{name, id, title, face, duration_s, description, arg?}]` (id order), and
+`live.controls` contains `moves` for robots whose Live page shows the moves pad (the crab). An LLM brain uses the same
+list as its tool catalogue: `name` to call, `description` to choose, `face` to pair with the phone face emote.
+
+| direction | message | fields |
+|---|---|---|
+| UI → server | `move` | `{name, action?: "start" (default) \| "stop", arg?}`: `name` = a `moves:` name (or its id). The server sends FWP1 `SKILL(id, 1\|0, arg)` over the robot link, the same link and owner rules as `drive` (via the phone: `{type: "move", name, id, action, arg?}`). Unknown name → a warn `log`. |
+| server → UI | `move` | `{robot, name, status: "running" \| "done" \| "stopped" \| "refused", reason?}` from the robot's LOG lines (PROTOCOL.md "Crab moves"); `reason` e.g. `drive command`, `next move`, `stand up first`. |
+
 ## Phone ⇄ Server (`/phone`)
 
 Phone → server: `hello` {name, model, app_version}, `state` (relayed robot STATE dict, the phone is

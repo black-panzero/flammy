@@ -1,5 +1,7 @@
 #include "crab_state.h"
 
+#include <stdio.h>
+
 #include <math.h>
 
 namespace crab {
@@ -182,6 +184,21 @@ RxResult Supervisor::on_frame(uint32_t now, uint8_t src, uint8_t type, const uin
     if (n != 4 || p[1] > 1) return {true, ACK_BAD_PAYLOAD};
     const uint8_t id = p[0], action = p[1];
     const int16_t arg = (int16_t)(p[2] | (p[3] << 8));
+    if (move_range(id)) {  // crab moves (crab_sim.CrabSim._on_move)
+      const moves::MoveDef* m = moves::find(id);
+      if (!m) return {true, ACK_UNKNOWN_SKILL};
+      if (action == 1 && state_ != S_ACTIVE) {
+        snprintf(move_msg_, sizeof move_msg_, "move %s refused: stand up first", m->name);
+        ev(move_msg_);
+        return {true, ACK_REFUSED};
+      }
+      if (owner_ == 0 || src != owner_) return {true, ACK_NOT_OWNER};
+      move_req_ = true;
+      move_id_ = id;
+      move_action_ = action;
+      move_arg_ = action ? arg : 0;
+      return {true, ACK_OK};
+    }
     const bool owner_ok = owner_ == 0 || src == owner_;
     if (!skill_known(id)) return {true, (owner_ != 0 && src == owner_) ? (uint8_t)ACK_UNKNOWN_SKILL : (uint8_t)ACK_NOT_OWNER};
     if (!owner_ok) return {true, ACK_NOT_OWNER};
@@ -204,6 +221,15 @@ RxResult Supervisor::on_frame(uint32_t now, uint8_t src, uint8_t type, const uin
     return {true, ACK_OK};
   }
   return {false, ACK_OK};
+}
+
+bool Supervisor::take_move_request(uint8_t* id, uint8_t* action, int16_t* arg) {
+  if (!move_req_) return false;
+  move_req_ = false;
+  *id = move_id_;
+  *action = move_action_;
+  *arg = move_arg_;
+  return true;
 }
 
 bool Supervisor::take_skill_request(uint8_t* id, uint8_t* action, int16_t* arg) {
@@ -324,7 +350,13 @@ void Motion::begin(const double q_meas[JOINTS]) {
   kin_.neutral(gait_.foot_radius(), SIT_HEIGHT_M, feet_);
 }
 
+void Motion::start_move(uint8_t id, int16_t arg) {
+  if (mode_ == MO_ACTIVE) moves_.start(id, arg);
+}
+
 void Motion::request(Request r, const double q_meas[JOINTS], int gait_param) {
+  if (r == REQ_LIMP || r == REQ_STAND) moves_.abort();
+  else if (r == REQ_SIT && moves_.busy()) moves_.stop("disarmed");
   if (r == REQ_LIMP) {
     mode_ = MO_LIMP;
   } else if (r == REQ_STAND) {
@@ -384,10 +416,11 @@ bool Motion::step(double dt, const GaitConfig& cfg, int gait_param, const double
       w = cmd[2] / 1000.0;
     }
     const double lg = mode_ == MO_ACTIVE ? LEVEL_GAIN : 0.0;
-    gait_.update(dt, vx, vy, w, cfg, pitch, roll, lg, feet_);
+    if (!(moves_.busy() && moves_.update(dt, cfg, max_turn_mrad_s_, pitch, roll, lg, feet_)))
+      gait_.update(dt, vx, vy, w, cfg, pitch, roll, lg, feet_);
     reachable_ = kin_.ik_all(feet_, q);
     have_q = true;
-    if (mode_ == MO_STOPPING && gait_.frozen()) {
+    if (mode_ == MO_STOPPING && gait_.frozen() && !moves_.busy()) {
       mode_ = MO_SITDOWN;
       mt_ = 0.0;
       H_ = gait_.height();
@@ -400,6 +433,7 @@ bool Motion::step(double dt, const GaitConfig& cfg, int gait_param, const double
     have_q = true;
     if (mt_ >= SITDOWN_S + 0.2) mode_ = MO_LIMP;
   }
+  if (mode_ != MO_ACTIVE && mode_ != MO_STOPPING && moves_.busy()) moves_.abort();
   if (have_q) {
     kin_.clamp_to_limits(q);
     const double st = SERVO_MAX_SPEED * dt;  // goal-position speed limit

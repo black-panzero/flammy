@@ -69,6 +69,7 @@ setup_progress: 0..1, last_session: iso|null, firmware_status: "ready"|"planned"
   params_schema: [{id,name,default,min,max,unit,note}], tune_groups: [{title, params:[names]}],
   tune_charts: [{title, unit, series: [STATE/IMU field names]}],      # W4, manifest workspace.tune.charts
   skills: [{name, id, arg, title, description, needs, timeout_s, expect?, ranges?}],   # W4, manifest skills:
+  moves: [{name, id, title, face, duration_s, description, arg?}],   # manifest moves: (STUDIO_API.md "Moves")
   pages: ["overview","live","setup","firmware","tune","train","missions","hardware","logs"],
   live: {instrument_url: "/robots/<id>/ui/instrument.js" | null, controls: [...]},
   setup: {steps: [...], progress},
@@ -89,6 +90,7 @@ setup_progress: 0..1, last_session: iso|null, firmware_status: "ready"|"planned"
 | `action` | `{name: "skill.<n>" \| "mode.<m>" \| "firmware.<a>", step?, confirm?, arg?, stop?, context?: "setup"(default, real robot only)\|"sim"}` → `setup_action` (W4) |
 | `tune` | `{action: snapshots\|save\|restore\|delete\|diff\|export\|import\|apply_result, …}` (W4) |
 | `train` | `{kind, config}` resolved against the **active workspace's** JOBS |
+| `move` | `{name, action?: start\|stop, arg?}` → SKILL on the robot link; answered by `move` status (STUDIO_API.md "Moves") |
 
 ### Switch flow (server)
 1. If armed (state BALANCING/ACTIVE/ARMED_WAIT) → `workspace_switch {status:"refused", reason:"Disarm first"}`.

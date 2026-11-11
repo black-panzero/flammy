@@ -13,6 +13,7 @@ import { PRESETS, setPreset, setJoy, presetFor } from '../drive.js';
 import { human } from './common.js';
 import { imuTile, driveBars, recoveryPanel } from '../components/recovery.js';
 import { headPad } from '../components/head_pad.js';
+import { movesPad } from '../components/moves_pad.js';
 import { imu } from '../model.js';
 
 const GAITS = [['tripod', 'Tripod'], ['ripple', 'Ripple'], ['wave', 'Wave']];
@@ -232,6 +233,33 @@ export function liveView(ws) {
   setSide('rec');
   ensureHead();
 
+  // ---------- moves (robot.yaml `moves:`, e.g. the crab's emotes): a card with Moves / Telemetry tabs ----------
+  // Like the head tab, it appears once the server's descriptor (which carries `moves`) has arrived: the view may be
+  // built from the client-side fallback descriptor first.
+  let mv = null;
+  const mvTele = h('div.card-body.rec-tele', { hidden: true });
+  const mvBody = h('div.card-body.mv-body');
+  const mvSeg = h('div.seg.inst-seg', { role: 'tablist', 'aria-label': 'Moves and telemetry' },
+    [['moves', 'Moves'], ['tele', 'Telemetry']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setMv(k) }, l)));
+  const mvRx = h('span.sub.num');
+  const movesCard = h('section.card.moves-card', { 'aria-label': 'Moves and telemetry', hidden: true }, h('div.card-head', mvSeg, mvRx), mvBody, mvTele);
+  function setMv(k) {
+    mvSeg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
+    mvBody.hidden = k !== 'moves'; mvTele.hidden = k !== 'tele';
+  }
+  setMv('moves');
+  const ensureMoves = () => {
+    if (mv) return;
+    const d = ws.desc();
+    if (!(d?.live?.controls || []).includes('moves') || !(d.moves || []).length) return;
+    mv = movesPad(ws);
+    if (!mv) return;
+    mvBody.append(mv.el);
+    movesCard.hidden = false;
+    applyCaps();
+  };
+  onFrame(() => { if (mv && ws.active() && movesCard.offsetParent !== null) setText(mvRx, `${Math.round(rxHz())} Hz`); });
+
   let lastV = -1;
   onFrame(() => {
     if (tele.version === lastV || !ws.active() || root.offsetParent === null) return;
@@ -254,7 +282,7 @@ export function liveView(ws) {
   });
 
   const left = h('div.live-main', camCard, speech, instruments);
-  const right = h('div.live-side', driveCard, recCard, teleCard);
+  const right = h('div.live-side', driveCard, recCard, movesCard, teleCard);
   const root = h('div.view-inner.live', left, right);
 
   // ---------- per robot (from the descriptor's live.controls) ----------
@@ -278,13 +306,15 @@ export function liveView(ws) {
     imuT.el.hidden = !hasImu;
     if (!hasImu) { odoTile.classList.remove('is-off'); for (const sg of midSegs) sg.hidden = true; }
     else { for (const sg of midSegs) sg.hidden = false; setMid(midTab); }
-    recCard.hidden = !hasAct; teleCard.hidden = hasAct;
-    if (hasAct && teleGrid.parentElement !== telePanel) telePanel.append(teleGrid);
-    if (!hasAct && teleGrid.parentElement !== teleCard) teleCard.append(teleGrid);
+    recCard.hidden = !hasAct; teleCard.hidden = hasAct || !!mv;
+    const home = hasAct ? telePanel : mv ? mvTele : teleCard;
+    if (teleGrid.parentElement !== home) home.append(teleGrid);
     setText(wheelSub, hasAct ? 'speed v · thrust a' : 'mm/s');
   };
   ws.on('hasImu', applyCaps); ws.on('hasAct', applyCaps);
   applyCaps();
+  ws.on('descRev', ensureMoves);
+  ensureMoves();
 
   store.on('phone', (p) => {
     const has = !!p?.connected;
@@ -294,5 +324,5 @@ export function liveView(ws) {
     renderMode();
   }, { now: true });
 
-  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); head?.destroy(); } };
+  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); head?.destroy(); mv?.destroy(); } };
 }

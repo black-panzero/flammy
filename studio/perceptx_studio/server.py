@@ -109,6 +109,7 @@ class Studio:
         self._last_link_msg: Optional[str] = None
         self._phone_missions: Set[str] = set()
         self.setup_run: Optional[setup_mod.SkillRun] = None   # the running (or last) setup skill
+        self.current_move: Optional[str] = None                 # running expressive move (from the robot LOG)
 
     # ================================================================ lifecycle
     async def start(self) -> None:
@@ -465,6 +466,7 @@ class Studio:
         elif t == P.LOG:
             self.logbuf.add(d["level"], d["text"], "robot")
             self._setup_log(d["text"])
+            self._move_log(d["text"])
         elif t == P.ACK:
             if d["acked_type"] == P.SKILL:
                 self._setup_ack(d["status"])
@@ -611,6 +613,37 @@ class Studio:
         else:
             self.link.send(P.SKILL, P.skill(sid, act, wire))
 
+    def robot_move(self, name: Any, action: Any = "start", arg: Any = None) -> Dict[str, Any]:
+        """UI / LLM `move` -> FWP1 SKILL(id, start|stop, arg) on the same link (and owner rules) as DRIVE.
+        `name` is a manifest `moves:` name (or its id). Returns the resolved move row."""
+        mv = self.active.moves()
+        row = mv.get(str(name)) or next((r for r in mv.values() if str(r["id"]) == str(name)), None)
+        if row is None:
+            have = ", ".join(mv) or "none"
+            raise ValueError(f"{self.manifest().get('name', self.robot_id)} has no move {name!r} (moves: {have})")
+        act = "stop" if action in ("stop", 0, False) else "start"
+        a = int(max(-32768, min(32767, _num(arg)))) if arg is not None else 0
+        if self.transport() == "via_phone":
+            self._phone_cmd({"type": "move", "name": row["name"], "id": row["id"], "action": act,
+                             **({"arg": a} if arg is not None else {})})
+        else:
+            self.link.send(P.SKILL, P.skill(row["id"], 1 if act == "start" else 0, a))
+        return row
+
+    def _move_log(self, text: str) -> None:
+        """Robot LOG `move <name> start|done|stopped: <why>|refused: <why>` -> UI `move` status."""
+        m = MOVE_LOG_RE.match(text)
+        if not m:
+            return
+        name, what, why = m.group(1), m.group(2), (m.group(3) or "").strip()
+        status = {"start": "running"}.get(what, what)
+        self.current_move = name if status == "running" else (None if self.current_move == name else self.current_move)
+        msg = {"type": "move", "robot": self.robot_id, "name": name, "status": status}
+        if why:
+            msg["reason"] = why
+        self.recorder.event("move", msg)
+        self.broadcast(msg)
+
     def robot_param_save(self) -> None:
         if self.transport() == "via_phone":
             self._phone_cmd({"type": "param_save"})
@@ -720,7 +753,7 @@ class Studio:
                 await self._reply(ws, out)
             return
         if t in ("drive", "estop", "arm", "mode", "claim", "param_set", "param_save", "connect", "mission", "say",
-                 "robot", "workspace", "stand", "skill"):
+                 "robot", "workspace", "stand", "skill", "move"):
             self.recorder.command(msg)
         if t == "drive":
             v, w, vy = _num(msg.get("v")), _num(msg.get("w")), _num(msg.get("vy"))
@@ -747,6 +780,8 @@ class Studio:
             self.robot_stand(msg.get("mode"), msg.get("angle_deg"))
         elif t == "skill":
             self.robot_skill(msg.get("skill"), msg.get("action", "start"), msg.get("arg"))
+        elif t == "move":   # expressive moves / emotes (robot.yaml `moves:`; STUDIO_API.md "Moves")
+            self.robot_move(msg.get("name"), msg.get("action", "start"), msg.get("arg"))
         elif t == "claim":
             self.link.send(P.CLAIM, P.claim(bool(msg.get("force"))))
             if self.link.target != "none":
@@ -1209,11 +1244,15 @@ class Studio:
             self.logbuf.add(msg.get("level", "info"), msg.get("text", ""), "phone", msg.get("t"))
             if self.transport() == "via_phone":
                 self._setup_log(str(msg.get("text", "")))
+                self._move_log(str(msg.get("text", "")))
         elif t == "phone":
             self.phone.update_status(msg)
             self.broadcast(self.phone.status())
         else:
             log.debug("phone sent unknown %r", t)
+
+
+MOVE_LOG_RE = re.compile(r"^move (\w+) (start|done|stopped|refused)\b:?\s*(.*)$")
 
 
 def re_slug(name: str) -> str:

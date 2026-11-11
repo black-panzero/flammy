@@ -289,6 +289,7 @@ export function handle(msg) {
       break;
     }
     case 'emote': store.set('emote', { name: msg.name, t: Date.now() }); break;
+    case 'move': store.set('move', { ...msg, t: Date.now() }); break;   // expressive move status (STUDIO_API.md "Moves")
     case 'mission': {
       const list = store.get('missions').slice();
       const i = list.findIndex(m => m.id === msg.id);

@@ -203,7 +203,7 @@ robots without a stand.
 
 Skill ids: 1 balance, 2 get_up, 3 rest_down, 4 turn_left, 5 turn_right, 6 spin_in_place, 7 drive_straight, 8 catch
 (internal: started by the supervisor on a fall and reported in ACTUATORS `skill_id` during the catch; SKILL start of
-8 → ACK 4 unknown skill); ids 32–63 are robot-package custom skills (64–127: setup skills, below)
+8 → ACK 4 unknown skill); ids 32–63 are robot-package custom skills (the crab's moves: "Crab moves" below; 64–127: setup skills)
 (`robots/<id>/skills/`, see docs/FLAMY_SKILLS_PLAN.md §3.4). SKILL start rules: 1 balance = ARM(1); 2 get_up from
 RESTING/FALLEN/IDLE-lying; 3 rest_down from BALANCING (= ARM(0) with a stand); 4–7 only while BALANCING, arg = turn
 angle in cdeg (4/5/6, default 9000 / 9000 / 36000) or distance in mm (7, default 500), they end by themselves and
@@ -241,6 +241,33 @@ volt=12.1 temp=31 err=0 ok`, `ch 6 name=rfr side=right … FAIL - reversed`), an
 
 ACTUATORS `skill_id` / `skill_t_ms` show the running setup skill on robots that send ACTUATORS (rover firmware).
 Shared firmware helpers: `firmware/common/lib/setup_skills` (line queue, finish line, the IMU check).
+
+## Crab moves (SKILL ids 32–51, crab)
+
+Short expressive motions ("emotes") the crab plays while standing, so a brain (LLM, phone app, Studio) can show a
+mood alongside the phone's face emote. Catalogue: `robots/crab/robot.yaml` `moves:` (`{name: {id, title, face,
+duration_s, description, arg?}}`, `face` = the suggested phone face emote). Engine: `robots/crab/sim/crab_moves.py`,
+ported 1:1 to `robots/crab/firmware/lib/crab_moves` (reference vectors in `firmware/test/data/moves_reference.json`).
+
+| id | name | id | name | id | name | id | name |
+|---|---|---|---|---|---|---|---|
+| 32 | hello | 37 | bounce | 42 | look_around | 47 | shuffle |
+| 33 | nod_yes | 38 | hula | 43 | tap | 48 | sleepy |
+| 34 | shake_no | 39 | shimmy | 44 | clap | 49 | shiver |
+| 35 | bow | 40 | scared | 45 | victory | 50 | leg_wave |
+| 36 | sway | 41 | stretch | 46 | spin (arg = angle in deg, + left, default 360) | 51 | stomp |
+
+They travel as plain `SKILL` frames on the robot link, with the same rules as `DRIVE3`:
+- **Start** (action 1) only while **ACTIVE** (standing), else ACK 1 + LOG `move <name> refused: stand up first`;
+  only from the **owner** (ACK 3 otherwise); ids 32–63 that are not moves → ACK 4.
+- A new move while one plays replaces it (the running one blends back to the stance in 0.4 s first).
+- **Stop** (action 0) of the running id ends it (blend back); a `DRIVE`/`DRIVE3` that moves cancels it; ARM(0) lets it
+  blend back, then sits; ESTOP / a fall / any limp request aborts it at once.
+- Pose moves keep the planted feet still and move the body over them (some lift one or two legs to gesture);
+  `spin` and `shuffle` walk with the current gait. Every move ends on the stance it started from.
+- LOG (0x83) lines, the done signal: `move <name> start`, `move <name> done`, `move <name> stopped: <why>`
+  (`stopped`, `next move`, `drive command`, `disarmed`, `aborted`). Firmware ACTUATORS `skill_id` / `skill_t_ms`
+  report the running move.
 
 ## Multi-robot notes (rover, crab)
 

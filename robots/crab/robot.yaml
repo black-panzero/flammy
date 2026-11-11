@@ -89,6 +89,30 @@ skills:                         # setup / maintenance skills: SKILL ids 64-127 (
   stand_test: {id: 67, expect: 1, ranges: {max_tilt_deg: [0, 10]}, title: Stand test, needs: [disarmed], timeout_s: 20,
                description: "Stands up, holds 3 s, sits down; PASS when the body reached body_height_mm (+-20 %) and stayed level (< 10 deg)"}
 
+moves:                          # expressive moves ("emotes"): SKILL ids 32-51 (PROTOCOL.md "Crab moves"), played while
+                                # standing; the Live page shows them as buttons and an LLM brain picks them by name,
+                                # pairing each with the phone face emote in `face` (mobile/ios Flamy/Brain/Intent.swift)
+  hello:       {id: 32, title: Hello,        face: happy,     duration_s: 3.6, description: "Leans back and waves the front-left leg high: a greeting"}
+  nod_yes:     {id: 33, title: "Yes",        face: happy,     duration_s: 2.4, description: "Nods the body three times: agreeing, saying yes"}
+  shake_no:    {id: 34, title: "No",         face: focused,   duration_s: 2.4, description: "Twists the body left-right three times: disagreeing, saying no"}
+  bow:         {id: 35, title: Bow,          face: love,      duration_s: 3.2, description: "Dips the front low and holds: thanks, respect, a curtain call"}
+  sway:        {id: 36, title: Sway,         face: happy,     duration_s: 4.0, description: "Rocks side to side with a bounce on each beat: a relaxed dance"}
+  bounce:      {id: 37, title: Bounce,       face: happy,     duration_s: 3.0, description: "Bobs up and down quickly: excited, can't wait"}
+  hula:        {id: 38, title: Hula,         face: happy,     duration_s: 4.0, description: "Circles the body over the planted feet: a hula dance"}
+  shimmy:      {id: 39, title: Shimmy,       face: love,      duration_s: 2.5, description: "Fast little side-to-side wiggle: playful, proud"}
+  scared:      {id: 40, title: Scared,       face: surprised, duration_s: 3.0, description: "Ducks low and backwards, trembles, slowly comes back up: startled, afraid"}
+  stretch:     {id: 41, title: Stretch,      face: sleepy,    duration_s: 3.6, description: "Rises tall and looks up, then settles: waking up"}
+  look_around: {id: 42, title: Look,         face: curious,   duration_s: 4.4, description: "Turns to look left, then right, head up: searching, curious"}
+  tap:         {id: 43, title: Tap,          face: thinking,  duration_s: 3.2, description: "Taps the front-right foot on the floor: impatient, thinking, waiting"}
+  clap:        {id: 44, title: Clap,         face: happy,     duration_s: 3.6, description: "Sits back on the rear legs and claps the two front claws: applause, well done"}
+  victory:     {id: 45, title: Claws up,     face: happy,     duration_s: 3.0, description: "Both front claws up high, wiggling: victory, celebration"}
+  spin:        {id: 46, title: Spin,         face: dizzy,     duration_s: 9.0, arg: "angle deg, + left (default 360)", description: "Walks a full turn on the spot (arg = angle, default 360): a twirl, a show-off"}
+  shuffle:     {id: 47, title: Shuffle,      face: happy,     duration_s: 5.4, description: "Side-steps left, right, right, left back to the start: a crab dance"}
+  sleepy:      {id: 48, title: Sleepy,       face: sleepy,    duration_s: 5.5, description: "Sinks low, breathes slowly with a droop, then wakes: tired, bored"}
+  shiver:      {id: 49, title: Shiver,       face: sad,       duration_s: 2.6, description: "Crouches a little with a fast tremble: cold, nervous, sad"}
+  leg_wave:    {id: 50, title: Leg wave,     face: happy,     duration_s: 4.2, description: "Lifts each leg in turn around the body: a stadium wave, showing off"}
+  stomp:       {id: 51, title: Stomp,        face: focused,   duration_s: 3.2, description: "Stamps the front feet one after the other: angry, determined, grumpy"}
+
 firmware:
   status: ready                 # robots/crab/firmware builds (crab_esp32s3); untested on hardware
   boards:
@@ -104,7 +128,7 @@ workspace:
   accent_glyph: crab
   live:
     instrument: ui/instrument.js          # top-down leg diagram
-    controls: [drive, strafe, gait]
+    controls: [drive, strafe, gait, moves]
   setup:                                  # action: firmware.<x> | mode.<mode> | skill.<name> (top-level skills:); check: STUDIO_API.md "Setup"
     - {id: print,  title: "Print shell, coxa brackets, femurs, tibias", doc: docs/ASSEMBLY.md}
     - {id: ids,    title: Set servo IDs 1-18 on the bus,         doc: docs/WIRING.md}

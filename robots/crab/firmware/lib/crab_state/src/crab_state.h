@@ -18,6 +18,7 @@
 
 #include "crab_gait.h"
 #include "crab_ik.h"
+#include "crab_moves.h"
 
 namespace crab {
 
@@ -38,6 +39,8 @@ enum Request : uint8_t { REQ_NONE = 0, REQ_STAND, REQ_SIT, REQ_LIMP };
 // Setup skills (robot.yaml `skills:`, PROTOCOL.md "Setup skills"; runner in crab_skills.h)
 enum SetupSkill : uint8_t { SK_IMU_CHECK = 64, SK_SERVO_SCAN = 65, SK_ZERO_POSE = 66, SK_STAND_TEST = 67 };
 inline bool skill_known(uint8_t id) { return id >= SK_IMU_CHECK && id <= SK_STAND_TEST; }
+// Crab moves (robot.yaml `moves:`, PROTOCOL.md "Crab moves"; crab_moves.h): SKILL 32-63, played while ACTIVE
+inline bool move_range(uint8_t id) { return id >= moves::MOVE_FIRST && id <= 63; }
 
 // ---- constants (crab_sim.py)
 constexpr double CONTROL_HZ = 100.0;
@@ -108,6 +111,12 @@ class Supervisor {
   bool take_skill_request(uint8_t* id, uint8_t* action, int16_t* arg);
   void skill_finished() { skill_busy_ = skill_req_; }
   bool skill_busy() const { return skill_busy_; }
+  // Crab moves (SKILL 32-51): start accepted only while ACTIVE, from the owner; the control task pops it
+  // for the motion layer. A DRIVE that moves (drive_moving) cancels a running move.
+  bool take_move_request(uint8_t* id, uint8_t* action, int16_t* arg);
+  bool drive_moving() const {
+    return drive_active_ && (target_[0] != 0.0 || target_[1] != 0.0 || target_[2] != 0.0);
+  }
 
  private:
   void enter(uint8_t st);
@@ -134,6 +143,10 @@ class Supervisor {
   bool skill_req_ = false, skill_busy_ = false;
   uint8_t skill_id_ = 0, skill_action_ = 0;
   int16_t skill_arg_ = 0;
+  bool move_req_ = false;
+  uint8_t move_id_ = 0, move_action_ = 0;
+  int16_t move_arg_ = 0;
+  char move_msg_[64] = {0};
   const char* event_ = "boot complete";
   uint32_t events_ = 0;
 };
@@ -144,7 +157,7 @@ const char* motion_name(MotionMode m);
 // Motion layer: request + config + command -> 18 joint goals and the torque flag.
 class Motion {
  public:
-  Motion(const Kinematics& kin, GaitEngine& gait) : kin_(kin), gait_(gait) {}
+  Motion(const Kinematics& kin, GaitEngine& gait) : kin_(kin), gait_(gait), moves_(gait) {}
   // Start limp, goals tracking q_meas.
   void begin(const double q_meas[JOINTS]);
   // Apply a supervisor request. q_meas = present joint angles (prepose starts from them).
@@ -153,6 +166,13 @@ class Motion {
   // Returns true on the tick the stand-up completes (call Supervisor::stood_up()).
   bool step(double dt, const GaitConfig& cfg, int gait_param, const double cmd[3], double pitch,
             double roll, const double q_meas[JOINTS]);
+
+  // Crab moves (crab_moves.h). start: only while MO_ACTIVE (the supervisor checked ACTIVE). stop: blend back.
+  void start_move(uint8_t id, int16_t arg);
+  void stop_move(const char* why = "stopped") { moves_.stop(why); }
+  void set_max_turn(double mrad_s) { max_turn_mrad_s_ = mrad_s; }
+  const moves::MoveRunner& moves() const { return moves_; }
+  moves::MoveRunner& moves() { return moves_; }
 
   MotionMode mode() const { return mode_; }
   bool torque() const { return mode_ != MO_LIMP; }
@@ -173,6 +193,8 @@ class Motion {
   double q_cmd_[JOINTS] = {0};
   Vec3 feet_[LEGS] = {};
   bool reachable_ = true;
+  moves::MoveRunner moves_;
+  double max_turn_mrad_s_ = 800.0;
 };
 
 // Dead-reckoned odometry: realised gait twist, gyro heading (deg, wrapped +-180).

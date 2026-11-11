@@ -345,3 +345,27 @@
 .fw-empty { font-size: var(--fs-13); color: var(--text-2); max-width: 62ch; margin-bottom: 12px; }
 .fw-board + .fw-board { margin-top: 16px; }
 .sim-grid { grid-template-columns: 1fr; }
+
+/* ---------- Live: moves pad (robot.yaml `moves:`, the crab's emotes) ---------- */
+.moves-card { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; }
+.moves-card[hidden] { display: none; }
+.moves-card .card-head { min-height: 44px; padding-top: 10px; gap: 8px; }
+.moves-card .card-head .sub { margin-left: auto; }
+.mv-body { padding-top: 4px; min-height: 0; overflow: auto; }
+.mv-pad { display: flex; flex-direction: column; gap: 8px; }
+.mv-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.mv-btn {
+  height: 30px; padding: 0 6px; border: 0; border-radius: 8px;
+  background: var(--surface-2); color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: inherit; font-size: var(--fs-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  cursor: pointer; transition: background-color .12s ease, color .12s ease, transform .1s ease;
+}
+.mv-btn:hover:not(:disabled) { background: var(--surface-3); }
+.mv-btn:active:not(:disabled) { transform: scale(0.97); }
+.mv-btn:disabled { opacity: .45; cursor: default; }
+.mv-btn[aria-pressed="true"] { background: var(--ember); color: #fff; box-shadow: none; }
+.mv-btn:focus-visible { outline: 2px solid var(--ember); outline-offset: 1px; }
+.mv-foot { min-height: 18px; font-size: var(--fs-12); }
+.mv-status { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { .mv-btn { transition: none; } }
