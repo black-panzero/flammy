@@ -57,7 +57,7 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 0x13 | MODE | `u8 mode` — 0 IDLE, 1 BALANCE, 2 WHEELS_TEST (robot on a stand, open-loop wheel speed = DRIVE), 3 CALIBRATE_IMU |
 | 0x14 | CLAIM | `u8 force` |
 | 0x15 | DRIVE3 | `i16 vx_mm_s`, `i16 vy_mm_s`, `i16 w_mrad_s`, `u16 ttl_ms` — holonomic drive (crab sidesteps). Robots that can't strafe ignore vy. Same ownership/TTL rules as DRIVE. |
-| 0x16 | STAND | `u8 mode` (0 STOW, 1 DEPLOY to the rest angle, 2 AUTO = firmware decides), `i16 angle_cdeg` (rest angle of the body from the ground, 100–6000; 0 = param `stand_rest_deg`). Owner only → ACK (1 refused: STOW while resting/lowering/getting up, or ESTOP; 3 not owner; 2 bad payload/angle) |
+| 0x16 | STAND | `u8 mode` (0 STOW, 1 DEPLOY to the rest angle, 2 AUTO = firmware decides), `i16 angle_cdeg` (rest angle of the body from the ground, 100–6000; 0 = param `stand_rest_deg`, or `front_rest_deg` for the front stand), optional `u8 which` (0 rear, 1 front, 2 both; **absent = 0**, and senders omit it for 0 so robots without a front stand keep accepting the 3-byte payload). Owner only → ACK (1 refused: STOW while resting/lowering/getting up, ESTOP, or which = front on a robot without a (enabled) front stand; 3 not owner; 2 bad payload/angle/which > 2/length not 3 or 4). which = both on a robot without a front stand applies to the rear stand |
 | 0x17 | SKILL | `u8 skill_id`, `u8 action` (0 stop, 1 start), `i16 arg` (skill-specific: turn angle in cdeg, drive distance in mm, …). Owner only → ACK (0 ok, 1 refused in this state, 3 not owner, **4 unknown skill**) |
 | 0x20 | PARAM_SET | `u8 id`, `f32 value` → robot replies PARAM (the clamped, applied value) |
 | 0x21 | PARAM_GET | `u8 id` (`0xFF` = all) |
@@ -74,9 +74,9 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 0x82 | INFO | `u8 proto_ver`, `u8 board`, `u8 motor`, `u8 caps`, `char[16] fw_version`, `char[16] name` |
 | 0x83 | LOG | `u8 level` (0 debug,1 info,2 warn,3 error), `utf8 text` (rest of payload) |
 | 0x84 | ACK | `u8 acked_type`, `u8 acked_seq`, `u8 status` (0 ok, 1 refused, 2 bad payload, 3 not owner, 4 unknown skill) |
-| 0x85 | JOINTS | `u8 count`, then `count × i16` angle in mrad (≤ 64). Order defined by the robot manifest `joints:` list. Sent at ≤ 20 Hz by robots with articulated joints (Flamy: `[stand_joint]`, 0 = stowed). |
+| 0x85 | JOINTS | `u8 count`, then `count × i16` angle in mrad (≤ 64). Order defined by the robot manifest `joints:` list. Sent at ≤ 20 Hz by robots with articulated joints (Flamy: `[stand_joint, front_stand_joint]`, 0 = stowed; a Flamy without the front stand sends only `[stand_joint]`). |
 | 0x86 | IMU | 21 bytes at `telem_hz`: `u32 t_ms`, `i16 ax, ay, az` (mg, body frame, x forward, z up), `i16 gx, gy, gz` (0.1 °/s, bias removed), `i16 pitch` (0.01°, fused = STATE pitch), `i16 roll` (0.01°, from accel), `u8 accel_trust` (0–255 = complementary-filter accel weight scale, 255 = \|a\| is exactly 1 g) |
-| 0x87 | ACTUATORS | 20 bytes at `telem_hz`: `u32 t_ms`, `i16 thrust_l, thrust_r` (wheel acceleration command, mm/s²), `i16 duty_l, duty_r` (‰, −1000…1000: DC PWM duty; steppers report commanded wheel speed / `max_speed_mm_s`), `i16 stand_cdeg` (measured/estimated stand joint angle, 0.01°, 0 = stowed), `i16 stand_cmd_cdeg` (commanded stand angle), `u8 phase`, `u8 skill_id` (0 none), `u16 skill_t_ms` (time in the running skill, saturates) |
+| 0x87 | ACTUATORS | 20 or 24 bytes at `telem_hz`: `u32 t_ms`, `i16 thrust_l, thrust_r` (wheel acceleration command, mm/s²), `i16 duty_l, duty_r` (‰, −1000…1000: DC PWM duty; steppers report commanded wheel speed / `max_speed_mm_s`), `i16 stand_cdeg` (measured/estimated rear stand joint angle, 0.01°, 0 = stowed), `i16 stand_cmd_cdeg` (commanded stand angle), `u8 phase`, `u8 skill_id` (0 none), `u16 skill_t_ms` (time in the running skill, saturates); **robots with a front kickstand append** `i16 front_stand_cdeg`, `i16 front_stand_cmd_cdeg` (24 bytes). Decoders MUST accept both lengths (20 bytes = no front stand: `front_stand_deg` null in `to_dict`) |
 
 `board`: 0 ESP32, 1 ESP32-S2, 2 ESP32-S3, 3 ESP32-C3, 4 ESP32-C6, 255 sim.
 `motor`: 0 stepper (A4988/DRV8825/MP6500/TMC2208 STEP-DIR), 1 DC H-bridge (DRV8833/TB6612/L298N), 2 serial bus servos (crab), 3 multi-channel DC (rover).
@@ -138,6 +138,12 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 29 | stand_speed_dps | 120 | 10 | 600 | stand servo slew limit for controlled moves (catch uses the servo's full speed) |
 | 30 | getup_max_tries | 3 | 1 | 10 | get_up attempts before giving up (FALLEN + LOG warn) |
 | 31 | stand_trim_deg | 0 | -20 | 20 | servo horn offset: added to every stand command |
+| 32 | front_stand_enable | 1 | 0 | 1 | 1: the front kickstand is used (catches forward falls, face-down get-up). Ignored without the servo (`PIN_FRONT_STAND` -1 / no `front_stand_joint`) |
+| 33 | front_rest_deg | 50 | 30 | 60 | body angle from the ground when resting forward on the front stand (90 = upright); ≥ 30 keeps the phone off the floor |
+| 34 | front_stand_trim_deg | 0 | -20 | 20 | front servo horn offset |
+| 35 | neck_pan_deg | 0 | -90 | 90 | phone head pan target, + = look left. **Command, not a tuning**: `PARAM_SET` moves the head (MG90S on `PIN_NECK_PAN`; ignored without the servo). The head centres itself while the robot is fallen, getting up or lowering |
+| 36 | neck_tilt_deg | 0 | -30 | 60 | phone head tilt target, + = look up (`PIN_NECK_TILT`) |
+| 37 | neck_speed_dps | 180 | 10 | 600 | slew rate of both neck servos |
 
 ## Control law (firmware and sim-robot must match)
 
@@ -155,7 +161,11 @@ At 200 Hz (stepper, DC):
 
 A servo-driven kickstand on the back (`stand_joint`, 0 = stowed flat against the back, + = swinging down/back,
 0 … ~125°) catches the body and holds it leaning back at `stand_rest_deg` from the ground. The phone faces forward,
-so leaning back keeps it off the floor. The sim virtual firmware and the ESP32 firmware run the same supervisor:
+so leaning back keeps it off the floor. An optional **front kickstand** (`front_stand_joint`, 0 = stowed flat against
+the front, + = swinging forward/down; param `front_stand_enable`) mirrors it: it catches forward falls and holds the
+body leaning forward at `front_rest_deg` (30–60°) — a protection pose that keeps the phone and bumper off the floor,
+not a parking pose (the screen faces the floor) — and levers a face-down body back up. Without it everything below
+behaves as with the rear stand alone. The sim virtual firmware and the ESP32 firmware run the same supervisor:
 
 ```
 BALANCING --|pitch| > fall_angle, stand_auto--> LOWERING(phase catch: stand deploys at full speed)
@@ -165,6 +175,19 @@ RESTING | FALLEN | IDLE-lying --ARM(1) or SKILL get_up, getup_enable--> GETTING_
 GETTING_UP --fails getup_max_tries times--> FALLEN (+ LOG warn, disarmed)
 ESTOP (any state) --> motors off, stand goes to / stays DEPLOYED (the safe state), latched until ARM(1)
 IDLE --ARM(1), upright--> ARMED_WAIT --upright 0.5 s--> BALANCING   (as before)
+```
+
+With the front stand the transitions are the same; the skills pick the stand by the side the body is on:
+
+```
+BALANCING --forward fall--> LOWERING(catch: front stand out at full speed to the alpha-45 angle, then slowly to
+          front_rest_deg; wheels held 0.6 s; rear stays stowed) --on the front stand--> RESTING (leaning forward)
+          [fell too fast: nose + phone guard on the floor -> FALLEN, the front stand props the nose]
+RESTING(forward) | FALLEN(face down) --ARM(1)--> GETTING_UP(get_up: detect -> stand_push with the FRONT leg, wheels
+          free -> balance)     [push stalled with the wheels on the floor -> swing_up (wheel throw) -> balance]
+ESTOP: each stand deploys unless the body lies beyond fall_angle on the OTHER side: upright both deploy (the fall
+          direction is not known yet, the off-side leg ends up in the air), face down only the front, on the back
+          only the rear (a robot without a front stand: the rear always deploys, as before)
 ```
 
 "IDLE-lying" = disarmed with |pitch| > `fall_angle_deg` (e.g. after a reboot on the stand). A robot held at a
@@ -224,5 +247,6 @@ Shared firmware helpers: `firmware/common/lib/setup_skills` (line queue, finish 
 - STATE is shared by all robots. For non-balancers: `pitch`/`pitch_rate` are body pitch, `v_left`/`v_right`
   are the left/right side ground speeds (crab: the commanded body velocity projected onto the sides),
   `state` uses IDLE → (ARM) → ACTIVE, and FALLEN means tipped over (|roll| or |pitch| > fall angle).
-- Param ids 1–31 belong to Flamy. Each robot manifest (`robots/<id>/robot.yaml`) lists its own params under
-  `params:` using ids 32–127. A robot rejects unknown ids with ACK status 2.
+- Param ids are per robot. Flamy's table is the core table, ids 1–34 (`protocol.py` PARAMS, no manifest `params:`).
+  Every other robot manifest (`robots/<id>/robot.yaml`) lists its own params under `params:` using ids 32–127.
+  A robot rejects unknown ids with ACK status 2.

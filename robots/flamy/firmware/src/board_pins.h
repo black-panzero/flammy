@@ -32,6 +32,9 @@
   #define D_ENC_RA 12
   #define D_ENC_RB 13
   #define D_STAND 14                // kickstand servo signal (LEDC 50 Hz)
+  #define D_FRONT_STAND 18          // front kickstand servo signal
+  #define D_NECK_PAN 16             // neck servos (MG90S), LEDC 50 Hz
+  #define D_NECK_TILT 17
 #elif defined(CONFIG_IDF_TARGET_ESP32C3)
   #define FLAMY_BOARD_ID 3          // fwp1::BOARD_ESP32C3 (experimental)
   #define FLAMY_BOARD_NAME "ESP32-C3"
@@ -48,6 +51,7 @@
   #define D_VBAT 0
   #define D_LED -1
   #define D_STAND 3                 // kickstand servo signal
+  #define D_FRONT_STAND 1           // front kickstand servo signal
   // DC backend on C3 is not mapped in robot.yaml; reuse the stepper pins.
   #define D_DC_L_IN1 4
   #define D_DC_L_IN2 5
@@ -74,6 +78,7 @@
   // ESP32-S2-Saola-1: on-board WS2812 on GPIO18 (EN keeps GPIO15).
   #define D_LED 18
   #define D_STAND 16                // kickstand servo signal
+  #define D_FRONT_STAND 17          // front kickstand servo signal
   #define D_DC_L_IN1 4
   #define D_DC_L_IN2 5
   #define D_DC_R_IN1 6
@@ -106,6 +111,9 @@
   #define D_ENC_RA 16               // WROOM only: on WROVER modules 16/17 are PSRAM
   #define D_ENC_RB 17
   #define D_STAND 13                // kickstand servo signal (LEDC 50 Hz), robot.yaml stand_servo.pins
+  #define D_FRONT_STAND 23          // front kickstand servo signal
+  #define D_NECK_PAN 14             // neck servos (MG90S), LEDC 50 Hz. 12 is a boot strapping pin: not used
+  #define D_NECK_TILT 4
 #else
   #error "Unsupported target: build with one of the PlatformIO envs in platformio.ini"
 #endif
@@ -164,19 +172,34 @@
 #ifndef PIN_STAND
 #define PIN_STAND D_STAND  // -1 = no kickstand fitted
 #endif
+#ifndef PIN_FRONT_STAND
+#define PIN_FRONT_STAND D_FRONT_STAND  // -1 = no front kickstand fitted
+#endif
+#ifndef D_NECK_PAN
+#define D_NECK_PAN -1   // boards without spare LEDC pins: no neck servos
+#define D_NECK_TILT -1
+#endif
+#ifndef PIN_NECK_PAN
+#define PIN_NECK_PAN D_NECK_PAN    // -1 = no neck servo fitted
+#endif
+#ifndef PIN_NECK_TILT
+#define PIN_NECK_TILT D_NECK_TILT
+#endif
 
 // ------------------------------------------------------------------ compile-time checks
 namespace board_check {
 
 #if defined(FLAMY_MOTOR_DC)
-constexpr int kOutPins[] = {PIN_DC_L_IN1, PIN_DC_L_IN2, PIN_DC_R_IN1, PIN_DC_R_IN2, PIN_EN, PIN_LED, PIN_STAND};
+constexpr int kOutPins[] = {PIN_DC_L_IN1, PIN_DC_L_IN2, PIN_DC_R_IN1, PIN_DC_R_IN2, PIN_EN, PIN_LED, PIN_STAND,
+                            PIN_FRONT_STAND, PIN_NECK_PAN, PIN_NECK_TILT};
 constexpr int kAllPins[] = {PIN_SDA,    PIN_SCL,    PIN_DC_L_IN1, PIN_DC_L_IN2, PIN_DC_R_IN1,
                             PIN_DC_R_IN2, PIN_EN,   PIN_VBAT,     PIN_LED,      PIN_ENC_LA,
-                            PIN_ENC_LB, PIN_ENC_RA, PIN_ENC_RB, PIN_STAND};
+                            PIN_ENC_LB, PIN_ENC_RA, PIN_ENC_RB, PIN_STAND, PIN_FRONT_STAND, PIN_NECK_PAN, PIN_NECK_TILT};
 #else
-constexpr int kOutPins[] = {PIN_STEP_L, PIN_DIR_L, PIN_STEP_R, PIN_DIR_R, PIN_EN, PIN_LED, PIN_STAND};
+constexpr int kOutPins[] = {PIN_STEP_L, PIN_DIR_L, PIN_STEP_R, PIN_DIR_R, PIN_EN, PIN_LED, PIN_STAND, PIN_FRONT_STAND,
+                            PIN_NECK_PAN, PIN_NECK_TILT};
 constexpr int kAllPins[] = {PIN_SDA, PIN_SCL, PIN_STEP_L, PIN_DIR_L, PIN_STEP_R,
-                            PIN_DIR_R, PIN_EN, PIN_VBAT, PIN_LED, PIN_STAND};
+                            PIN_DIR_R, PIN_EN, PIN_VBAT, PIN_LED, PIN_STAND, PIN_FRONT_STAND, PIN_NECK_PAN, PIN_NECK_TILT};
 #endif
 constexpr int kN = sizeof(kAllPins) / sizeof(kAllPins[0]);
 constexpr int kNOut = sizeof(kOutPins) / sizeof(kOutPins[0]);

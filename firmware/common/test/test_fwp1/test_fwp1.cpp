@@ -155,7 +155,7 @@ static size_t build_from_decoded(const mj::Value& v, uint8_t* p, std::string& wh
       return build_info(p, board, motor, (uint8_t)d["caps"].num, d["fw"].str.c_str(), d["name"].str.c_str());
     }
     case T_LOG: return build_log(p, (uint8_t)d["level"].num, d["text"].str.c_str());
-    case T_STAND: return build_stand(p, (uint8_t)d["mode"].num, d["angle_cdeg"].num);
+    case T_STAND: return build_stand(p, (uint8_t)d["mode"].num, d["angle_cdeg"].num, (uint8_t)d["which"].num);
     case T_SKILL: return build_skill(p, (uint8_t)d["skill_id"].num, (uint8_t)d["action"].num, d["arg"].num);
     case T_IMU: {
       Imu m;
@@ -173,6 +173,8 @@ static size_t build_from_decoded(const mj::Value& v, uint8_t* p, std::string& wh
       a.stand_deg = d["stand_deg"].num; a.stand_cmd_deg = d["stand_cmd_deg"].num;
       a.phase = (uint8_t)d["phase"].num; a.skill_id = (uint8_t)d["skill_id"].num;
       a.skill_t_ms = d["skill_t_ms"].num;
+      a.has_front = d["front_stand_deg"].kind == mj::Value::NUM;  // null: robot without a front stand
+      a.front_stand_deg = d["front_stand_deg"].num; a.front_stand_cmd_deg = d["front_stand_cmd_deg"].num;
       return build_actuators(p, a);
     }
     case T_ACK:
@@ -318,7 +320,10 @@ static void test_every_vector_decodes(void) {
         TEST_ASSERT_TRUE(parse_stand(f.payload, f.len, &st));
         TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["mode"].num, st.mode, nm);
         TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["angle_cdeg"].num, st.angle_cdeg, nm);
-        TEST_ASSERT_FALSE(parse_stand(f.payload, f.len - 1, &st));
+        TEST_ASSERT_EQUAL_INT_MESSAGE((int)d["which"].num, st.which, nm);
+        TEST_ASSERT_FALSE(parse_stand(f.payload, 2, &st));
+        TEST_ASSERT_FALSE(parse_stand(f.payload, 5, &st));
+        if (f.len == STAND_LEN) TEST_ASSERT_EQUAL_INT_MESSAGE(STAND_REAR, st.which, nm);  // legacy 3 bytes
       } break;
       case T_SKILL: {
         Skill sk;
@@ -348,6 +353,17 @@ static void test_every_vector_decodes(void) {
         TEST_ASSERT_EQUAL_INT((int)d["phase"].num, a.phase);
         TEST_ASSERT_EQUAL_INT((int)d["skill_id"].num, a.skill_id);
         TEST_ASSERT_FLOAT_WITHIN(1e-9, d["skill_t_ms"].num, a.skill_t_ms);
+        const bool front = d["front_stand_deg"].kind == mj::Value::NUM;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(front ? 1 : 0, a.has_front ? 1 : 0, nm);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(front ? (int)ACTUATORS_FRONT_LEN : (int)ACTUATORS_LEN, f.len, nm);
+        if (front) {
+          TEST_ASSERT_FLOAT_WITHIN(1e-9, d["front_stand_deg"].num, a.front_stand_deg);
+          TEST_ASSERT_FLOAT_WITHIN(1e-9, d["front_stand_cmd_deg"].num, a.front_stand_cmd_deg);
+        } else {
+          TEST_ASSERT_FLOAT_WITHIN(1e-9, 0.0, a.front_stand_deg);
+        }
+        TEST_ASSERT_FALSE(parse_actuators(f.payload, f.len - 1, &a));
+        TEST_ASSERT_FALSE(parse_actuators(f.payload, 22, &a));
       } break;
       case T_ACK: {
         Ack a;

@@ -3,7 +3,11 @@
 //
 // One skill runs at a time at the 200 Hz control rate. A skill maps an Obs to
 // an Action (wheel mode, stand target, phase, status); src/control.cpp applies
-// it. StandManager decides where the kickstand goes when no skill drives it.
+// it. StandManager decides where the kickstands go when no skill drives them.
+//
+// Two kickstands: the rear one (stand, always modelled) and an optional front
+// one (Obs.has_front: fitted, enabled by param front_stand_enable). With
+// has_front = false every skill behaves exactly as with the rear stand alone.
 //
 // Line-by-line twin of robots/flamy/sim/skill_runtime.py — keep them in sync
 // (constants, phases, thresholds). Pure C++, deterministic, no heap.
@@ -53,6 +57,11 @@ constexpr float TURN_RATE = 1.6f;
 constexpr float TURN_GAIN = 3.0f;
 constexpr float DRIVE_SPEED = 0.25f;
 constexpr float DRIVE_GAIN = 2.0f;
+// front kickstand
+constexpr float FRONT_STAND_MAX_DEG = 125.0f;   // push travel of the front leg (face-down get-up)
+constexpr float FRONT_HANDOVER_DEG = 7.0f;      // front push -> balance once the tilt is below this
+constexpr float FRONT_STALL_SWING = 1.0f;       // 1: a stalled front push with the wheels down finishes with the wheel throw
+constexpr float FRONT_REST_MIN_DEG = 30.0f;     // front rest angle from the ground: below this the phone nears the floor
 
 // Tuning constants of the built-in controllers, at run time: the defaults above, overridden by a promoted
 // `kind: gains` package with the same skill id (skills_generated.h, scripts/gen_skills.py).
@@ -92,6 +101,9 @@ struct Tuning {
   float DRIVE_SPEED = skills::DRIVE_SPEED;
   float DRIVE_GAIN = skills::DRIVE_GAIN;
   float STAND_MAX_DEG = skills::STAND_MAX_DEG;
+  float FRONT_STAND_MAX_DEG = skills::FRONT_STAND_MAX_DEG;
+  float FRONT_HANDOVER_DEG = skills::FRONT_HANDOVER_DEG;
+  float FRONT_STALL_SWING = skills::FRONT_STALL_SWING;
   // Set a constant by name; false if the name is unknown.
   bool set(const char* name, float value);
 };
@@ -100,6 +112,8 @@ enum Wheels : uint8_t { W_OFF = 0, W_HOLD, W_BALANCE, W_ACCEL, W_SPEED };
 enum Status : uint8_t { RUNNING = 0, DONE = 1, FAILED = 2 };
 
 // 2-D kickstand kinematics (skill_runtime.StandGeometry), metres / radians.
+// side -1: rear leg (swings back), +1: front leg (swings forward). Defaults = the rear stand of
+// mjcf/flamy.xml; the firmware gets the real numbers from flamy_config.h (CAD, per drive model).
 struct StandGeometry {
   float pivot_x = -0.033f;
   float pivot_z = 0.020f;
@@ -107,11 +121,15 @@ struct StandGeometry {
   float phi0 = 0.0872777f;
   float foot_r = 0.006f;
   float wheel_r = 0.045f;
+  float side = -1.0f;
   float foot_height(float q_rad, float pitch_rad) const;
   float q_touch_deg(float pitch_deg) const;
+  // The same leg mounted mirrored on the other side of the axle (the default front stand).
+  StandGeometry mirrored() const;
 };
 
-float rest_pitch_deg(float rest_deg);
+float rest_pitch_deg(float rest_deg);        // rear: body pitch (<= 0) resting at rest_deg from the ground
+float front_rest_pitch_deg(float rest_deg);  // front: body pitch (>= 0), rest_deg clamped to 30..60
 
 struct Obs {
   float t = 0;             // s in skill (set by the runtime)
@@ -128,6 +146,11 @@ struct Obs {
   float accel_x = 0, accel_z = 1;  // g
   float arg = 0;           // skill arg (cdeg / mm)
   float dt = 0.005f;
+  // front kickstand (has_front = fitted and enabled; false -> rear-only behaviour)
+  bool has_front = false;
+  float front = 0;         // deg measured / estimated
+  float front_cmd = 0;     // deg commanded
+  float front_rest_deg = 50;
 };
 
 struct Action {
@@ -141,6 +164,9 @@ struct Action {
   bool has_stand = false;
   float stand = 0;         // deg target when has_stand
   float stand_rate = 0;    // deg/s, 0 = param
+  bool has_front = false;  // front stand target set (else the stand manager drives it)
+  float front = 0;         // deg
+  float front_rate = 0;    // deg/s, 0 = param
   bool reset_balance = false;
   uint8_t phase = 0;       // fwp1::Phase
   uint8_t status = RUNNING;
@@ -153,6 +179,7 @@ class Skill {
   virtual Action step(const Obs& o) = 0;
   uint8_t id = 0;
   const StandGeometry* geom = nullptr;
+  const StandGeometry* fgeom = nullptr;  // front stand
   Tuning k;  // run-time tuning constants (package overrides)
 };
 
@@ -165,6 +192,8 @@ class GetUp : public Skill {
   uint8_t phase_ = 0;
   float still_t_ = 0, phase_t_ = 0, ok_t_ = 0, stall_t_ = 0;
   bool face_down_ = false;
+  bool front_ = false;   // face down with a front stand: push with it instead of the wheel throw
+  bool thrown_ = false;  // the wheel throw ran: the balance loop catches at speed
 };
 
 class RestDown : public Skill {
@@ -183,6 +212,7 @@ class Catch : public Skill {
  private:
   float ok_t_ = 0;
   bool back_ = true;
+  bool front_ = false;  // forward fall caught by the front stand
 };
 
 class Turn : public Skill {
@@ -224,7 +254,9 @@ constexpr int MAX_PACKAGES = 8;
 class Runtime {
  public:
   // policies: compiled-in package skills (replace the built-in with the same id).
-  void begin(const StandGeometry& g, const Policy* const* policies = nullptr, size_t n = 0);
+  // front: front stand geometry (nullptr = g.mirrored()); whether it is used is Obs.has_front.
+  void begin(const StandGeometry& g, const Policy* const* policies = nullptr, size_t n = 0,
+             const StandGeometry* front = nullptr);
   bool known(uint8_t id) const;
   bool start(uint8_t id, Obs o);
   void stop();
@@ -239,10 +271,12 @@ class Runtime {
   int unknown_tunings() const { return n_unknown_; }
   const Tuning& tuning(uint8_t id) { Skill* s = find(id); static Tuning d; return s ? s->k : d; }
   const StandGeometry& geometry() const { return geom_; }
+  const StandGeometry& front_geometry() const { return fgeom_; }
 
  private:
   Skill* find(uint8_t id);
   StandGeometry geom_;
+  StandGeometry fgeom_;
   GetUp get_up_;
   RestDown rest_down_;
   Catch catch_;
@@ -257,17 +291,23 @@ class Runtime {
   uint8_t status_ = RUNNING;
 };
 
-// Kickstand target when no skill drives it (skill_runtime.StandManager).
+// Kickstand targets when no skill drives them (skill_runtime.StandManager).
 class StandManager {
  public:
-  explicit StandManager(const StandGeometry* g = nullptr) : geom_(g) {}
+  explicit StandManager(const StandGeometry* g = nullptr, const StandGeometry* front = nullptr)
+      : geom_(g), fgeom_(front) {}
   void set_geometry(const StandGeometry* g) { geom_ = g; }
-  // state: fwp1 RobotState; override_mode: fwp1::StandMode; override_rest 0 = param.
+  void set_front_geometry(const StandGeometry* g) { fgeom_ = g; }
+  // Rear stand. state: fwp1 RobotState; override_mode: fwp1::StandMode; override_rest 0 = param.
   float target(uint8_t state, uint8_t override_mode, float override_rest, const Obs& o, float prev);
+  // Front stand (0 when !o.has_front); override_rest 0 = param front_rest_deg.
+  float front_target(uint8_t state, uint8_t override_mode, float override_rest, const Obs& o, float prev);
   float trim() const { return trim_; }
+  float front_trim() const { return ftrim_; }
  private:
   const StandGeometry* geom_;
-  float trim_ = 0;
+  const StandGeometry* fgeom_;
+  float trim_ = 0, ftrim_ = 0;
 };
 
 // Slew-limited stand command (deg), shared by the firmware servo driver and tests.

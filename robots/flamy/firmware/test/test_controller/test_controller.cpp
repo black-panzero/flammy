@@ -543,7 +543,10 @@ static void test_param_store_clamps(void) {
   TEST_ASSERT_TRUE(s.set(params::COMP_ALPHA, NAN, &applied));  // rejected, unchanged
   TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.9938, applied);
   TEST_ASSERT_FALSE(s.set(0, 1.0f));
-  TEST_ASSERT_FALSE(s.set(32, 1.0f));
+  TEST_ASSERT_FALSE(s.set(params::COUNT + 1, 1.0f));
+  TEST_ASSERT_TRUE(s.set(params::FRONT_REST_DEG, 10.0f, &applied));  // front rest: phone clear of the floor
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 30.0, applied);
+  TEST_ASSERT_TRUE(s.flag(params::FRONT_STAND_ENABLE));
   TEST_ASSERT_TRUE(s.set(params::STAND_REST_DEG, 75.0f, &applied));
   TEST_ASSERT_FLOAT_WITHIN(1e-6, 60.0, applied);
   TEST_ASSERT_TRUE(s.flag(params::INVERT_RIGHT));

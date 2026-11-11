@@ -235,18 +235,30 @@ RxResult Supervisor::do_mode(uint32_t now, uint8_t src, uint8_t m) {
 RxResult Supervisor::do_stand(uint32_t now, uint8_t src, const uint8_t* p, size_t len) {
   Stand st;
   if (!parse_stand(p, len, &st)) return {true, ACK_BAD_PAYLOAD};
-  if (st.mode > STAND_AUTO || !(st.angle_cdeg == 0 || (st.angle_cdeg >= 100 && st.angle_cdeg <= 6000)))
+  if (st.mode > STAND_AUTO || st.which > STAND_BOTH ||
+      !(st.angle_cdeg == 0 || (st.angle_cdeg >= 100 && st.angle_cdeg <= 6000)))
     return {true, ACK_BAD_PAYLOAD};
   if (!owner_ok(now, src)) return {true, ACK_NOT_OWNER};
   if (state_ == ST_ESTOP) return {true, ACK_REFUSED};
+  if (st.which == STAND_FRONT && !cfg_.front_stand) {
+    event("stand refused: no front stand");
+    return {true, ACK_REFUSED};
+  }
   if (st.mode == STAND_STOW &&
       (state_ == ST_RESTING || state_ == ST_LOWERING || state_ == ST_GETTING_UP)) {
     event("stand stow refused: the robot is resting on it");
     return {true, ACK_REFUSED};
   }
-  stand_override_ = st.mode;
-  stand_rest_override_ = st.angle_cdeg / 100.0f;
-  event(st.mode == STAND_STOW ? "stand: stow" : st.mode == STAND_DEPLOY ? "stand: deploy" : "stand: auto");
+  for (uint8_t i = 0; i < 2; ++i) {
+    const bool hit = i == 0 ? st.which != STAND_FRONT : (st.which != STAND_REAR && cfg_.front_stand);
+    if (!hit) continue;
+    stand_override_[i] = st.mode;
+    stand_rest_override_[i] = st.angle_cdeg / 100.0f;
+  }
+  if (st.which == STAND_FRONT)
+    event(st.mode == STAND_STOW ? "front stand: stow" : st.mode == STAND_DEPLOY ? "front stand: deploy" : "front stand: auto");
+  else
+    event(st.mode == STAND_STOW ? "stand: stow" : st.mode == STAND_DEPLOY ? "stand: deploy" : "stand: auto");
   return {true, ACK_OK};
 }
 

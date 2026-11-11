@@ -43,7 +43,7 @@ enum Type : uint8_t {
   T_MODE = 0x13,
   T_CLAIM = 0x14,
   T_DRIVE3 = 0x15,  // holonomic vx, vy, w (crab); robots that can't strafe ignore vy
-  T_STAND = 0x16,   // kickstand: u8 mode, i16 rest angle cdeg
+  T_STAND = 0x16,   // kickstand: u8 mode, i16 rest angle cdeg [, u8 which]
   T_SKILL = 0x17,   // u8 skill_id, u8 action, i16 arg
   T_PARAM_SET = 0x20,
   T_PARAM_GET = 0x21,
@@ -76,6 +76,8 @@ enum RobotState : uint8_t {
 };
 
 enum StandMode : uint8_t { STAND_STOW = 0, STAND_DEPLOY = 1, STAND_AUTO = 2 };
+// STAND trailing `which` (optional, absent = rear): which kickstand a STAND command is for.
+enum StandWhich : uint8_t { STAND_REAR = 0, STAND_FRONT = 1, STAND_BOTH = 2 };
 
 enum Phase : uint8_t {
   PH_NONE = 0,
@@ -226,10 +228,12 @@ constexpr size_t MAX_JOINTS = 64;
 constexpr size_t HELLO_LEN = 17;
 constexpr size_t PARAM_LEN = 5;
 constexpr size_t ACK_LEN = 3;
-constexpr size_t STAND_LEN = 3;
+constexpr size_t STAND_LEN = 3;        // rear (legacy)
+constexpr size_t STAND_WHICH_LEN = 4;  // + u8 which
 constexpr size_t SKILL_LEN = 4;
 constexpr size_t IMU_LEN = 21;
-constexpr size_t ACTUATORS_LEN = 20;
+constexpr size_t ACTUATORS_LEN = 20;        // every robot
+constexpr size_t ACTUATORS_FRONT_LEN = 24;  // + i16 front_stand_cdeg, i16 front_stand_cmd_cdeg
 
 // client -> robot
 size_t build_heartbeat(uint8_t* p, uint32_t t_ms);
@@ -241,7 +245,8 @@ size_t build_param_set(uint8_t* p, uint8_t id, float value);
 // Returns 0 if ssid/pass exceed 255 bytes or the total exceeds MAX_PAYLOAD.
 size_t build_wifi_set(uint8_t* p, const char* ssid, const char* pass);
 size_t build_emote_led(uint8_t* p, uint8_t r, uint8_t g, uint8_t b, uint8_t pattern);
-size_t build_stand(uint8_t* p, uint8_t mode, double angle_cdeg);
+// which 0 (rear) omits the trailing byte (3-byte legacy payload), else 4 bytes.
+size_t build_stand(uint8_t* p, uint8_t mode, double angle_cdeg, uint8_t which = STAND_REAR);
 size_t build_skill(uint8_t* p, uint8_t skill_id, uint8_t action, double arg);
 
 // robot -> client
@@ -294,8 +299,12 @@ struct Actuators {
   uint8_t phase = 0;
   uint8_t skill_id = 0;
   double skill_t_ms = 0;
+  // Front kickstand (24-byte payload). has_front = false -> the 20-byte payload of robots without one.
+  bool has_front = false;
+  double front_stand_deg = 0, front_stand_cmd_deg = 0;
 };
 size_t build_actuators(uint8_t* p, const Actuators& a);
+// Accepts the 20-byte (has_front = false) and the 24-byte payload.
 bool parse_actuators(const uint8_t* p, size_t len, Actuators* a);
 
 // ---------------------------------------------------------------- parsers
@@ -339,7 +348,9 @@ bool parse_ack(const uint8_t* p, size_t len, Ack* a);
 struct Stand {
   uint8_t mode;
   int16_t angle_cdeg;
+  uint8_t which;  // StandWhich, STAND_REAR for the 3-byte payload
 };
+// Accepts 3 bytes (which = rear) or 4 bytes.
 bool parse_stand(const uint8_t* p, size_t len, Stand* s);
 struct Skill {
   uint8_t skill_id, action;

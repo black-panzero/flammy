@@ -40,9 +40,17 @@ enum Id : uint8_t {
   STAND_SPEED_DPS = 29,
   GETUP_MAX_TRIES = 30,
   STAND_TRIM_DEG = 31,
+  // front kickstand (a build without PIN_FRONT_STAND ignores them)
+  FRONT_STAND_ENABLE = 32,
+  FRONT_REST_DEG = 33,
+  FRONT_STAND_TRIM_DEG = 34,
+  // neck (phone head): targets + slew rate; PARAM_SET is the command (a build without neck pins ignores them)
+  NECK_PAN_DEG = 35,
+  NECK_TILT_DEG = 36,
+  NECK_SPEED_DPS = 37,
 };
 
-constexpr uint8_t COUNT = 31;
+constexpr uint8_t COUNT = 37;
 constexpr uint8_t ALL = 0xFF;
 
 struct Def {
@@ -54,6 +62,11 @@ struct Def {
 };
 
 extern const Def TABLE[COUNT];
+
+// Default of a parameter for the robot this firmware is built for. TABLE holds Flamy 2's (stepper) defaults;
+// a build with -DFLAMY_ROBOT_DC (Flamy 1, robots/flamy_dc) overrides some of them (param_table.cpp PROFILE,
+// kept equal to robots/flamy_dc/params/flamy_dc_defaults.json). Use this, not Def::def, for "the default".
+float default_of(const Def& d);
 
 // Definition for id, or nullptr if unknown.
 const Def* find(uint8_t id);

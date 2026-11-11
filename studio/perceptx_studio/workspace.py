@@ -269,6 +269,9 @@ class Workspace:
         ini = project / "platformio.ini"
         exists = ini.is_file()
         envs = platformio_envs(ini) if exists else []
+        only = [str(e) for e in fw.get("only_envs") or []]
+        if envs and only:     # this robot's builds out of a project that also holds another robot's (Flamy 2 / Flamy 1)
+            envs = [e for e in envs if e in only] or envs
         envs = envs or [str(e) for e in fw.get("envs") or []]
         default = fw.get("default_env")
         default = default if default in envs else (envs[0] if envs else None)

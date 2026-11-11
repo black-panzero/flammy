@@ -1,8 +1,11 @@
-// Kickstand servo (DS3218MG-class hobby servo on PIN_STAND): LEDC 50 Hz PWM,
-// slew-limited angle command. A hobby servo has no position feedback, so the
-// reported angle is an estimate: the command followed at the servo's own speed.
-// Angle convention = MJCF stand_joint: 0 = stowed, + = leg swings back/down.
+// Kickstand servo (DS3218MG-class hobby servo on PIN_STAND / PIN_FRONT_STAND):
+// LEDC 50 Hz PWM, slew-limited angle command. A hobby servo has no position
+// feedback, so the reported angle is an estimate: the command followed at the
+// servo's own speed. Angle convention = MJCF stand_joint / front_stand_joint:
+// 0 = stowed, + = leg swings out and down (rear: back, front: forward).
 // robot.yaml components.stand_servo: servo angle = stand q + horn_offset_deg (20).
+// The front servo has its own pulse calibration (FRONT_STAND_*): a mirrored
+// mount turns the other way, i.e. a negative pulse-per-degree.
 #pragma once
 
 #include <stdint.h>
@@ -19,9 +22,21 @@
 #ifndef STAND_MAX_TRAVEL_DEG
 #define STAND_MAX_TRAVEL_DEG 135.0f   // stand_joint range (mjcf/flamy.xml)
 #endif
+#ifndef FRONT_STAND_PULSE_MIN_US
+#define FRONT_STAND_PULSE_MIN_US STAND_PULSE_MIN_US  // until the front mount is measured (cad/build_flamy.py)
+#endif
+#ifndef FRONT_STAND_PULSE_PER_DEG_US
+#define FRONT_STAND_PULSE_PER_DEG_US STAND_PULSE_PER_DEG_US
+#endif
+#ifndef FRONT_STAND_MAX_TRAVEL_DEG
+#define FRONT_STAND_MAX_TRAVEL_DEG STAND_MAX_TRAVEL_DEG  // front_stand_joint range
+#endif
 
 class StandServo {
  public:
+  explicit StandServo(float pulse_min_us = STAND_PULSE_MIN_US, float pulse_per_deg_us = STAND_PULSE_PER_DEG_US,
+                      float max_travel_deg = STAND_MAX_TRAVEL_DEG)
+      : pulse_min_(pulse_min_us), pulse_per_deg_(pulse_per_deg_us), travel_(max_travel_deg) {}
   bool begin(int pin);  // false if no stand is fitted (pin < 0) or LEDC attach failed
   bool present() const { return pin_ >= 0; }
   // Every control tick: target deg, slew limit deg/s, horn trim deg (param 31).
@@ -32,6 +47,7 @@ class StandServo {
   void release();                                 // stop pulses (servo goes limp)
 
  private:
+  float pulse_min_, pulse_per_deg_, travel_;
   int pin_ = -1;
   float cmd_ = 0, est_ = 0;
   bool driving_ = false;

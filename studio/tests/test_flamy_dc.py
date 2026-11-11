@@ -1,0 +1,180 @@
+"""Flamy 1 (robots/flamy_dc): the TT DC robot is its own workspace with its own firmware envs, pins and sim."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from websockets.asyncio.client import connect
+
+from perceptx_studio import registry, workspace
+from perceptx_studio.server import Config, Studio
+from perceptx_studio.sims import load_sim, sim_status
+
+from .fakes import FakeSim
+from .test_server import Client, free_udp_port
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class FlamyDcWorkspaceTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.ws = workspace.discover(REPO_ROOT, Path(cls.tmp.name))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_four_robots_two_flamies(self):
+        ids = [r["id"] for r in registry.load_robots(REPO_ROOT / "robots")]
+        self.assertEqual(ids[:3], ["flamy", "rover", "crab"])
+        self.assertIn("flamy_dc", ids)
+        self.assertNotEqual(self.ws["flamy"].name, self.ws["flamy_dc"].name)
+
+    def test_firmware_envs_are_branched(self):
+        dc, st = self.ws["flamy_dc"].firmware(), self.ws["flamy"].firmware()
+        self.assertTrue(dc["project_exists"])
+        self.assertEqual(dc["envs"], ["flamy_dc_esp32s3", "flamy_dc_esp32dev"])
+        self.assertEqual(dc["default_env"], "flamy_dc_esp32s3")
+        self.assertFalse([e for e in st["envs"] if e.endswith("_dc")], "the stepper robot must not offer DC builds")
+        self.assertIn("esp32s3", st["envs"])
+        for board in dc["pins"].values():            # DC signals, no STEP/DIR
+            self.assertIn("l_in1", board)
+            self.assertNotIn("step_l", board)
+        self.assertIn("step_l", st["pins"]["esp32"])
+
+    def test_descriptor_and_assets(self):
+        w = self.ws["flamy_dc"]
+        d = w.descriptor("offline", sim_status("flamy_dc", REPO_ROOT))
+        self.assertEqual(d["kind"], "two_wheel_balancer")
+        self.assertTrue(d["sim"]["available"], d["sim"]["error"])
+        self.assertEqual(d["hardware"]["urdf_url"], "/robots/flamy_dc/urdf/flamy_dc.urdf")
+        self.assertTrue(d["hardware"]["renders"])
+        self.assertEqual(d["live"]["instrument_url"], "/robots/flamy_dc/ui/instrument.js")
+        self.assertEqual({j["kind"] for j in d["training"]["jobs"]}, {"lqr", "eval"})
+        self.assertEqual(d["physical"]["wheel_diameter"], 66)
+        self.assertEqual(len(d["params_schema"]), len(self.ws["flamy"].descriptor("offline", (True, None))["params_schema"]))
+
+
+class FlamyDcDefaultsTest(unittest.TestCase):
+    """One set of Flamy 1 defaults in three places: the JSON file, Studio's schema, the firmware profile."""
+
+    def setUp(self):
+        import json
+        self.want = json.loads((REPO_ROOT / "robots/flamy_dc/params/flamy_dc_defaults.json").read_text())["params"]
+
+    def test_studio_schema_uses_them(self):
+        robots = {r["id"]: r for r in registry.load_robots(REPO_ROOT / "robots")}
+        dc = {p["name"]: p["default"] for p in registry.params_schema(robots["flamy_dc"])}
+        st = {p["name"]: p["default"] for p in registry.params_schema(robots["flamy"])}
+        for name, value in self.want.items():
+            self.assertAlmostEqual(dc[name], value, places=4, msg=name)
+        self.assertEqual((st["wheel_diameter_mm"], st["vbat_low_mv"]), (90, 10500))
+
+    def test_firmware_profile_matches(self):
+        import re
+        from perceptx_studio import protocol
+        src = (REPO_ROOT / "robots/flamy/firmware/lib/params/src/param_table.cpp").read_text()
+        block = src[src.index("PROFILE-BEGIN"):src.index("PROFILE-END")]
+        got = {protocol.PARAMS[int(i)][0]: float(v) for i, v in re.findall(r"\{(\d+),\s*([-\d.]+)f\}", block)}
+        self.assertEqual(set(got), set(self.want))
+        for name, value in self.want.items():
+            self.assertAlmostEqual(got[name], value, places=4, msg=name)
+
+
+class NeckTest(unittest.TestCase):
+    """Neck pan / tilt are params 35-37 on both Flamies; the head goes straight when the robot is down."""
+
+    def test_params_and_tune_group(self):
+        from perceptx_studio import protocol as P
+        self.assertEqual([P.PARAMS[i][0] for i in (35, 36, 37)], ["neck_pan_deg", "neck_tilt_deg", "neck_speed_dps"])
+        self.assertEqual(P.PARAMS[36][2:], (-30, 60))
+        robots = {r["id"]: r for r in registry.load_robots(REPO_ROOT / "robots")}
+        for rid in ("flamy", "flamy_dc"):
+            groups = {g["title"]: g["params"] for g in robots[rid]["workspace"]["tune"]["groups"]}
+            self.assertEqual(groups["Neck"], ["neck_pan_deg", "neck_tilt_deg", "neck_speed_dps"])
+
+    def test_sim_follows_and_tucks_on_estop(self):
+        from perceptx_studio import protocol as P
+        for rid in ("flamy", "flamy_dc"):
+            sim = load_sim(rid, REPO_ROOT)()
+            sim.start_balancing(P.SRC_STUDIO)
+            sim.handle(P.PARAM_SET, P.param_set(35, 40.0), P.SRC_STUDIO)
+            sim.handle(P.PARAM_SET, P.param_set(36, 999.0), P.SRC_STUDIO)      # clamped to +60
+            for i in range(100):
+                if i % 10 == 0:
+                    sim.handle(P.HEARTBEAT, P.heartbeat(int(sim.time * 1000)), P.SRC_STUDIO)
+                sim.step(0.01)
+            self.assertAlmostEqual(sim.neck_deg[0], 40.0, places=3, msg=rid)
+            self.assertAlmostEqual(sim.neck_deg[1], 60.0, places=3, msg=rid)
+            sim.handle(P.ESTOP, b"", P.SRC_STUDIO)
+            for _ in range(30):
+                sim.step(0.01)
+            self.assertEqual(sim.neck_deg, [0.0, 0.0], rid)
+
+
+class FlamyDcSimTest(unittest.TestCase):
+    def test_balances_without_encoders_and_with_its_own_gains(self):
+        from perceptx_studio import protocol as P
+        sim = load_sim("flamy_dc", REPO_ROOT)()
+        self.assertEqual(sim.robot_id, "flamy_dc")
+        self.assertEqual(sim.p("wheel_diameter_mm"), 66)
+        self.assertEqual(sim.runtime.balance_gains(), {}, "Flamy 2's stepper-trained balance package must not load here")
+        self.assertLess(sim.sim_cfg["stall_torque_nm"], 0.1)
+        S_BALANCING = sim.sup.state.__class__(3) if not isinstance(sim.sup.state, int) else 3
+        sim.start_balancing(P.SRC_STUDIO)
+        worst = 0.0
+        for i in range(600):
+            if i % 10 == 0:
+                sim.handle(P.HEARTBEAT, P.heartbeat(int(sim.time * 1000)), P.SRC_STUDIO)
+            if i == 300:
+                sim.push(1.0, 0.2)
+            sim.step(0.01)
+            self.assertEqual(sim.fsm, S_BALANCING, f"fell at {sim.time:.2f} s")
+            worst = max(worst, abs(sim.ground_truth()["pitch_deg"]))
+        self.assertLess(worst, 8.0)
+
+
+class FlamyDcStudioTest(unittest.IsolatedAsyncioTestCase):
+    """Through the real server: pick Flamy 1 in the switcher, its own simulator starts and reports state."""
+
+    async def asyncSetUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(self.tmp.name)
+        (tmp / "repo").mkdir()
+        os.symlink(REPO_ROOT / "robots", tmp / "repo" / "robots")
+        web = tmp / "web"
+        web.mkdir()
+        (web / "index.html").write_text("<!doctype html><title>t</title>")
+        cfg = Config(http_port=0, ws_port=0, host="127.0.0.1", sim=True, robot_addr="none", web_dir=web,
+                     data_dir=tmp / "data", repo_root=tmp / "repo", sim_port=free_udp_port(), sim_factory=FakeSim,
+                     sim_factories={"flamy_dc": load_sim("flamy_dc", REPO_ROOT)})
+        self.studio = Studio(cfg)
+        await self.studio.start()
+        self.ui = Client(await connect(f"ws://127.0.0.1:{self.studio.ws_port}/ui"))
+
+    async def asyncTearDown(self) -> None:
+        await self.ui.close()
+        await self.studio.stop()
+        self.tmp.cleanup()
+
+    async def test_select_flamy_dc_runs_its_sim(self) -> None:
+        hello = await self.ui.wait(lambda m: m["type"] == "hello")
+        cards = {w["id"]: w for w in hello["workspaces"]}
+        self.assertEqual(set(cards) >= {"flamy", "flamy_dc", "rover", "crab"}, True)
+        self.assertTrue(cards["flamy_dc"]["sim_available"])
+        self.assertEqual(cards["flamy_dc"]["firmware_status"], "ready")
+        await self.ui.wait(lambda m: m["type"] == "state")
+        n = len(self.ui.msgs)
+        await self.ui.send(type="workspace", action="select", id="flamy_dc")
+        new = lambda pred: (lambda m: m in self.ui.msgs[n:] and pred(m))
+        ws = await self.ui.wait(new(lambda m: m["type"] == "workspace" and m.get("id") == "flamy_dc"), 10)
+        self.assertEqual(ws["firmware"]["envs"], ["flamy_dc_esp32s3", "flamy_dc_esp32dev"])
+        await self.ui.wait(new(lambda m: m["type"] == "sim" and m["running"] and m.get("robot") == "flamy_dc"), 10)
+        await self.ui.wait(new(lambda m: m["type"] == "state"), 10)
+        self.assertEqual(type(self.studio.sim.sim).__name__, "FlamyDcSim")
+
+
+if __name__ == "__main__":
+    unittest.main()

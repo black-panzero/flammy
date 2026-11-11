@@ -1,0 +1,85 @@
+<?xml version="1.0"?>
+<!-- Gazebo Sim 6 (Fortress) + ros2_control tags for Flamy (ROS 2 Humble: ign_ros2_control / gz_ros2_control).
+     Included by flamy.urdf.xacro when gazebo:=true.
+     Wheels expose a velocity command interface (steppers are velocity sources), plus an IMU on
+     imu_link and the phone's rear camera.  Balancing runs in flamy_bridge (or any node) on top of
+     /wheel_velocity_controller/commands; the same control law as the firmware (see PROTOCOL.md). -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="controllers_yaml" default="$(find flamy_gazebo)/config/controllers.yaml"/>
+
+  <ros2_control name="FlamyGazebo" type="system">
+    <hardware>
+      <plugin>ign_ros2_control/IgnitionSystem</plugin>
+    </hardware>
+    <joint name="left_wheel_joint">
+      <command_interface name="velocity"><param name="min">-25</param><param name="max">25</param></command_interface>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <joint name="right_wheel_joint">
+      <command_interface name="velocity"><param name="min">-25</param><param name="max">25</param></command_interface>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+    <!-- rear kickstand servo (position source); add a position controller for stand_joint in controllers.yaml -->
+    <joint name="stand_joint">
+      <command_interface name="position"><param name="min">0</param><param name="max">${stand_max}</param></command_interface>
+      <state_interface name="position"/>
+      <state_interface name="velocity"/>
+    </joint>
+  </ros2_control>
+
+  <gazebo>
+    <plugin filename="ign_ros2_control-system" name="ign_ros2_control::IgnitionROS2ControlPlugin">
+      <parameters>$(arg controllers_yaml)</parameters>
+    </plugin>
+    <!-- the Imu and Sensors systems are loaded by the world (robots/flamy/gazebo/flamy_world.sdf) -->
+  </gazebo>
+
+  <gazebo reference="left_wheel">
+    <mu1>1.0</mu1><mu2>1.0</mu2><kp>1e5</kp><kd>10</kd>
+  </gazebo>
+  <gazebo reference="right_wheel">
+    <mu1>1.0</mu1><mu2>1.0</mu2><kp>1e5</kp><kd>10</kd>
+  </gazebo>
+  <gazebo reference="stand">
+    <mu1>1.0</mu1><mu2>1.0</mu2>
+  </gazebo>
+  <gazebo reference="base_link">
+    <mu1>0.6</mu1><mu2>0.6</mu2>
+  </gazebo>
+
+  <!-- fixed joints are lumped into base_link by SDF conversion; sensors keep their pose -->
+  <gazebo reference="imu_link">
+    <sensor name="imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>200</update_rate>
+      <topic>flamy/imu</topic>
+      <imu>
+        <angular_velocity>
+          <x><noise type="gaussian"><mean>0</mean><stddev>0.0014</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0</mean><stddev>0.0014</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0</mean><stddev>0.0014</stddev></noise></z>
+        </angular_velocity>
+        <linear_acceleration>
+          <x><noise type="gaussian"><mean>0</mean><stddev>0.05</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0</mean><stddev>0.05</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0</mean><stddev>0.05</stddev></noise></z>
+        </linear_acceleration>
+      </imu>
+    </sensor>
+  </gazebo>
+
+  <gazebo reference="phone_camera_link">
+    <sensor name="phone_rear_camera" type="camera">
+      <always_on>true</always_on>
+      <update_rate>15</update_rate>
+      <topic>flamy/phone/image</topic>
+      <camera>
+        <horizontal_fov>1.2</horizontal_fov>
+        <image><width>640</width><height>480</height><format>R8G8B8</format></image>
+        <clip><near>0.05</near><far>30</far></clip>
+      </camera>
+    </sensor>
+  </gazebo>
+</robot>

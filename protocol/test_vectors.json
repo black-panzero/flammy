@@ -341,7 +341,45 @@
         "src": 2,
         "mode": 1,
         "mode_name": "deploy",
-        "angle_cdeg": 4500
+        "angle_cdeg": 4500,
+        "which": 0,
+        "which_name": "rear"
+      }
+    },
+    {
+      "name": "stand_front_deploy",
+      "type": 22,
+      "seq": 17,
+      "src": 2,
+      "payload_hex": "01881301",
+      "frame_hex": "f101161102040188130187cc",
+      "decoded": {
+        "type": "stand",
+        "seq": 17,
+        "src": 2,
+        "mode": 1,
+        "mode_name": "deploy",
+        "angle_cdeg": 5000,
+        "which": 1,
+        "which_name": "front"
+      }
+    },
+    {
+      "name": "stand_both_auto",
+      "type": 22,
+      "seq": 18,
+      "src": 1,
+      "payload_hex": "02000002",
+      "frame_hex": "f101161201040200000281b5",
+      "decoded": {
+        "type": "stand",
+        "seq": 18,
+        "src": 1,
+        "mode": 2,
+        "mode_name": "auto",
+        "angle_cdeg": 0,
+        "which": 2,
+        "which_name": "both"
       }
     },
     {
@@ -405,6 +443,35 @@
         "phase": 2,
         "skill_id": 2,
         "skill_t_ms": 1350,
+        "front_stand_deg": null,
+        "front_stand_cmd_deg": null,
+        "phase_name": "stand_push",
+        "skill": "get_up"
+      }
+    },
+    {
+      "name": "actuators_front",
+      "type": 135,
+      "seq": 209,
+      "src": 3,
+      "payload_hex": "4ee20100a60ea60efa00fa000000000002023403d51ba2fe",
+      "frame_hex": "f10187d103184ee20100a60ea60efa00fa000000000002023403d51ba2fea488",
+      "decoded": {
+        "type": "actuators",
+        "seq": 209,
+        "src": 3,
+        "t_ms": 123470,
+        "thrust_l": 3.75,
+        "thrust_r": 3.75,
+        "duty_l": 0.25,
+        "duty_r": 0.25,
+        "stand_deg": 0.0,
+        "stand_cmd_deg": 0.0,
+        "phase": 2,
+        "skill_id": 2,
+        "skill_t_ms": 820,
+        "front_stand_deg": 71.25,
+        "front_stand_cmd_deg": -3.5,
         "phase_name": "stand_push",
         "skill": "get_up"
       }

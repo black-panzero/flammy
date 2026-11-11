@@ -1,0 +1,4 @@
+# Installed (promoted) skills of Flamy 1 (TT DC).  None yet: every skill runs as the runtime's built-in
+# hand-written controller, and balance uses the Tune-page gains.  Flamy 2's packages (robots/flamy/skills) were
+# trained on the stepper plant and must not be loaded here.
+{skills: []}

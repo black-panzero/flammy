@@ -46,6 +46,7 @@ def load_robots(robots_dir: Path) -> List[Dict[str, Any]]:
         summary.setdefault("id", path.parent.name)
         summary.setdefault("name", summary["id"])
         summary["path"] = str(path.relative_to(Path(robots_dir).parent))
+        summary["param_defaults"] = _param_defaults(summary.get("param_defaults"), path.parent)
         summary["assets"] = {d: (path.parent / d).is_dir() and any((path.parent / d).iterdir())
                              for d in ASSET_DIRS}
         rdir = path.parent / "cad" / "renders"
@@ -57,11 +58,33 @@ def load_robots(robots_dir: Path) -> List[Dict[str, Any]]:
     return out
 
 
+def _param_defaults(spec: Any, pkg: Path) -> Dict[str, float]:
+    """Manifest `param_defaults:` = {name: value} or a package-relative perceptx-params JSON file: this robot's
+    defaults on top of the shared FWP1 table (two robots on one firmware, e.g. Flamy 1 / Flamy 2)."""
+    if isinstance(spec, str):
+        try:
+            import json
+            spec = (json.loads((pkg / spec).read_text()) or {}).get("params")
+        except (OSError, ValueError) as e:
+            log.warning("bad param_defaults file %s: %s", pkg / spec, e)
+            return {}
+    if not isinstance(spec, dict):
+        return {}
+    out: Dict[str, float] = {}
+    for k, v in spec.items():
+        try:
+            out[str(k)] = float(v)
+        except (TypeError, ValueError):
+            log.warning("bad param default %s=%r in %s", k, v, pkg)
+    return out
+
+
 def params_schema(robot: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """Param schema of a robot: its manifest `params:` (ids 32+), else the FWP1 core table protocol.PARAMS
     (ids 1-25, Flamy's firmware table) for a manifest without `params:` (or no robot)."""
     if robot is None or not robot.get("params"):
-        return [{"id": pid, "name": n, "default": d, "min": lo, "max": hi}
+        own = (robot or {}).get("param_defaults") or {}
+        return [{"id": pid, "name": n, "default": min(max(float(own.get(n, d)), lo), hi), "min": lo, "max": hi}
                 for pid, (n, d, lo, hi) in sorted(protocol.PARAMS.items())]
     out: List[Dict[str, Any]] = []
     for p in robot.get("params") or []:

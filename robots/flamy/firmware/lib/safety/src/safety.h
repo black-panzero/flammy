@@ -11,6 +11,9 @@
 //   BALANCING -(ARM 0, stand_auto)-> LOWERING[rest_down] -> RESTING
 //   RESTING | FALLEN | IDLE-lying -(ARM 1, getup_enable)-> GETTING_UP[get_up] -> BALANCING
 //   GETTING_UP -(getup_max_tries failures)-> FALLEN ; ESTOP keeps the stand deployed
+// Front kickstand (Config.front_stand): the same transitions; which stand catches / pushes is
+// decided by the skills (lib/skills: forward fall -> front catch, face down -> front push).
+// STAND carries an optional `which` (rear / front / both): one override per stand.
 // The skill runtime (lib/skills) runs skill_request() and reports skill_finished().
 // Python twin: robots/flamy/sim/flamy_sim.py Supervisor (keep in sync).
 //
@@ -53,6 +56,8 @@ struct Config {
   bool stand_auto = false;
   bool getup_enable = false;
   int getup_max_tries = 3;
+  // front kickstand fitted and enabled (param 32 + servo present): STAND which=front is accepted
+  bool front_stand = false;
 };
 
 // Which skills the runtime can run (ACK_UNKNOWN_SKILL otherwise). nullptr = the built-in set.
@@ -109,8 +114,9 @@ class Supervisor {
   int16_t skill_arg() const { return skill_arg_; }
   uint32_t skill_epoch() const { return skill_epoch_; }
   int getup_tries() const { return getup_tries_; }
-  uint8_t stand_override() const { return stand_override_; }  // fwp1::StandMode
-  float stand_rest_override_deg() const { return stand_rest_override_; }  // 0 = param
+  // STAND overrides per stand (which: fwp1::StandWhich STAND_REAR / STAND_FRONT)
+  uint8_t stand_override(uint8_t which = 0) const { return stand_override_[which ? 1 : 0]; }  // fwp1::StandMode
+  float stand_rest_override_deg(uint8_t which = 0) const { return stand_rest_override_[which ? 1 : 0]; }  // 0 = param
   bool balancing() const;
   bool wheels_test() const;
   // True once after entering BALANCING (controller must reset integrators).
@@ -175,8 +181,8 @@ class Supervisor {
   int16_t skill_arg_ = 0;
   uint32_t skill_epoch_ = 0;
   int getup_tries_ = 0;
-  uint8_t stand_override_ = 2;  // STAND_AUTO
-  float stand_rest_override_ = 0;
+  uint8_t stand_override_[2] = {2, 2};  // STAND_AUTO, rear / front
+  float stand_rest_override_[2] = {0, 0};
   SkillKnownFn skill_known_ = nullptr;
 
   const char* event_ = "";

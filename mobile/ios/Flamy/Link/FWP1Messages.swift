@@ -27,6 +27,12 @@ extension FWP1 {
         var wireName: String { ["stow", "deploy", "auto"][Int(rawValue)] }
     }
 
+    /// STAND trailing `which` byte (absent = rear): which kickstand the command is for.
+    enum StandWhich: UInt8, Sendable, CaseIterable {
+        case rear = 0, front = 1, both = 2
+        var wireName: String { ["rear", "front", "both"][Int(rawValue)] }
+    }
+
     /// ACTUATORS phase: how the robot is getting up / lying down.
     static let phaseNames = ["none", "detect", "stand_push", "swing_up", "catch", "balance", "lower", "settle"]
     /// Skill ids (SKILL, ACTUATORS.skill_id); ids >= 32 are robot-package custom skills.
@@ -71,9 +77,11 @@ extension FWP1 {
         }
     }
 
-    /// 20-byte ACTUATORS payload (`<IhhhhhhBBH`): thrust m/s², duty −1…1, stand deg, phase, skill.
+    /// ACTUATORS payload (`<IhhhhhhBBH`, 20 bytes): thrust m/s², duty −1…1, stand deg, phase, skill;
+    /// + `<hh` front stand angle / command (24 bytes) on robots with a front kickstand (nil = absent).
     struct Actuators: Sendable, Equatable {
         static let size = 20
+        static let frontSize = 24
         var tMs: UInt32 = 0
         var thrustL: Double = 0, thrustR: Double = 0
         var dutyL: Double = 0, dutyR: Double = 0
@@ -81,6 +89,7 @@ extension FWP1 {
         var phase: UInt8 = 0
         var skillID: UInt8 = 0
         var skillTMs: Int = 0
+        var frontStandDeg: Double? = nil, frontStandCmdDeg: Double? = nil
 
         var phaseName: String { Int(phase) < FWP1.phaseNames.count ? FWP1.phaseNames[Int(phase)] : "unknown" }
         var skillName: String { FWP1.skillNames[skillID] ?? "skill\(skillID)" }
@@ -97,13 +106,19 @@ extension FWP1 {
             w.u8(phase)
             w.u8(skillID)
             w.u16(FWP1.clampU16(Double(skillTMs)))
+            if frontStandDeg != nil || frontStandCmdDeg != nil {
+                w.i16(FWP1.clampI16((frontStandDeg ?? 0) * 100))
+                w.i16(FWP1.clampI16((frontStandCmdDeg ?? 0) * 100))
+            }
             return w.bytes
         }
 
         init() {}
 
         init(payload: [UInt8]) throws {
-            guard payload.count == Self.size else { throw CodecError.badPayload("actuators size \(payload.count)") }
+            guard payload.count == Self.size || payload.count == Self.frontSize else {
+                throw CodecError.badPayload("actuators size \(payload.count)")
+            }
             var r = ByteReader(payload)
             tMs = try r.u32()
             thrustL = Double(try r.i16()) / 1000
@@ -115,6 +130,10 @@ extension FWP1 {
             phase = try r.u8()
             skillID = try r.u8()
             skillTMs = Int(try r.u16())
+            if payload.count == Self.frontSize {
+                frontStandDeg = Double(try r.i16()) / 100
+                frontStandCmdDeg = Double(try r.i16()) / 100
+            }
         }
     }
 
@@ -244,8 +263,9 @@ extension FWP1 {
         case ack(ackedType: UInt8, ackedSeq: UInt8, status: UInt8)
         /// Joint angles in mrad, order from the robot manifest `joints:` list.
         case joints(mrad: [Int16])
-        /// Kickstand: mode 0 stow, 1 deploy, 2 auto; rest angle from the ground in cdeg (0 = param).
-        case stand(mode: UInt8, angleCdeg: Int16)
+        /// Kickstand: mode 0 stow, 1 deploy, 2 auto; rest angle from the ground in cdeg (0 = param);
+        /// which 0 rear (sent as the 3-byte legacy payload), 1 front, 2 both.
+        case stand(mode: UInt8, angleCdeg: Int16, which: UInt8)
         /// Skill start (action 1) / stop (0); arg is skill-specific (turn cdeg, distance mm).
         case skill(id: UInt8, action: UInt8, arg: Int16)
         case imu(Imu)
@@ -305,7 +325,9 @@ extension FWP1 {
                 let n = Swift.min(mrad.count, FWP1.maxJoints)
                 w.u8(UInt8(n))
                 for a in mrad.prefix(n) { w.i16(a) }
-            case .stand(let mode, let angle): w.u8(mode); w.i16(angle)
+            case .stand(let mode, let angle, let which):
+                w.u8(mode); w.i16(angle)
+                if which != 0 { w.u8(which) }
             case .skill(let id, let action, let arg): w.u8(id); w.u8(action); w.i16(arg)
             case .imu(let m): return m.payload()
             case .actuators(let a): return a.payload()
@@ -354,8 +376,11 @@ extension FWP1 {
                 for _ in 0..<n { mrad.append(try r.i16()) }
                 self = .joints(mrad: mrad)
             case .stand:
-                guard frame.payload.count == 3 else { throw CodecError.badPayload("stand size \(frame.payload.count)") }
-                self = .stand(mode: try r.u8(), angleCdeg: try r.i16())
+                guard frame.payload.count == 3 || frame.payload.count == 4 else {
+                    throw CodecError.badPayload("stand size \(frame.payload.count)")
+                }
+                let mode = try r.u8(), angle = try r.i16()
+                self = .stand(mode: mode, angleCdeg: angle, which: frame.payload.count == 4 ? try r.u8() : 0)
             case .skill:
                 guard frame.payload.count == 4 else { throw CodecError.badPayload("skill size \(frame.payload.count)") }
                 self = .skill(id: try r.u8(), action: try r.u8(), arg: try r.i16())
@@ -392,9 +417,9 @@ extension FWP1.Message {
         return nil
     }
 
-    /// `stand(mode, angle_cdeg)` with Python's clamping/rounding.
-    static func standCommand(_ mode: FWP1.StandMode, restDeg: Double = 0) -> Self {
-        .stand(mode: mode.rawValue, angleCdeg: FWP1.clampI16(restDeg * 100))
+    /// `stand(mode, angle_cdeg, which)` with Python's clamping/rounding.
+    static func standCommand(_ mode: FWP1.StandMode, restDeg: Double = 0, which: FWP1.StandWhich = .rear) -> Self {
+        .stand(mode: mode.rawValue, angleCdeg: FWP1.clampI16(restDeg * 100), which: which.rawValue)
     }
 
     /// `skill(id, action, arg)` with Python's clamping/rounding.

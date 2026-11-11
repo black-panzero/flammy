@@ -43,6 +43,12 @@ changing it unilaterally.
 - MJCF actuator `stand_servo` (position servo with realistic kp/force limit from the chosen servo), wheel
   actuators keep their existing names. Sensors: keep existing IMU site/sensors; add `stand_pos`.
 - Manifest `joints: [stand_joint]` (Flamy now relays JOINTS, ≤ 20 Hz).
+- **Front kickstand (added 2026-11-10)**: joint `front_stand_joint` (revolute, body → front leg, 0 = stowed flat
+  against the front, + = leg swings forward/down), mesh `front_stand.stl`, MJCF actuator `front_stand_servo`, sensors
+  `front_stand_pos`, `front_stand_vel`, `front_stand_torque`, `front_stand_touch` (site `front_stand_foot`).
+  Manifest `joints: [stand_joint, front_stand_joint]`. Optional everywhere: the sim (`FlamySim.has_front_stand`) and
+  the firmware (`PIN_FRONT_STAND` -1) behave exactly as before without it. Its geometry is fitted from the MJCF by
+  forward kinematics (sim) / set from the CAD in `flamy_config.h` `FRONT_STAND_*` (firmware), per drive model.
 
 ### 3.2 Protocol (FWP1 additions — PROTOCOL.md, Python reference, C++ lib, Swift codec)
 Client → robot:
@@ -65,6 +71,11 @@ Robot → client:
   Studio reads them from the robot package (`robots/<id>/skills/`).
 - New params (ids 26–31, Flamy): 26 `stand_rest_deg` (default 45, 1–60), 27 `stand_auto` (1), 28
   `getup_enable` (1), 29 `stand_speed_dps` (servo slew), 30 `getup_max_tries` (3), 31 `stand_trim_deg` (0).
+- **Front kickstand (backward compatible)**: STAND gains an optional trailing `u8 which` (0 rear = absent, 1 front,
+  2 both; senders omit it for rear); ACTUATORS appends `i16 front_stand_cdeg, i16 front_stand_cmd_cdeg` (24 bytes;
+  decoders accept 20 = no front stand); params 32 `front_stand_enable` (1), 33 `front_rest_deg` (50, 30–60),
+  34 `front_stand_trim_deg` (0). Studio `stand` gains `which`; `actuators` gains `front_stand_deg`,
+  `front_stand_cmd_deg` (null without a front stand).
 
 ### 3.3 Supervisor behaviour (sim virtual firmware == firmware)
 - BALANCING and |pitch| > fall_angle → if `stand_auto`: deploy stand immediately (catch) → when the body is
@@ -74,6 +85,13 @@ Robot → client:
   stand stows. Failure after `getup_max_tries` → FALLEN + LOG warn. ESTOP from anywhere: motors off, stand
   goes to/stays at DEPLOY (it is the safe state), latched until ARM.
 - ARM while upright and still (as today) → ARMED_WAIT → BALANCING.
+- Front kickstand (when fitted and `front_stand_enable`): the same supervisor transitions; the skills choose the stand.
+  catch on a forward fall deploys the front leg (rear stays stowed) → RESTING leaning forward at `front_rest_deg`
+  (protection pose, phone clear); a fall too fast to catch ends FALLEN on nose + guard with the front leg propping.
+  get_up from face down (`pitch − trim > fall_angle/2`) = detect → stand_push with the front leg (wheels free) →
+  balance; a stalled push with the wheels on the floor finishes with the wheel throw (`FRONT_STALL_SWING`).
+  ESTOP deploys each stand unless the body lies beyond `fall_angle` on the other side (upright: both).
+  New TUNABLE / `skills::Tuning` names: `FRONT_STAND_MAX_DEG`, `FRONT_HANDOVER_DEG`, `FRONT_STALL_SWING`.
 
 ### 3.4 Skill package format
 ```

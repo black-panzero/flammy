@@ -215,13 +215,19 @@ export function flamyImu({ tms, th, thd, aFwd, yr }) {
     accel_trust: Math.round(255 * clamp(1 - Math.abs(n - 1) / 0.5, 0, 1)),
   };
 }
-/** ACTUATORS message (§3.5: thrust m/s², duty −1…1, stand °). */
-export function flamyAct({ tms, aL, aR, vL, vR, vmax, stand, standCmd, phase, skillId, skillT }) {
+/** ACTUATORS message (§3.5: thrust m/s², duty −1…1, stand °; front stand ° when the robot has one). */
+export function flamyAct({ tms, aL, aR, vL, vR, vmax, stand, standCmd, front, frontCmd, phase, skillId, skillT }) {
   return {
     type: 'actuators', t_ms: Math.round(tms), thrust_l: +aL.toFixed(2), thrust_r: +aR.toFixed(2),
     duty_l: +clamp(vL / vmax, -1, 1).toFixed(3), duty_r: +clamp(vR / vmax, -1, 1).toFixed(3),
     stand_deg: +stand.toFixed(1), stand_cmd_deg: +standCmd.toFixed(1), phase, skill_id: skillId, skill_t_ms: Math.round(skillT),
+    ...(front == null ? {} : { front_stand_deg: +front.toFixed(1), front_stand_cmd_deg: +(frontCmd ?? front).toFixed(1) }),
   };
+}
+/** JOINTS for the Live CAD: manifest order [stand_joint, front_stand_joint] (rad, 0 = stowed). */
+export function flamyJoints({ stand, front }) {
+  return { type: 'joints', robot: 'flamy', names: ['stand_joint', 'front_stand_joint'],
+    angles_rad: [+(stand * D2R).toFixed(3), +((front || 0) * D2R).toFixed(3)] };
 }
 
 // ================================================================ skills (robots/<id>/skills, §3.4)

@@ -250,19 +250,23 @@ void send_state(uint32_t now) {
   a.phase = t.phase;
   a.skill_id = t.skill_id;
   a.skill_t_ms = t.skill_t_ms;
-  uint8_t pa[ACTUATORS_LEN];
-  build_actuators(pa, a);
-  n = make(f, T_ACTUATORS, pa, ACTUATORS_LEN);
+  a.has_front = t.has_front;  // 24 bytes with a front kickstand, else the 20-byte payload
+  a.front_stand_deg = t.front_stand_deg;
+  a.front_stand_cmd_deg = t.front_stand_cmd_deg;
+  uint8_t pa[ACTUATORS_FRONT_LEN];
+  const size_t pal = build_actuators(pa, a);
+  n = make(f, T_ACTUATORS, pa, pal);
   send_all(f, n, now);
 }
 
-// JOINTS (manifest joints: [stand_joint]) at <= 20 Hz, estimated stand angle in rad.
+// JOINTS (manifest joints: [stand_joint, front_stand_joint]) at <= 20 Hz, estimated angles in rad.
+// Without a front kickstand only [stand_joint] is sent, as before.
 void send_joints(uint32_t now) {
-  if (PIN_STAND < 0) return;
   const Telemetry t = telemetry_read();
-  const double rad = t.stand_deg * 0.017453292519943295;
-  uint8_t p[1 + 2], f[MAX_FRAME];
-  size_t pl = build_joints(p, &rad, 1);
+  if (PIN_STAND < 0 && !t.has_front) return;
+  const double rad[2] = {t.stand_deg * 0.017453292519943295, t.front_stand_deg * 0.017453292519943295};
+  uint8_t p[1 + 2 * 2], f[MAX_FRAME];
+  size_t pl = build_joints(p, rad, t.has_front ? 2 : 1);
   size_t n = make(f, T_JOINTS, p, pl);
   send_all(f, n, now);
 }

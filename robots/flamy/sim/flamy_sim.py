@@ -61,6 +61,7 @@ NOMINAL_PHONE_G = 174.0
 S_BOOT, S_IDLE, S_ARMED_WAIT, S_BALANCING, S_FALLEN, S_ESTOP, S_WHEELS_TEST, S_CALIBRATING = range(8)
 S_GETTING_UP, S_RESTING, S_LOWERING = 9, 10, 11
 STAND_STOW, STAND_DEPLOY, STAND_AUTO = 0, 1, 2
+STAND_REAR, STAND_FRONT, STAND_BOTH = 0, 1, 2      # STAND `which`
 M_IDLE, M_BALANCE, M_WHEELS_TEST, M_CALIBRATE = range(4)
 F_IMU, F_LOW_BATT, F_CMD_TIMEOUT, F_TILT, F_MOTOR, F_BROWNOUT = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 ACK_OK, ACK_REFUSED, ACK_BAD_PAYLOAD, ACK_NOT_OWNER, ACK_UNKNOWN_SKILL = 0, 1, 2, 3, 4
@@ -96,6 +97,7 @@ SIM_DEFAULTS = dict(
     motor_tau_s=0.002,         # stepper rotor following the step generator (electrical + compliance)
     stall_torque_nm=0.40,      # NEMA17 pull-out torque at low speed
     torque_zero_speed_rad_s=70.0,  # torque-speed line, floored at 30 %
+    torque_floor=0.3,          # floor of that line as a share of stall
     latency_s=0.0,             # extra sensor->step latency on top of the 5 ms loop (I2C, queueing)
     accel_noise=0.05,          # m/s^2 rms (MPU-6050 + stepper vibration)
     gyro_noise_dps=0.08,       # deg/s rms
@@ -224,12 +226,14 @@ def yaw_differential(g, cmd_w_mrad, yaw_rate_dps):
 
 class Supervisor:
     """safety::Supervisor (time in integer ms). States 9-11 + skills: protocol/PROTOCOL.md "Kickstand, get-up
-    and skills". skill_known(id) -> bool says which skills the runtime can run (ACK 4 otherwise)."""
+    and skills". skill_known(id) -> bool says which skills the runtime can run (ACK 4 otherwise).
+    front_fn() -> bool = Config.front_stand (front kickstand fitted and enabled: STAND which=front accepted)."""
 
-    def __init__(self, cfg_fn, skill_known=None):
+    def __init__(self, cfg_fn, skill_known=None, front_fn=None):
         self.cfg = cfg_fn          # callable -> dict of current params
         self.skill_known = skill_known or (lambda sid: sid in (SK_BALANCE, SK_GET_UP, SK_REST_DOWN, SK_TURN_LEFT,
                                                                   SK_TURN_RIGHT, SK_SPIN, SK_DRIVE_STRAIGHT))
+        self.front_fn = front_fn or (lambda: False)
         self.begin(0)
 
     def begin(self, now):
@@ -254,8 +258,10 @@ class Supervisor:
         self.skill_arg = 0
         self.skill_epoch = 0
         self.getup_tries = 0
-        self.stand_override = STAND_AUTO
+        self.stand_override = STAND_AUTO        # rear (STAND which 0)
         self.stand_rest_override = 0.0
+        self.front_override = STAND_AUTO        # front (STAND which 1)
+        self.front_rest_override = 0.0
         self.event = ""
         self.event_level = 1
         self.events: List[Tuple[int, str]] = []
@@ -427,21 +433,28 @@ class Supervisor:
         return False
 
     def do_stand(self, now, src, payload):
-        if len(payload) != 3:
+        if len(payload) not in (3, 4):
             return True, ACK_BAD_PAYLOAD
-        m, ang = struct.unpack("<Bh", payload)
-        if m > STAND_AUTO or not (ang == 0 or 100 <= ang <= 6000):
+        m, ang = struct.unpack("<Bh", payload[:3])
+        which = payload[3] if len(payload) == 4 else STAND_REAR
+        if m > STAND_AUTO or which > STAND_BOTH or not (ang == 0 or 100 <= ang <= 6000):
             return True, ACK_BAD_PAYLOAD
         if not self._owner_ok(now, src):
             return True, ACK_NOT_OWNER
         if self.state == S_ESTOP:
             return True, ACK_REFUSED
+        front = bool(self.front_fn())
+        if which == STAND_FRONT and not front:
+            self._ev("stand refused: no front stand")
+            return True, ACK_REFUSED
         if m == STAND_STOW and self.state in (S_RESTING, S_LOWERING, S_GETTING_UP):
             self._ev("stand stow refused: the robot is resting on it")
             return True, ACK_REFUSED
-        self.stand_override = m
-        self.stand_rest_override = ang / 100.0
-        self._ev(("stand: stow", "stand: deploy", "stand: auto")[m])
+        if which != STAND_FRONT:
+            self.stand_override, self.stand_rest_override = m, ang / 100.0
+        if which != STAND_REAR and front:
+            self.front_override, self.front_rest_override = m, ang / 100.0
+        self._ev(("front stand: " if which == STAND_FRONT else "stand: ") + ("stow", "deploy", "auto")[m])
         return True, ACK_OK
 
     def do_skill(self, now, src, payload):
@@ -746,11 +759,24 @@ class FlamySim:
             self._sdof = int(self._sj.dofadr[0])
             rng = m.jnt_range[self._sj.id]
             self._stand_max = math.degrees(float(rng[1])) if m.jnt_limited[self._sj.id] else SR.STAND_MAX_DEG
-            self.geom = self._stand_geometry()
+            self.geom = self._stand_geometry(self._sj, side=-1.0)
         else:
             self._stand_max = 0.0
             self.geom = SR.StandGeometry()
-        self.runtime = SR.SkillRuntime(self.geom, SKILLS_DIR, log=lambda t: self._log(2, t))
+        # front kickstand (optional, mirrored: front_stand_joint 0 = stowed, + = leg swings forward/down)
+        self.has_front_stand = "front_stand_joint" in jnames and "front_stand_servo" in anames
+        if self.has_front_stand:
+            self._fj = m.joint("front_stand_joint")
+            self._fa_id = m.actuator("front_stand_servo").id
+            self._fq = int(self._fj.qposadr[0])
+            frng = m.jnt_range[self._fj.id]
+            self._front_max = math.degrees(float(frng[1])) if m.jnt_limited[self._fj.id] else SR.FRONT_STAND_MAX_DEG
+            self.fgeom = self._stand_geometry(self._fj, side=1.0)
+        else:
+            self._front_max = 0.0
+            self.fgeom = self.geom.mirrored()      # unused (Obs.has_front stays False)
+        self.runtime = SR.SkillRuntime(self.geom, SKILLS_DIR, log=lambda t: self._log(2, t), front_geom=self.fgeom)
+        self.neck_deg = [0.0, 0.0]          # phone head pan / tilt estimate (params 35-37 are the command; the model is rigid)
         self._key = 0 if m.nkey > 0 else None
         self._m0 = float(m.body_mass[self._bid])
         self._ipos0 = m.body_ipos[self._bid].copy()
@@ -778,11 +804,13 @@ class FlamySim:
         out, self._logs = self._logs, []
         return out
 
-    def _stand_geometry(self) -> "SR.StandGeometry":
-        """Fit the 2-D stand model (skill_runtime.StandGeometry) to the MJCF by forward kinematics."""
+    def _stand_geometry(self, jnt, side: float = -1.0) -> "SR.StandGeometry":
+        """Fit the 2-D stand model (skill_runtime.StandGeometry) of the leg on `jnt` (stand_joint: side -1,
+        front_stand_joint: side +1) to the MJCF by forward kinematics."""
         m = self.m
         d = mujoco.MjData(m)
-        bid = self._sj.bodyid
+        bid = jnt.bodyid
+        qadr = int(jnt.qposadr[0])
         foot = None
         for i in range(m.nsite):
             if m.site_bodyid[i] == bid and "foot" in m.site(i).name:
@@ -803,7 +831,7 @@ class FlamySim:
         def foot_in_base(q):
             d.qpos[:] = 0
             d.qpos[3] = 1.0
-            d.qpos[self._sq] = q
+            d.qpos[qadr] = q
             mujoco.mj_kinematics(m, d)
             R = d.xmat[self._bid].reshape(3, 3)
             w = d.site_xpos[foot[1]] if foot[0] == "site" else d.geom_xpos[foot[1]]
@@ -813,18 +841,23 @@ class FlamySim:
         d.qpos[3] = 1.0
         mujoco.mj_kinematics(m, d)
         R = d.xmat[self._bid].reshape(3, 3)
-        piv = R.T @ (d.xanchor[self._sj.id] - d.xpos[self._bid])
+        piv = R.T @ (d.xanchor[jnt.id] - d.xpos[self._bid])
         f0, f1 = foot_in_base(0.0), foot_in_base(0.5)
         v0 = f0 - piv
         L = float(math.hypot(v0[0], v0[2]))
-        phi0 = math.atan2(-v0[0], v0[2])
+        phi0 = math.atan2(side * v0[0], v0[2])
         v1 = f1 - piv
-        phi1 = math.atan2(-v1[0], v1[2])
+        phi1 = math.atan2(side * v1[0], v1[2])
         if wrap180(math.degrees(phi1 - phi0)) < 0:
-            raise ValueError("stand_joint: positive angle must swing the leg back (PLAN §3.1)")
+            raise ValueError(f"{jnt.name}: positive angle must swing the leg {'forward' if side > 0 else 'back'} "
+                             "(PLAN §3.1)")
         wheel_r = float(m.geom_size[self._tire_geoms[0], 0])
         return SR.StandGeometry(pivot_x=float(piv[0]), pivot_z=float(piv[2]), leg=L, phi0=phi0, foot_r=foot_r,
-                                wheel_r=wheel_r)
+                                wheel_r=wheel_r, side=side)
+
+    def front_available(self) -> bool:
+        """Front kickstand fitted (model has front_stand_joint + front_stand_servo) and param front_stand_enable."""
+        return self.has_front_stand and self.p("front_stand_enable") >= 0.5
 
     # ------------------------------------------------------------------ configuration
     def set_param(self, key, value) -> float:
@@ -916,7 +949,7 @@ class FlamySim:
         self.time = 0.0
         self._tick = 0
         # firmware objects
-        self.sup = Supervisor(self._cfg)
+        self.sup = Supervisor(self._cfg, front_fn=self.front_available)
         self.ctrl = BalanceController()
         self.filt = ComplementaryFilter()
         self.cal = GyroCalibrator()
@@ -941,9 +974,11 @@ class FlamySim:
         # kickstand servo + skills
         self.sup.skill_known = self.runtime.known
         self.runtime.stop()
-        self.stand_mgr = SR.StandManager(self.geom)
+        self.stand_mgr = SR.StandManager(self.geom, self.fgeom)
         self.stand_cmd = 0.0                # deg, firmware's slewed command (= estimate on hardware)
         self._servo_pos = 0.0               # deg, servo's own internal position (speed-limited)
+        self.front_cmd = 0.0                # deg, front stand command
+        self._front_servo_pos = 0.0
         self._run_req = (SK_NONE, 0)
         self.phase = SR.PH_NONE
         self.thrust = [0.0, 0.0]
@@ -955,6 +990,9 @@ class FlamySim:
         self._ev_seen = 0
         if self.has_stand:
             d.qpos[self._sq] = 0.0
+        if self.has_front_stand:
+            d.qpos[self._fq] = 0.0
+        if self.has_stand or self.has_front_stand:
             mujoco.mj_forward(m, d)
 
     # ------------------------------------------------------------------ helpers
@@ -1075,10 +1113,11 @@ class FlamySim:
             except Exception:
                 self.viewer = None
 
-    def _physics_step(self, h):
-        m, d = self.m, self.d
-        while self._lat and self._lat[0][0] <= self.time + 1e-9:
-            self._gen_target = self._lat.popleft()[1]
+    # The two motor-model steps are separate methods so a robot on the same firmware but other motors can swap the
+    # plant (robots/flamy_dc/sim/flamy_dc_sim.py: DC gear motors driven by duty, with gear backlash).
+    def _wheel_motors(self, h):
+        """Wheel actuation for one physics step: step generator -> rotor speed -> velocity-servo command."""
+        d = self.d
         if self._motor_on:
             # step generator: setSpeedInMilliHz + ramp at STEPPER_TRACK_ACCEL, stop below min speed
             spr, dia = self.p("steps_per_rev"), self.p("wheel_diameter_mm")
@@ -1094,15 +1133,30 @@ class FlamySim:
             a = min(1.0, h / max(self.sim_cfg["motor_tau_s"], 1e-4))
             self._ctrl += (self._gen / r_mm - self._ctrl) * a
         d.ctrl[self._la], d.ctrl[self._ra] = self._ctrl
+
+    def _wheel_torque_limits(self):
+        """Stepper pull-out torque falling with speed (the velocity servos' force range)."""
+        m, d = self.m, self.d
+        T0, wz = self.sim_cfg["stall_torque_nm"], self.sim_cfg["torque_zero_speed_rad_s"]
+        for act, jnt in ((self._la, self._lw), (self._ra, self._rw)):
+            om = abs(float(d.qvel[jnt.dofadr[0]]))
+            T = T0 * max(self.sim_cfg["torque_floor"], 1.0 - om / wz)
+            m.actuator_forcerange[act] = (-T, T)
+
+    def _physics_step(self, h):
+        m, d = self.m, self.d
+        while self._lat and self._lat[0][0] <= self.time + 1e-9:
+            self._gen_target = self._lat.popleft()[1]
+        self._wheel_motors(h)
         if self.has_stand:   # hobby servo: tracks (command + horn trim) at its own speed
             tgt = clampf(self.stand_cmd + self.p("stand_trim_deg"), 0.0, self._stand_max)
             self._servo_pos = approach(self._servo_pos, tgt, self.sim_cfg["servo_speed_dps"] * h)
             d.ctrl[self._sa_id] = math.radians(self._servo_pos)
-        T0, wz = self.sim_cfg["stall_torque_nm"], self.sim_cfg["torque_zero_speed_rad_s"]
-        for act, jnt in ((self._la, self._lw), (self._ra, self._rw)):
-            om = abs(float(d.qvel[jnt.dofadr[0]]))
-            T = T0 * max(0.3, 1.0 - om / wz)
-            m.actuator_forcerange[act] = (-T, T)
+        if self.has_front_stand:   # second servo, own horn trim (param 34)
+            tgt = clampf(self.front_cmd + self.p("front_stand_trim_deg"), 0.0, self._front_max)
+            self._front_servo_pos = approach(self._front_servo_pos, tgt, self.sim_cfg["servo_speed_dps"] * h)
+            d.ctrl[self._fa_id] = math.radians(self._front_servo_pos)
+        self._wheel_torque_limits()
         d.xfrc_applied[self._bid] = 0
         if self.time < self._push_until:     # horizontal shove at the body CoM (xfrc acts at xipos)
             R = d.xmat[self._bid].reshape(3, 3)
@@ -1238,6 +1292,15 @@ class FlamySim:
                 rate = SR.STAND_FAST_DPS if state == S_ESTOP else cfg["stand_speed_dps"]
             tgt = clampf(tgt, 0.0, min(self._stand_max, SR.STAND_MAX_DEG))
             self.stand_cmd = approach(self.stand_cmd, tgt, rate * dt)
+        if self.has_front_stand:   # front kickstand (stowed when front_stand_enable = 0)
+            if obs.has_front and act is not None and act.front is not None:
+                tgt, rate = act.front, (act.front_rate or cfg["stand_speed_dps"])
+            else:
+                tgt = self.stand_mgr.front_target(state, self.sup.front_override, self.sup.front_rest_override, obs,
+                                                  self.front_cmd)
+                rate = SR.STAND_FAST_DPS if state == S_ESTOP else cfg["stand_speed_dps"]
+            tgt = clampf(tgt, 0.0, min(self._front_max, SR.STAND_MAX_DEG))
+            self.front_cmd = approach(self.front_cmd, tgt, rate * dt)
         # supervisor events -> LOG frames
         for lvl, text in self.sup.events:
             self._log(lvl, text)
@@ -1253,17 +1316,27 @@ class FlamySim:
         self.x += ds * math.cos(hd)
         self.y += ds * math.sin(hd)
         self.v_left, self.v_right = vl_meas, vr_meas
+        # neck (control.cpp 4c): follow params 35-37; head straight while down or on the way down / up
+        tuck = self.sup.state in (S_FALLEN, S_ESTOP, S_GETTING_UP, S_LOWERING)
+        nrate = (600.0 if tuck else cfg["neck_speed_dps"]) * dt
+        self.neck_deg[0] = approach(self.neck_deg[0], 0.0 if tuck else cfg["neck_pan_deg"], nrate)
+        self.neck_deg[1] = approach(self.neck_deg[1], 0.0 if tuck else cfg["neck_tilt_deg"], nrate)
 
     def stand_deg(self) -> float:
         """Measured stand joint angle (deg, 0 = stowed); the firmware reports its slewed command instead."""
         return math.degrees(float(self.d.qpos[self._sq])) if self.has_stand else 0.0
+
+    def front_stand_deg(self) -> float:
+        """Measured front stand joint angle (deg, 0 = stowed); 0 on a model without the front stand."""
+        return math.degrees(float(self.d.qpos[self._fq])) if self.has_front_stand else 0.0
 
     def _obs(self, cfg, a_g, dt) -> "SR.Obs":
         return SR.Obs(pitch=self.pitch, pitch_rate=self.pitch_rate, yaw_rate=self.yaw_rate,
                       v_wheel=0.5 * float(self._gen[0] + self._gen[1]), stand=self.stand_deg(),
                       stand_cmd=self.stand_cmd, rest_deg=cfg["stand_rest_deg"], pitch_trim=cfg["pitch_trim_deg"],
                       fall_angle=cfg["fall_angle_deg"], stand_speed=cfg["stand_speed_dps"], accel_x=float(a_g[0]),
-                      accel_z=float(a_g[2]), dt=dt)
+                      accel_z=float(a_g[2]), dt=dt, has_front=self.front_available(), front=self.front_stand_deg(),
+                      front_cmd=self.front_cmd, front_rest_deg=cfg["front_rest_deg"])
 
     def _enable_and_set(self, vl, vr):
         if not self._motor_on:
@@ -1294,30 +1367,45 @@ class FlamySim:
         return P.Actuators(t_ms=self._now_ms() & 0xFFFFFFFF, thrust_l=self.thrust[0], thrust_r=self.thrust[1],
                            duty_l=self.duty[0], duty_r=self.duty[1], stand_deg=self.stand_deg(),
                            stand_cmd_deg=self.stand_cmd, phase=self.phase, skill_id=rt.active_id,
-                           skill_t_ms=min(65535, int(rt.t * 1000)))
+                           skill_t_ms=min(65535, int(rt.t * 1000)),
+                           front_stand_deg=self.front_stand_deg() if self.has_front_stand else None,
+                           front_stand_cmd_deg=self.front_cmd if self.has_front_stand else None)
 
     def joints(self) -> List[float]:
-        """Manifest `joints: [stand_joint]` (rad, 0 = stowed); [] on a model without the stand."""
+        """Manifest `joints: [stand_joint, front_stand_joint]` (rad, 0 = stowed): [stand] on a model with the rear
+        stand only, [] on a model without stands."""
+        if self.has_front_stand:
+            rear = float(self.d.qpos[self._sq]) if self.has_stand else 0.0
+            return [rear, float(self.d.qpos[self._fq])]
         return [float(self.d.qpos[self._sq])] if self.has_stand else []
 
     def skills(self) -> List[dict]:
         return self.runtime.listing()
 
-    def place_resting(self, rest_deg: Optional[float] = None) -> None:
-        """Test/scenario helper: put the robot on its deployed stand (motors off, IDLE-lying)."""
-        if not self.has_stand:
-            raise RuntimeError("model has no stand_joint")
-        rest = self.p("stand_rest_deg") if rest_deg is None else rest_deg
-        pitch = SR.rest_pitch_deg(rest)
-        q = self.geom.q_touch_deg(pitch)
+    def place_resting(self, rest_deg: Optional[float] = None, front: bool = False) -> None:
+        """Test/scenario helper: put the robot on its deployed stand (motors off, RESTING). front=True: leaning
+        forward on the front stand at front_rest_deg."""
+        if not (self.has_front_stand if front else self.has_stand):
+            raise RuntimeError("model has no front_stand_joint" if front else "model has no stand_joint")
+        if front:
+            rest = self.p("front_rest_deg") if rest_deg is None else rest_deg
+            pitch = SR.front_rest_pitch_deg(rest)
+            q = self.fgeom.q_touch_deg(pitch)
+        else:
+            rest = self.p("stand_rest_deg") if rest_deg is None else rest_deg
+            pitch = SR.rest_pitch_deg(rest)
+            q = self.geom.q_touch_deg(pitch)
         d = self.d
         th = math.radians(pitch)
         d.qpos[3:7] = [math.cos(th / 2), 0, math.sin(th / 2), 0]
         d.qpos[2] = self.geom.wheel_r + 0.001
-        d.qpos[self._sq] = math.radians(q)
+        d.qpos[self._fq if front else self._sq] = math.radians(q)
         d.qvel[:] = 0
         mujoco.mj_forward(self.m, d)
-        self.stand_cmd = self._servo_pos = q
+        if front:
+            self.front_cmd = self._front_servo_pos = q
+        else:
+            self.stand_cmd = self._servo_pos = q
         self._held = False
         self.filt.pitch, self.filt.initialised = pitch, True
         self.pitch = pitch

@@ -66,6 +66,9 @@ bool Tuning::set(const char* name, float value) {
       {"DRIVE_SPEED", &Tuning::DRIVE_SPEED},
       {"DRIVE_GAIN", &Tuning::DRIVE_GAIN},
       {"STAND_MAX_DEG", &Tuning::STAND_MAX_DEG},
+      {"FRONT_STAND_MAX_DEG", &Tuning::FRONT_STAND_MAX_DEG},
+      {"FRONT_HANDOVER_DEG", &Tuning::FRONT_HANDOVER_DEG},
+      {"FRONT_STALL_SWING", &Tuning::FRONT_STALL_SWING},
   };
   for (const Entry& e : kTable) {
     if (strcmp(e.name, name) == 0) {
@@ -79,25 +82,36 @@ bool Tuning::set(const char* name, float value) {
 // ---------------------------------------------------------------- geometry
 float StandGeometry::foot_height(float q_rad, float pitch_rad) const {
   const float phi = phi0 + q_rad;
-  const float fx = pivot_x - leg * sinf(phi), fz = pivot_z + leg * cosf(phi);
+  const float fx = pivot_x + side * leg * sinf(phi), fz = pivot_z + leg * cosf(phi);
   return wheel_r - fx * sinf(pitch_rad) + fz * cosf(pitch_rad) - foot_r;
 }
 
+// foot on the floor: leg * cos(phi + side * p) = c * leg  ->  phi = -side * p + acos(c)
 float StandGeometry::q_touch_deg(float pitch_deg) const {
   const float p = pitch_deg * DEG;
   float c = (foot_r - wheel_r + pivot_x * sinf(p) - pivot_z * cosf(p)) / leg;
   c = clampf(c, -1.0f, 1.0f);
-  const float q = p + acosf(c) - phi0;
+  const float q = -side * p + acosf(c) - phi0;
   return clampf(q * RAD, 0.0f, STAND_MAX_DEG);
 }
 
+StandGeometry StandGeometry::mirrored() const {
+  StandGeometry g = *this;
+  g.pivot_x = -pivot_x;
+  g.side = -side;
+  return g;
+}
+
 float rest_pitch_deg(float rest_deg) { return -(90.0f - clampf(rest_deg, 1.0f, 60.0f)); }
+float front_rest_pitch_deg(float rest_deg) { return 90.0f - clampf(rest_deg, FRONT_REST_MIN_DEG, 60.0f); }
 
 // ---------------------------------------------------------------- get_up
 void GetUp::start(const Obs& o) {
   phase_ = PH_DETECT;
   still_t_ = phase_t_ = ok_t_ = stall_t_ = 0;
   face_down_ = o.pitch - o.pitch_trim > o.fall_angle * 0.5f;
+  front_ = face_down_ && o.has_front && fgeom != nullptr;
+  thrown_ = false;
 }
 
 Action GetUp::step(const Obs& o) {
@@ -113,12 +127,39 @@ Action GetUp::step(const Obs& o) {
     a.wheels = W_OFF;
     a.has_stand = true;
     a.stand = face_down_ ? 0.0f : maxf(o.stand_cmd, geom->q_touch_deg(minf(o.pitch, 0.0f)));
+    if (front_) {  // front leg down to the floor at the current lean (props the nose, no lift yet)
+      a.has_front = true;
+      a.front = maxf(o.front_cmd, fgeom->q_touch_deg(maxf(o.pitch, 0.0f)));
+    }
     still_t_ = fabsf(o.pitch_rate) < k.GETUP_SETTLE_RATE_DPS ? still_t_ + o.dt : 0.0f;
     if (fabsf(tilt) < k.GETUP_HANDOVER_DEG) {
       go(PH_BALANCE);
       a.reset_balance = true;
     } else if (still_t_ >= k.GETUP_SETTLE_S || phase_t_ > k.GETUP_SETTLE_MAX_S) {
-      go(face_down_ ? PH_SWING_UP : PH_STAND_PUSH);
+      go(front_ || !face_down_ ? PH_STAND_PUSH : PH_SWING_UP);
+      if (phase_ == PH_SWING_UP) thrown_ = true;
+    }
+  } else if (phase_ == PH_STAND_PUSH && front_) {  // face down: the front leg levers the body back up
+    a.wheels = W_OFF;
+    a.has_stand = true;
+    a.stand = 0;
+    a.has_front = true;
+    a.front = k.FRONT_STAND_MAX_DEG;
+    if (tilt < k.FRONT_HANDOVER_DEG) {
+      go(PH_BALANCE);
+      a.reset_balance = true;
+    } else if (o.front >= k.FRONT_STAND_MAX_DEG - 3.0f) {
+      stall_t_ += o.dt;
+      if (stall_t_ > k.GETUP_PUSH_STALL_S) {
+        if (k.FRONT_STALL_SWING > 0.5f && tilt < k.SWING_MAX_DEG) {  // wheels on the floor: finish with the throw
+          go(PH_SWING_UP);
+          thrown_ = true;
+        } else {
+          a.status = FAILED;
+        }
+      }
+    } else {
+      stall_t_ = 0;
     }
   } else if (phase_ == PH_STAND_PUSH) {
     a.wheels = W_OFF;
@@ -139,6 +180,11 @@ Action GetUp::step(const Obs& o) {
     a.wheels = W_ACCEL;
     a.accel = k.SWING_ACCEL;
     a.speed_limit = k.SWING_SPEED_LIMIT;
+    if (front_) {  // fold the front leg away while the wheels throw the body up
+      a.has_front = true;
+      a.front = 0;
+      a.front_rate = k.STAND_FAST_DPS;
+    }
     if (tilt > k.SWING_MAX_DEG) {
       a.wheels = W_OFF;
       a.accel = 0;
@@ -152,13 +198,18 @@ Action GetUp::step(const Obs& o) {
   }
   if (phase_ == PH_BALANCE) {
     a.wheels = W_BALANCE;
-    a.speed_limit = face_down_ ? k.SWING_BALANCE_SPEED_LIMIT : 0.0f;  // the throw hands over at speed
+    a.speed_limit = thrown_ ? k.SWING_BALANCE_SPEED_LIMIT : 0.0f;  // the throw hands over at speed
     a.has_stand = true;
     a.stand = 0;
     a.stand_rate = k.STAND_FAST_DPS;
+    if (o.has_front) {
+      a.has_front = true;
+      a.front = 0;
+      a.front_rate = k.STAND_FAST_DPS;
+    }
     if (fabsf(tilt) > o.fall_angle && phase_t_ > 0.05f) a.status = FAILED;
     const bool ok = fabsf(tilt) < k.GETUP_OK_DEG && fabsf(o.pitch_rate) < k.GETUP_OK_RATE_DPS &&
-                    o.stand < k.GETUP_STOWED_DEG;
+                    o.stand < k.GETUP_STOWED_DEG && (!o.has_front || o.front < k.GETUP_STOWED_DEG);
     ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
     if (ok_t_ >= k.GETUP_OK_S) a.status = DONE;
   }
@@ -219,6 +270,7 @@ Action RestDown::step(const Obs& o) {
 void Catch::start(const Obs& o) {
   ok_t_ = 0;
   back_ = o.pitch < 0;
+  front_ = !back_ && o.has_front && fgeom != nullptr;
 }
 
 Action Catch::step(const Obs& o) {
@@ -238,9 +290,28 @@ Action Catch::step(const Obs& o) {
     a.stand = q_target;
     a.stand_rate = k.CATCH_SLOW_DPS;
   }
-  a.wheels = (o.t < k.CATCH_HOLD_S && back_) ? W_HOLD : W_OFF;
+  float ftarget = 0;
+  if (front_) {  // forward fall: the front stand catches it, mirrored (fast to the alpha-45 angle, then slowly)
+    ftarget = front_rest_pitch_deg(o.front_rest_deg);
+    const float qf = fgeom->q_touch_deg(ftarget);
+    const float qf_cap = minf(qf, fgeom->q_touch_deg(front_rest_pitch_deg(k.CATCH_FAST_MAX_ALPHA)));
+    a.has_front = true;
+    if (o.front_cmd < qf_cap - 0.5f) {
+      a.front = qf_cap;
+      a.front_rate = k.STAND_FAST_DPS;
+    } else {
+      a.front = qf;
+      a.front_rate = k.CATCH_SLOW_DPS;
+    }
+  } else if (o.has_front) {  // backward (or no front catch): the front leg stays folded
+    a.has_front = true;
+    a.front = 0;
+    a.front_rate = k.STAND_FAST_DPS;
+  }
+  a.wheels = (o.t < k.CATCH_HOLD_S && (back_ || front_)) ? W_HOLD : W_OFF;
   if (o.t > k.CATCH_HOLD_S) a.phase = PH_SETTLE;
-  const bool on_stand = o.pitch < 0 && fabsf(o.pitch - target) < k.CATCH_OK_DEG;
+  const bool on_stand = (o.pitch < 0 && fabsf(o.pitch - target) < k.CATCH_OK_DEG) ||
+                        (front_ && o.pitch > 0 && fabsf(o.pitch - ftarget) < k.CATCH_OK_DEG);
   const bool still = fabsf(o.pitch_rate) < k.REST_OK_RATE_DPS;
   ok_t_ = (still && o.t > 0.2f) ? ok_t_ + o.dt : 0.0f;
   if (ok_t_ >= k.REST_OK_S) a.status = on_stand ? DONE : FAILED;
@@ -429,7 +500,7 @@ Action PolicySkill::step(const Obs& o) {
   a.phase = fabsf(tilt) > 15 ? PH_STAND_PUSH : PH_BALANCE;
   if (id == SK_GET_UP) {
     const bool ok = fabsf(tilt) < GETUP_OK_DEG && fabsf(o.pitch_rate) < GETUP_OK_RATE_DPS &&
-                    o.stand < GETUP_STOWED_DEG;
+                    o.stand < GETUP_STOWED_DEG && (!o.has_front || o.front < GETUP_STOWED_DEG);
     ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
     if (ok_t_ >= GETUP_OK_S) a.status = DONE;
   } else if (id == SK_REST_DOWN) {
@@ -446,13 +517,15 @@ Action PolicySkill::step(const Obs& o) {
 }
 
 // ---------------------------------------------------------------- runtime
-void Runtime::begin(const StandGeometry& g, const Policy* const* policies, size_t n) {
+void Runtime::begin(const StandGeometry& g, const Policy* const* policies, size_t n, const StandGeometry* front) {
   geom_ = g;
+  fgeom_ = front ? *front : g.mirrored();
   Skill* all[] = {&get_up_, &rest_down_, &catch_, &turn_left_, &turn_right_, &spin_, &drive_};
   const uint8_t ids[] = {SK_GET_UP, SK_REST_DOWN, SK_CATCH, SK_TURN_LEFT, SK_TURN_RIGHT, SK_SPIN,
                          SK_DRIVE_STRAIGHT};
   for (int i = 0; i < 7; ++i) {
     all[i]->geom = &geom_;
+    all[i]->fgeom = &fgeom_;
     all[i]->id = ids[i];
   }
   for (int i = 0; i < 7; ++i) all[i]->k = Tuning();
@@ -469,6 +542,7 @@ void Runtime::begin(const StandGeometry& g, const Policy* const* policies, size_
       continue;
     }
     pkg_[n_pkg_].geom = &geom_;
+    pkg_[n_pkg_].fgeom = &fgeom_;
     pkg_[n_pkg_].bind(policies[i]);
     ++n_pkg_;
   }
@@ -539,7 +613,15 @@ float StandManager::target(uint8_t state, uint8_t override_mode, float override_
                            float prev) {
   const float rest = override_rest > 0 ? override_rest : o.rest_deg;
   const float q_rest = geom_->q_touch_deg(rest_pitch_deg(rest));
-  if (state == ST_ESTOP) return prev > q_rest ? prev : q_rest;
+  const float tilt = o.pitch - o.pitch_trim;
+  if (state == ST_ESTOP) {
+    if (o.has_front && tilt > o.fall_angle) return prev;  // face down: the front stand props it, rear stays out
+    return prev > q_rest ? prev : q_rest;
+  }
+  if (state == ST_RESTING && o.has_front && o.pitch > 0) {  // resting on the front stand
+    trim_ = 0;
+    return 0;
+  }
   if (state == ST_RESTING) {
     const float err = rest_pitch_deg(rest) - o.pitch;
     if (fabsf(err) > 1.0f)
@@ -552,6 +634,41 @@ float StandManager::target(uint8_t state, uint8_t override_mode, float override_
   if (override_mode == 1) return q_rest;
   if (state == ST_FALLEN) return q_rest;  // on its back: prop / stay out
   if (state == ST_IDLE) return o.pitch - o.pitch_trim < -o.fall_angle ? q_rest : prev;
+  if (state == ST_ARMED_WAIT || state == ST_BALANCING || state == ST_WHEELS_TEST) return 0;
+  return prev;
+}
+
+// Mirror of target() for the front leg: deployed is the safe state face down (it props the nose and keeps the
+// phone off the floor), stowed while balancing, out of the way when lying on the back.
+float StandManager::front_target(uint8_t state, uint8_t override_mode, float override_rest, const Obs& o,
+                                 float prev) {
+  if (!fgeom_ || !o.has_front) {
+    ftrim_ = 0;
+    return 0;
+  }
+  const float rest = override_rest > 0 ? override_rest : o.front_rest_deg;
+  const float fp = front_rest_pitch_deg(rest);
+  const float q_rest = fgeom_->q_touch_deg(fp);
+  const float tilt = o.pitch - o.pitch_trim;
+  if (state == ST_ESTOP) {
+    if (tilt < -o.fall_angle) return prev;  // on its back: the rear stand props it
+    return prev > q_rest ? prev : q_rest;
+  }
+  if (state == ST_RESTING) {
+    if (o.pitch <= 0) {  // resting on the rear stand
+      ftrim_ = 0;
+      return 0;
+    }
+    const float err = o.pitch - fp;  // nose too low -> push further out
+    if (fabsf(err) > 1.0f)
+      ftrim_ = clampf(ftrim_ + RESTING_TRIM_DPS * err * o.dt, -RESTING_TRIM_MAX_DEG, RESTING_TRIM_MAX_DEG);
+    return clampf(q_rest + ftrim_, 0.0f, STAND_MAX_DEG);
+  }
+  ftrim_ = 0;
+  if (tilt < -o.fall_angle) return 0;  // on its back: the front leg would lever the rear down
+  if (override_mode == 0) return 0;
+  if (override_mode == 1) return q_rest;
+  if ((state == ST_FALLEN || state == ST_IDLE) && tilt > o.fall_angle) return q_rest;  // face down: prop the nose
   if (state == ST_ARMED_WAIT || state == ST_BALANCING || state == ST_WHEELS_TEST) return 0;
   return prev;
 }

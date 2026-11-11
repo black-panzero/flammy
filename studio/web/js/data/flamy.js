@@ -35,6 +35,10 @@ export const PARAMS = [
   [29, 'stand_speed_dps', 180, 10, 600, '°/s', 'stand', 'Stand servo speed', 5],
   [30, 'getup_max_tries', 3, 1, 10, '', 'stand', 'Get-up tries', 1],
   [31, 'stand_trim_deg', 0, -10, 10, '°', 'stand', 'Stand trim', 0.1],
+  // front kickstand (PROTOCOL.md params 32-34)
+  [32, 'front_stand_enable', 1, 0, 1, '', 'stand', 'Front stand fitted', 1],
+  [33, 'front_rest_deg', 50, 30, 60, '°', 'stand', 'Front rest angle (from ground)', 1],
+  [34, 'front_stand_trim_deg', 0, -20, 20, '°', 'stand', 'Front stand trim', 0.1],
 ].map(([id, name, def, min, max, unit, group, label, step]) => ({ id, name, default: def, min, max, unit, group, label, step }));
 
 export const PARAM_BY_NAME = Object.fromEntries(PARAMS.map(p => [p.name, p]));

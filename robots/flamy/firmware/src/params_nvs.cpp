@@ -19,7 +19,7 @@ int params_load(params::Store& s) {
       const params::Def& d = params::TABLE[i];
       key(k, d.id);
       if (p.isKey(k)) {
-        s.set(d.id, p.getFloat(k, d.def));
+        s.set(d.id, p.getFloat(k, params::default_of(d)));
         ++n;
       }
     }

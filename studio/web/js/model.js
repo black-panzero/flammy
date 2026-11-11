@@ -56,6 +56,8 @@ export function normAct(m) {
   const sid = num(m.skill_id) ?? (typeof m.skill === 'string' ? SKILL_IDS[m.skill] ?? null : num(m.skill));
   return { t_ms: num(m.t_ms), thrust_l: th('thrust_l'), thrust_r: th('thrust_r'), duty_l: du('duty_l'), duty_r: du('duty_r'),
     stand: st('stand_deg', 'stand_cdeg'), stand_cmd: st('stand_cmd_deg', 'stand_cmd_cdeg'), phase: Number(phase) || 0,
+    // front kickstand: null on robots without one (20-byte ACTUATORS)
+    front: st('front_stand_deg', 'front_stand_cdeg'), front_cmd: st('front_stand_cmd_deg', 'front_stand_cmd_cdeg'),
     skill_id: sid || 0, skill: (typeof m.skill === 'string' ? m.skill : SKILL_NAMES[sid]) || null, skill_t_ms: num(m.skill_t_ms) };
 }
 
@@ -243,6 +245,9 @@ export function handle(msg) {
       imu.actT.push(now()); imu.thrustL.push(v.thrust_l ?? NaN); imu.thrustR.push(v.thrust_r ?? NaN);
       imu.act = v; imu.actVersion++;
       recOnPhase(v.phase);
+      // which stand pushed during this get-up (the strip labels the push "Front push" for a face-down get-up)
+      if (recovery.cur?.kind === 'getup' && v.phase === 2 && !recovery.cur.side)
+        recovery.cur.side = (v.front_cmd ?? 0) > (v.stand_cmd ?? 0) + 1 ? 'front' : 'rear';
       if (!store.get('hasAct')) store.set('hasAct', true);
       break;
     }

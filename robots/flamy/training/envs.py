@@ -331,7 +331,7 @@ class FlamyEnv:
             return lambda: None
         kind = policy.get("type")
         if kind == "package":
-            sk = SR.PackageSkill(self.sim.geom, policy["meta"], policy["pj"])
+            sk = SR.PackageSkill(self.sim.geom, policy["meta"], policy["pj"], self.sim.fgeom)
             self.sim.runtime.packages[sk.skill_id] = sk
             return lambda: self.sim.runtime.packages.pop(sk.skill_id, None)
         if kind == "overrides":

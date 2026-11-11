@@ -1,0 +1,116 @@
+# Flamy 1 — the TT DC gear-motor Flamy (shared by CAD, URDF/MJCF, firmware, Studio, iOS).
+# Same head, kickstand and protocol as Flamy 2 (robots/flamy, NEMA17 steppers); different motors, driver,
+# battery, wheels, signals and firmware build.  CAD: robots/flamy/cad/build_flamy.py with FLAMY_DRIVE=tt.
+# `physical` + `mass_properties` are rewritten by  FLAMY_DRIVE=tt python3 robots/flamy/cad/export_models.py
+id: flamy_dc
+name: Flamy 1 · TT DC
+kind: two_wheel_balancer
+version: 0.1.0
+drive:
+  interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot
+  max_speed_m_s: 0.35           # no-load wheel speed is 0.85 m/s on 2S; the rest is balance headroom (sim: 0.4 m/s holds)
+  max_turn_rad_s: 2.5
+capabilities: [drive, balance, imu, battery, phone_brain, camera_via_phone, speech_via_phone, face_display]
+
+physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy.py)
+  wheel_diameter: 66
+  wheel_width: 26.5
+  track: 155.5                    # wheel centre to centre
+  body_width: 126               # outside of the motor side plates
+  body_depth: 76
+  height_to_phone_top: 314       # floor -> phone top
+  phone_mount_height: 208       # axle -> phone centre, neck at its neutral pose
+  phone_slide_x: 16.3              # phone centre ahead of the axle; neck base slots trim +-6
+  neck_pan_deg: [-90, 90]          # MG90S in the neck base, + = look left
+  neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
+  phone_clamp_width: [58, 92]      # screw clamp jaw range; roll knob: portrait / landscape
+  axle_height: 33                # = wheel radius
+  ground_clearance: 19
+  stand_pivot: [-33, 40]         # x, z from the axle: servo axis of the rear kickstand
+  stand_leg_length: 130          # pivot -> foot pad centre
+  stand_max_deg: 135             # joint range 0 (stowed) .. max
+  stand_rest_min_deg: 11.7        # body-to-ground angle lying on the stowed leg
+  bumper_forward_rest_deg: 41.0  # forward lean at which the bumper nose + tires rest
+
+mass_properties:                # SI, generated from CAD by robots/flamy/cad/export_models.py
+  source: robots/flamy_dc/cad/mass_properties.json
+  total_mass_kg: 0.9548
+  com_from_axle_m: [-0.0005, 0.0002, 0.0947]
+  base_link:   {mass_kg: 0.8523, com_m: [0.0012, 0.0001, 0.1024], ixx: 7.9364e-03, iyy: 7.7444e-03, izz: 1.2651e-03}
+  wheel:       {mass_kg: 0.0360, iyy_with_rotor: 1.8600e-04, ixx: 9.4783e-05}
+  stand:       {mass_kg: 0.0305, com_m: [-0.0161, 0.0027, 0.0629], iyy: 8.2621e-05, pivot_m: [-0.0330, 0.0000, 0.0400]}
+  stand_rest_map_deg: [[1, 0.0], [2, 0.0], [5, 0.0], [10, 0.0], [15, 4.55], [20, 11.39], [30, 25.27], [40, 39.29], [45, 46.33], [50, 53.38], [60, 67.41], [70, 81.29], [80, 94.89], [85, 101.55]]   # [alpha, q]: stand angle for a rest angle
+  pitch_inertia_about_axle_kg_m2: 1.6679e-02
+  equivalent_pendulum_length_m: 0.1911
+  measured: null                # fill in from the knife-edge test (docs/ASSEMBLY.md)
+
+components:                     # mass in grams, used for inertia
+  motors:      {type: "TT DC gear motor 1:48, 3-6 V (yellow, 22.3 x 18.7 x 64.4 mm)", count: 2, mass: 30.6, stall_torque_nm_6v: 0.078,
+                no_load_rpm_6v: 200, no_load_current_a: 0.16, stall_current_a_6v: 1.5, shaft: "5.5 mm double-D, 3.7 mm flats"}
+  drivers:     {type: "DRV8833 dual H-bridge breakout (or TB6612FNG)", count: 1, signals: "IN1/IN2 PWM per motor, 20 kHz, + nSLEEP/STBY enable",
+                note: "1.5 A per channel = the TT stall current; firmware caps the duty at 6 V / Vbat"}
+  encoders:    {type: "none (speed estimated from the command)", optional: "quadrature encoders on the pins in firmware.boards.*.enc_*, build with -DDC_USE_ENCODERS=1"}
+  imu:         {type: MPU-6050 (GY-521), i2c_addr: 0x68, mount: "on the bridge over the battery, 14 mm above the axle plane, x forward, z up"}
+  mcu:         {type: "ESP32 DevKit V1 (WROOM-32) | ESP32-S3-DevKitC-1 N16R8", mass: 10}
+  battery:     {type: "2S Li-ion: 2 x 18650 in a 77 x 41 x 21 mm holder, 7.4 V", mass: 104}
+  regulator:   {type: "LM2596/MP1584 buck 7.4V->5V 3A", mass: 12}
+  phone:       {type: "iPhone 13", dims_mm: [146.7, 71.5, 7.65], mass: 174}
+  phone_clamp: {type: "screw clamp, jaws 58-92 mm, phones up to 12.5 mm thick; roll knob with 4 detents (portrait / landscape)", mass: 60}
+  neck_servos: {type: "MG90S metal-gear micro servo (pan in the neck base, tilt on the fork)", count: 2, mass: 13.4, supply_v: 6.0,
+                stall_torque_nm: 0.216, pan_deg: [-90, 90], tilt_deg: [-30, 60], tilt_static_load_nm: 0.062,
+                pins: {esp32: {pan: 14, tilt: 4}, esp32s3: {pan: 16, tilt: 17}},
+                note: "commanded by params neck_pan_deg / neck_tilt_deg / neck_speed_dps (Tune page, phone); head goes straight when the robot is down. The sim model is rigid"}
+  stand_servo: {type: "DS3218MG 20 kg.cm metal-gear servo, 180 deg (PWM 500-2500 us)", mass: 60, supply_v: 6.0,
+                stall_torque_nm: 1.96, no_load_speed_dps: 400, horn_offset_deg: 20,
+                pins: {esp32: {pwm: 13, fb_adc: 35}, esp32s3: {pwm: 14, fb_adc: 2}},
+                note: "rear kickstand, 130 mm leg, servo hangs under the electronics deck; get-up and gentle backward falls pass in the sim (docs/BRINGUP.md)"}
+  servo_regulator: {type: "6.0 V >= 4 A step-down (XL4015 module / Pololu D24V50F6)", mass: 12, note: "stand + neck servos; drops out below ~6.6 V battery"}
+  stand_leg:   {type: "PETG leg, 130 mm (2 arms + brace + foot bar) + TPU 85A foot pad + 25T Al horn", mass: 30}
+  bumper:      {type: "PETG struts + bar, TPU 95A nose sleeve; PETG phone guard (on the tilt block) + TPU sleeve", mass: 42}
+  wheels:      {type: "65 mm TT wheel (rubber tyre on a plastic rim, double-D hub)", mass: 36}
+
+param_defaults: params/flamy_dc_defaults.json   # this robot's defaults on top of the shared FWP1 table (also built into its firmware)
+
+joints: [stand_joint]           # relayed as JOINTS (<= 20 Hz); 0 = stowed, + = leg swings back/down (rad)
+
+firmware:                       # signals of the DC build (no STEP/DIR): two PWM inputs per motor + one enable
+  boards:
+    esp32:    {pio_env: flamy_dc_esp32dev, i2c_sda: 21, i2c_scl: 22, l_in1: 25, l_in2: 26, r_in1: 32, r_in2: 33, en: 27, vbat_adc: 34, led: 2,  stand: 13, neck_pan: 14, neck_tilt: 4, enc_la: 18, enc_lb: 19, enc_ra: 16, enc_rb: 17, note: "enc_* unused unless built with encoders"}
+    esp32s3:  {pio_env: flamy_dc_esp32s3,  i2c_sda: 8,  i2c_scl: 9,  l_in1: 4,  l_in2: 5,  r_in1: 6,  r_in2: 7,  en: 15, vbat_adc: 1,  led: 48, stand: 14, neck_pan: 16, neck_tilt: 17, enc_la: 10, enc_lb: 11, enc_ra: 12, enc_rb: 13, note: "enc_* unused unless built with encoders"}
+  vbat_divider: {r_top_k: 30, r_bottom_k: 10}   # ratio 4.0, 8.4 V -> 2.1 V
+  control_hz: 200
+  build_flags: {FLAMY_MOTOR_DC: 1, FLAMY_ROBOT_DC: 1}   # profile: no encoders, 853 mm/s at full duty, TT defaults, 81 mm stand leg, no Flamy 2 skill packages
+
+sim:                            # robot package files (paths relative to robots/flamy_dc/)
+  file: sim/flamy_dc_sim.py
+  class: FlamyDcSim
+  mjcf: mjcf/scene.xml
+
+workspace:
+  accent_glyph: balancer
+  live:
+    instrument: ui/instrument.js          # pitch instrument
+    controls: [drive, mode]
+  setup:
+    - {id: print,     title: Print and assemble the body,   doc: docs/ASSEMBLY.md}
+    - {id: wire,      title: Wire ESP32, DRV8833 and MPU-6050, doc: docs/WIRING.md}
+    - {id: flash,     title: Flash firmware (DC build),     action: firmware.upload}
+    - {id: imu,       title: Calibrate the IMU (robot still), action: mode.calibrate_imu}
+    - {id: wheels,    title: Wheels test on a stand,        action: mode.wheels_test}
+    - {id: balance,   title: First balance (hand ready),    doc: docs/BRINGUP.md}
+    - {id: phone,     title: Clamp the phone and pair,      doc: docs/BRINGUP.md}
+  firmware: {project: firmware, envs: [flamy_dc_esp32s3, flamy_dc_esp32dev], default_env: flamy_dc_esp32s3, monitor_baud: 115200}
+  training: {module: training/jobs.py}
+  tune:
+    groups:
+      - {title: Balance,    params: [kp_pitch, ki_pitch, kd_pitch, pitch_trim_deg]}
+      - {title: Speed loop, params: [kp_speed, ki_speed, max_tilt_deg]}
+      - {title: Turning,    params: [k_yaw, kp_yaw, max_turn_mrad_s]}
+      - {title: Limits,     params: [fall_angle_deg, max_speed_mm_s, max_accel_mm_s2, cmd_timeout_ms]}
+      - {title: Filters,    params: [comp_alpha]}
+      - {title: DC motors,  params: [kp_motor_dc, deadband_dc, invert_left, invert_right]}
+      - {title: Hardware,   params: [wheel_diameter_mm, track_mm, vbat_scale, vbat_low_mv, telem_hz]}
+      - {title: Kickstand,  params: [stand_rest_deg, stand_auto, getup_enable, stand_speed_dps, getup_max_tries, stand_trim_deg]}
+      - {title: Neck,       params: [neck_pan_deg, neck_tilt_deg, neck_speed_dps]}
+  missions: {skills: [go_to, check_place, come_here, follow, turn_around, patrol]}
+  sim: {scenarios: [flat_floor], terrains: []}

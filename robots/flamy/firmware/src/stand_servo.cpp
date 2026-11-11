@@ -22,14 +22,14 @@ void StandServo::set_now(float deg) { cmd_ = est_ = deg; }
 
 void StandServo::update(float target_deg, float rate_dps, float trim_deg, float dt) {
   if (target_deg < 0) target_deg = 0;
-  if (target_deg > STAND_MAX_TRAVEL_DEG) target_deg = STAND_MAX_TRAVEL_DEG;
+  if (target_deg > travel_) target_deg = travel_;
   cmd_ = skills::approach(cmd_, target_deg, rate_dps * dt);
   est_ = skills::approach(est_, cmd_, STAND_SERVO_SPEED_DPS * dt);
   if (pin_ < 0) return;
   float horn = cmd_ + trim_deg;
   if (horn < 0) horn = 0;
   if (horn > 160.0f) horn = 160.0f;  // servo 180 deg - horn offset 20 deg
-  const float us = STAND_PULSE_MIN_US + horn * STAND_PULSE_PER_DEG_US;
+  const float us = pulse_min_ + horn * pulse_per_deg_;
   ledcWrite(pin_, (uint32_t)(us / PERIOD_US * ((1u << PWM_BITS) - 1)));
   driving_ = true;
 }

@@ -133,10 +133,13 @@ final class AppModel {
                 self.studio.send(["type": "imu", "t_ms": m.tMs, "ax": m.ax, "ay": m.ay, "az": m.az, "gx": m.gx, "gy": m.gy,
                                   "gz": m.gz, "pitch": m.pitch, "roll": m.roll, "accel_trust": m.accelTrust])
             case .actuators(let a):
-                self.studio.send(["type": "actuators", "t_ms": a.tMs, "thrust_l": a.thrustL, "thrust_r": a.thrustR,
-                                  "duty_l": a.dutyL, "duty_r": a.dutyR, "stand_deg": a.standDeg,
-                                  "stand_cmd_deg": a.standCmdDeg, "phase": a.phase, "phase_name": a.phaseName,
-                                  "skill_id": a.skillID, "skill": a.skillName, "skill_t_ms": a.skillTMs])
+                var msg: [String: Any] = ["type": "actuators", "t_ms": a.tMs, "thrust_l": a.thrustL, "thrust_r": a.thrustR,
+                                          "duty_l": a.dutyL, "duty_r": a.dutyR, "stand_deg": a.standDeg,
+                                          "stand_cmd_deg": a.standCmdDeg, "phase": a.phase, "phase_name": a.phaseName,
+                                          "skill_id": a.skillID, "skill": a.skillName, "skill_t_ms": a.skillTMs]
+                if let f = a.frontStandDeg { msg["front_stand_deg"] = f }          // front kickstand fitted
+                if let f = a.frontStandCmdDeg { msg["front_stand_cmd_deg"] = f }
+                self.studio.send(msg)
             default: break
             }
         }
@@ -195,10 +198,11 @@ final class AppModel {
             if let id, let value = c.double("value") { link.setParam(id, Float(value)) }
         case "param_save":
             link.saveParams()
-        case "stand":   // STUDIO_API.md: mode stow/deploy/auto, angle_deg = rest angle from the ground
+        case "stand":   // STUDIO_API.md: mode stow/deploy/auto, angle_deg = rest angle from the ground, which rear/front/both
             let modes: [String: FWP1.StandMode] = ["stow": .stow, "deploy": .deploy, "auto": .auto]
+            let which = FWP1.StandWhich.allCases.first { $0.wireName == c.string("which") } ?? .rear
             if let mode = c.string("mode").flatMap({ modes[$0] }) {
-                _ = link.sendMessage(.standCommand(mode, restDeg: c.double("angle_deg") ?? 0))
+                _ = link.sendMessage(.standCommand(mode, restDeg: c.double("angle_deg") ?? 0, which: which))
             }
         case "skill":   // skill name, action start/stop, arg in deg (turns) or m (drive_straight)
             let ids = FWP1.skillNames.filter { $0.value != "none" && $0.value != "catch" }

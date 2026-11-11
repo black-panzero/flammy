@@ -6,6 +6,8 @@
 #include <math.h>
 #include <string.h>
 
+#include <initializer_list>
+
 #include "fixture_policies.h"
 #include "fwp1.h"
 #include "safety.h"
@@ -24,13 +26,19 @@ struct Rig {
   safety::Supervisor s;
   uint32_t now = 1000;
   float pitch = 0.0f;
-  Rig(bool stand = true) {
+  Rig(bool stand = true, bool front = false) {
     s.begin(now);
     safety::Config c;
     c.stand_auto = stand;
     c.getup_enable = stand;
     c.getup_max_tries = 3;
+    c.front_stand = front;
     s.set_config(c);
+  }
+  safety::RxResult stand_which(uint8_t src, uint8_t mode, int cdeg, uint8_t which) {
+    uint8_t p[STAND_WHICH_LEN];
+    const size_t n = build_stand(p, mode, cdeg, which);
+    return send(src, T_STAND, p, n);
   }
   safety::RxResult send(uint8_t src, uint8_t type, const uint8_t* p = nullptr, size_t n = 0) {
     return s.on_frame(now, src, type, p, n);
@@ -643,6 +651,272 @@ static void test_face_down_no_stand_and_armed_wait_lying(void) {
   TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, n.s.state());
 }
 
+// ------------------------------------------------------------ front kickstand
+static const float D2R = 0.0174532925f;
+
+// Quasi-static plant on the front stand: wheels off -> the nose sits on the front foot (bisection), but never
+// lower than `ground` (nose + guard on the floor) and never higher than `block` (a blocked push); balance ->
+// pitch decays to the trim; hold -> tips forward slowly.
+struct FrontPlant {
+  skills::StandGeometry g = skills::StandGeometry().mirrored();
+  float pitch = 47, stand = 0, rate = 0, ground = 100, block = 0;
+  float on_stand_pitch(float q_deg) const {
+    float lo = -10 * D2R, hi = 90 * D2R;
+    const float q = q_deg * D2R;
+    if (g.foot_height(q, hi) > 0) return 90;
+    for (int i = 0; i < 40; ++i) {
+      float mid = 0.5f * (lo + hi);
+      if (g.foot_height(q, mid) > 0) lo = mid; else hi = mid;
+    }
+    return 0.5f * (lo + hi) * 57.2957795f;
+  }
+  void step(const skills::Action& a, float cmd, float dt) {
+    stand = skills::approach(stand, cmd, 400 * dt);
+    float target;
+    if (a.wheels == skills::W_BALANCE) target = a.trim;
+    else if (a.wheels == skills::W_ACCEL) target = pitch - 60.0f * dt / 0.05f;  // the throw lifts the body
+    else if (a.wheels == skills::W_HOLD) target = pitch + 3.0f;
+    else {
+      target = on_stand_pitch(stand);
+      if (target > ground) target = ground;
+      if (target < block) target = block;
+    }
+    const float np = pitch + (target - pitch) * 0.05f;
+    rate = (np - pitch) / dt;
+    pitch = np;
+  }
+};
+
+static int run_front(skills::Runtime& rt, uint8_t id, FrontPlant& pl, float seconds, uint8_t* phases, int* nph,
+                     float* max_rear = nullptr) {
+  skills::Obs o;
+  o.has_front = true;
+  o.front_rest_deg = 50;
+  float cmd = pl.stand, rear = 0;
+  o.pitch = pl.pitch;
+  o.front = pl.stand;
+  o.front_cmd = cmd;
+  rt.start(id, o);
+  *nph = 0;
+  for (int i = 0; i < (int)(seconds / DT); ++i) {
+    o.pitch = pl.pitch;
+    o.pitch_rate = pl.rate;
+    o.front = pl.stand;
+    o.front_cmd = cmd;
+    o.stand = o.stand_cmd = rear;
+    skills::Action a = rt.step(o);
+    if ((*nph == 0 || phases[*nph - 1] != a.phase) && *nph < 16) phases[(*nph)++] = a.phase;
+    if (a.has_front) cmd = skills::approach(cmd, a.front, (a.front_rate > 0 ? a.front_rate : 120) * DT);
+    if (a.has_stand) rear = skills::approach(rear, a.stand, (a.stand_rate > 0 ? a.stand_rate : 120) * DT);
+    if (max_rear && rear > *max_rear) *max_rear = rear;
+    pl.step(a, cmd, DT);
+    if (a.status != skills::RUNNING) return a.status;
+  }
+  return -1;
+}
+
+static bool has_phase(const uint8_t* ph, int n, uint8_t p) {
+  for (int i = 0; i < n; ++i)
+    if (ph[i] == p) return true;
+  return false;
+}
+
+static void test_front_geometry(void) {
+  skills::StandGeometry rear;
+  skills::StandGeometry f = rear.mirrored();
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0, f.side);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, -rear.pivot_x, f.pivot_x);
+  for (float p : {5.0f, 20.0f, 40.0f, 60.0f}) {  // mirror image: front at +p == rear at -p
+    TEST_ASSERT_FLOAT_WITHIN(1e-3, rear.q_touch_deg(-p), f.q_touch_deg(p));
+    TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.0, f.foot_height(f.q_touch_deg(p) * D2R, p * D2R));
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.05, 50.6948, f.q_touch_deg(45));  // python: front mirror of the rear 45 deg rest
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 40.0, skills::front_rest_pitch_deg(50));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 60.0, skills::front_rest_pitch_deg(10));  // clamped to 30 from the ground
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 30.0, skills::front_rest_pitch_deg(75));
+}
+
+static void test_front_catch(void) {
+  skills::Runtime rt;
+  rt.begin(skills::StandGeometry());
+  // forward fall with the front stand: fast out to the alpha-45 angle, wheels held, rear stays in
+  FrontPlant pl;
+  pl.pitch = 42;
+  uint8_t ph[16];
+  int n = 0;
+  float max_rear = 0;
+  skills::Obs o;
+  o.has_front = true;
+  o.pitch = 42;
+  rt.start(SK_CATCH, o);
+  skills::Action a = rt.step(o);
+  TEST_ASSERT_TRUE(a.has_front);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, rt.front_geometry().q_touch_deg(45), a.front);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, skills::STAND_FAST_DPS, a.front_rate);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, a.stand);
+  TEST_ASSERT_EQUAL_INT(skills::W_HOLD, a.wheels);
+  pl.pitch = 20;  // still falling forward when the catch starts
+  TEST_ASSERT_EQUAL_INT(skills::DONE, run_front(rt, SK_CATCH, pl, 5.0f, ph, &n, &max_rear));
+  TEST_ASSERT_FLOAT_WITHIN(skills::CATCH_OK_DEG, 40.0, pl.pitch);   // front rest 50 deg from the ground
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, max_rear);
+  // without a front stand: unchanged (rear in, fails off the stand -> FALLEN)
+  o.has_front = false;
+  rt.start(SK_CATCH, o);
+  a = rt.step(o);
+  TEST_ASSERT_FALSE(a.has_front);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, a.stand);
+  TEST_ASSERT_EQUAL_INT(skills::W_OFF, a.wheels);
+  // backward fall with a front stand fitted: rear catches, front folded
+  o.has_front = true;
+  o.pitch = -42;
+  rt.start(SK_CATCH, o);
+  a = rt.step(o);
+  TEST_ASSERT_TRUE(a.has_front);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, a.front);
+  TEST_ASSERT_TRUE(a.stand > 10);
+}
+
+static void test_front_get_up(void) {
+  skills::Runtime rt;
+  rt.begin(skills::StandGeometry());
+  uint8_t ph[16];
+  int n = 0;
+  float max_rear = 0;
+  // nose bumper (47 deg), nose + guard (~100 deg, wheels in the air), resting on the front stand (40 deg)
+  for (float start : {47.0f, 100.0f, 40.0f}) {
+    FrontPlant pl;
+    pl.pitch = start;
+    pl.stand = start == 40.0f ? pl.g.q_touch_deg(40) : 0;
+    max_rear = 0;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(skills::DONE, run_front(rt, SK_GET_UP, pl, 9.0f, ph, &n, &max_rear), "front get-up");
+    TEST_ASSERT_TRUE(has_phase(ph, n, PH_STAND_PUSH));
+    TEST_ASSERT_FALSE(has_phase(ph, n, PH_SWING_UP));  // no wheel throw needed
+    TEST_ASSERT_TRUE(has_phase(ph, n, PH_BALANCE));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, max_rear);       // rear never levers the nose down
+    TEST_ASSERT_TRUE(pl.stand < skills::GETUP_STOWED_DEG);
+  }
+  // push blocked at 25 deg (wheels on the floor): stall -> finishes with the wheel throw
+  FrontPlant pl;
+  pl.pitch = 47;
+  pl.block = 25;
+  TEST_ASSERT_EQUAL_INT(skills::DONE, run_front(rt, SK_GET_UP, pl, 9.0f, ph, &n));
+  TEST_ASSERT_TRUE(has_phase(ph, n, PH_STAND_PUSH) && has_phase(ph, n, PH_SWING_UP));
+  // blocked with the wheels in the air (> SWING_MAX_DEG): fails -> supervisor retries / FALLEN
+  pl = FrontPlant();
+  pl.pitch = 100;
+  pl.block = 80;
+  TEST_ASSERT_EQUAL_INT(skills::FAILED, run_front(rt, SK_GET_UP, pl, 9.0f, ph, &n));
+  // FRONT_STALL_SWING tunable: 0 = never throw
+  skills::Tuning t;
+  TEST_ASSERT_TRUE(t.set("FRONT_STALL_SWING", 0.0f));
+  TEST_ASSERT_TRUE(t.set("FRONT_HANDOVER_DEG", 5.0f));
+  TEST_ASSERT_TRUE(t.set("FRONT_STAND_MAX_DEG", 120.0f));
+  // without a front stand the face-down path is the wheel throw, as before
+  skills::Obs o;
+  o.pitch = 47;
+  rt.start(SK_GET_UP, o);
+  skills::Action a = rt.step(o);
+  TEST_ASSERT_FALSE(a.has_front);
+  for (int i = 0; i < 400 && a.phase == PH_DETECT; ++i) a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(PH_SWING_UP, a.phase);
+}
+
+static void test_front_stand_manager(void) {
+  skills::StandGeometry g;
+  skills::StandGeometry fg = g.mirrored();
+  skills::StandManager m(&g, &fg);
+  skills::Obs o;
+  o.has_front = true;
+  const float qf = fg.q_touch_deg(skills::front_rest_pitch_deg(50));
+  const float qr = g.q_touch_deg(skills::rest_pitch_deg(45));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, m.front_target(ST_BALANCING, STAND_AUTO, 0, o, 40));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, qf, m.front_target(ST_BALANCING, STAND_DEPLOY, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, fg.q_touch_deg(30), m.front_target(ST_IDLE, STAND_DEPLOY, 6000, o, 0));
+  // ESTOP upright: both stands deploy (the fall direction is not known yet)
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, qf, m.front_target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, qr, m.target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  // ESTOP face down: front props the nose, rear stays where it is (would lever the nose down)
+  o.pitch = 60;
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, qf, m.front_target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, m.target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  // ESTOP on its back: rear props, front stays where it is
+  o.pitch = -60;
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, qr, m.target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, m.front_target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, m.front_target(ST_IDLE, STAND_DEPLOY, 0, o, 30));  // on its back: never
+  // face down while idle / fallen: front props the nose (phone off the floor), rear in
+  o.pitch = 47;
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, qf, m.front_target(ST_IDLE, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, qf, m.front_target(ST_FALLEN, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, m.target(ST_FALLEN, STAND_AUTO, 0, o, 30));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0, m.front_target(ST_FALLEN, STAND_STOW, 0, o, 30));
+  // resting on the front stand: rear stowed; nose too low -> front pushes further out over time
+  o.pitch = 46;
+  float q = 0;
+  for (int i = 0; i < 200; ++i) q = m.front_target(ST_RESTING, STAND_AUTO, 0, o, q);
+  TEST_ASSERT_TRUE(q > qf + 3);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, m.target(ST_RESTING, STAND_AUTO, 0, o, 50));
+  // resting on the rear stand: front stowed
+  o.pitch = -45;
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, m.front_target(ST_RESTING, STAND_AUTO, 0, o, 20));
+  // no front stand: front always 0, rear exactly as before (ESTOP face down still deploys)
+  o.has_front = false;
+  o.pitch = 60;
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, m.front_target(ST_ESTOP, STAND_DEPLOY, 0, o, 30));
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, qr, m.target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.0, skills::StandManager(&g).front_target(ST_IDLE, STAND_DEPLOY, 0, o, 0));
+}
+
+static void test_front_stand_frames_and_supervisor(void) {
+  Rig r(true, true);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.stand_which(SRC_STUDIO, STAND_DEPLOY, 5500, STAND_FRONT).status);
+  TEST_ASSERT_EQUAL_INT(STAND_DEPLOY, r.s.stand_override(STAND_FRONT));
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 55.0, r.s.stand_rest_override_deg(STAND_FRONT));
+  TEST_ASSERT_EQUAL_INT(STAND_AUTO, r.s.stand_override(STAND_REAR));  // rear untouched
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.stand_which(SRC_STUDIO, STAND_STOW, 0, STAND_BOTH).status);
+  TEST_ASSERT_EQUAL_INT(STAND_STOW, r.s.stand_override(STAND_FRONT));
+  TEST_ASSERT_EQUAL_INT(STAND_STOW, r.s.stand_override(STAND_REAR));
+  TEST_ASSERT_EQUAL_INT(ACK_OK, r.stand(SRC_STUDIO, STAND_AUTO, 0).status);  // legacy 3 bytes = rear
+  TEST_ASSERT_EQUAL_INT(STAND_AUTO, r.s.stand_override(STAND_REAR));
+  TEST_ASSERT_EQUAL_INT(STAND_STOW, r.s.stand_override(STAND_FRONT));
+  uint8_t bad[4] = {1, 0, 0, 3};
+  TEST_ASSERT_EQUAL_INT(ACK_BAD_PAYLOAD, r.send(SRC_STUDIO, T_STAND, bad, 4).status);  // which 3
+  uint8_t five[5] = {1, 0, 0, 1, 0};
+  TEST_ASSERT_EQUAL_INT(ACK_BAD_PAYLOAD, r.send(SRC_STUDIO, T_STAND, five, 5).status);
+  r.stand_which(SRC_STUDIO, STAND_AUTO, 0, STAND_BOTH);
+  // forward fall -> catch (the skill picks the front stand) -> RESTING -> ARM -> get up -> BALANCING
+  r.balance();
+  r.pitch = 50;
+  r.tick();
+  TEST_ASSERT_EQUAL_INT(ST_LOWERING, r.s.state());
+  TEST_ASSERT_EQUAL_INT(SK_CATCH, r.s.skill_request());
+  r.s.skill_finished(SK_CATCH, true);
+  TEST_ASSERT_EQUAL_INT(ST_RESTING, r.s.state());
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.stand_which(SRC_STUDIO, STAND_STOW, 0, STAND_FRONT).status);  // on it
+  r.pitch = 40;
+  r.u8(SRC_STUDIO, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ST_GETTING_UP, r.s.state());
+  TEST_ASSERT_EQUAL_INT(SK_GET_UP, r.s.skill_request());
+  r.s.skill_finished(SK_GET_UP, true);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  // violent forward fall the stand could not catch -> FALLEN; ARM gets up from face down
+  r.pitch = 95;
+  r.tick();
+  r.s.skill_finished(SK_CATCH, false);
+  TEST_ASSERT_EQUAL_INT(ST_FALLEN, r.s.state());
+  r.u8(SRC_STUDIO, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ST_GETTING_UP, r.s.state());
+  // ESTOP: latched, stand commands refused
+  r.send(SRC_PHONE, T_ESTOP);
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, r.stand_which(SRC_STUDIO, STAND_STOW, 0, STAND_FRONT).status);
+  // without a front stand: which=front refused, which=both applies to the rear only
+  Rig n;
+  TEST_ASSERT_EQUAL_INT(ACK_REFUSED, n.stand_which(SRC_STUDIO, STAND_DEPLOY, 0, STAND_FRONT).status);
+  TEST_ASSERT_EQUAL_INT(ACK_OK, n.stand_which(SRC_STUDIO, STAND_DEPLOY, 0, STAND_BOTH).status);
+  TEST_ASSERT_EQUAL_INT(STAND_DEPLOY, n.s.stand_override(STAND_REAR));
+  TEST_ASSERT_EQUAL_INT(STAND_AUTO, n.s.stand_override(STAND_FRONT));
+}
+
 static void test_installed_skills_load(void) {
   skills::Runtime rt;
   rt.begin(skills::StandGeometry(), skills::GENERATED_POLICIES, skills::N_GENERATED_POLICIES);
@@ -688,5 +962,10 @@ int main(int, char**) {
   RUN_TEST(test_cmd_v_action);
   RUN_TEST(test_face_down_no_stand_and_armed_wait_lying);
   RUN_TEST(test_installed_skills_load);
+  RUN_TEST(test_front_geometry);
+  RUN_TEST(test_front_catch);
+  RUN_TEST(test_front_get_up);
+  RUN_TEST(test_front_stand_manager);
+  RUN_TEST(test_front_stand_frames_and_supervisor);
   return UNITY_END();
 }

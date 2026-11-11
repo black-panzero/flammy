@@ -1,7 +1,7 @@
 import { h, replace, storage, toast } from './ui.js';
 import { icon } from './icons.js';
 import { store } from './store.js';
-import { handle, resetTrail } from './model.js';
+import { handle, resetTrail, imu } from './model.js';
 import { start, send, sendEstop, retryLive, WS_URL } from './ws.js';
 import { refreshTheme, reducedMotion } from './frame.js';
 import { installKeyboard } from './keyboard.js';
@@ -246,6 +246,7 @@ function commands() {
   const rec = store.get('recording')?.active;
   const controls = d.live?.controls || [];
   const stand = !!store.get('hasAct') || (d.joints || []).includes('stand_joint');
+  const front = imu.act?.front != null || (d.joints || []).includes('front_stand_joint');
   let o = 0;
   const c = (group, title, ic, run, extra = {}) => ({ group, title, icon: ic, run, order: o++, ...extra });
   const page = current?.home ? 'overview' : current?.page || 'overview';
@@ -272,6 +273,11 @@ function commands() {
     c(d.name || 'Robot', 'Skill: Rest down', 'sparkle', () => send({ type: 'skill', skill: 'rest_down', skill_id: 3, action: 'start', arg: 0 }), { keywords: 'stand lie' }),
     c(d.name || 'Robot', 'Stand: deploy', 'arm', () => send({ type: 'stand', mode: 'deploy', angle_deg: 0 }), { keywords: 'kickstand' }),
     c(d.name || 'Robot', 'Stand: stow', 'arm', () => send({ type: 'stand', mode: 'stow', angle_deg: 0 }), { keywords: 'kickstand' }),
+    ] : []),
+    ...(front ? [
+    c(d.name || 'Robot', 'Front stand: deploy', 'arm', () => send({ type: 'stand', mode: 'deploy', angle_deg: 0, which: 'front' }), { keywords: 'kickstand nose' }),
+    c(d.name || 'Robot', 'Front stand: stow', 'arm', () => send({ type: 'stand', mode: 'stow', angle_deg: 0, which: 'front' }), { keywords: 'kickstand nose' }),
+    c('Simulate', 'Shove sim robot forward (10 N)', 'push', () => send({ type: 'sim', action: 'push', force_n: 10 }), { keywords: 'fall face down violent' }),
     ] : []),
     ...Object.entries(PRESETS).map(([pid, p]) => c('Drive', `Speed: ${p.label}`, 'drive', () => setPreset(pid), { keywords: 'preset' })),
     c('Drive', 'Clear odometry trail', 'reset', resetTrail),

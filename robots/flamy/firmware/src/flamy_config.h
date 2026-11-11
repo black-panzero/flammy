@@ -36,6 +36,71 @@
 #define FLAMY_IMU_ADDR 0x68  // AD0 low; 0x69 if AD0 is tied high
 #endif
 
+// --- robot profile. -DFLAMY_ROBOT_DC = Flamy 1 (robots/flamy_dc): TT DC gear motors without encoders on 66 mm
+// wheels, an 81 mm rear kickstand leg, no learned skill packages. Parameter defaults: lib/params PROFILE.
+#if defined(FLAMY_ROBOT_DC)
+#ifndef DC_USE_ENCODERS
+#define DC_USE_ENCODERS 0
+#endif
+#ifndef DC_V_FULL_MM_S
+#define DC_V_FULL_MM_S 853.0f  // no-load wheel speed at full duty on a 2S pack: 200 rpm x 7.4/6 x pi x 66 mm
+#endif
+#ifndef FLAMY_SKILLS_NONE
+#define FLAMY_SKILLS_NONE 1
+#endif
+#ifndef STAND_PIVOT_Z_M
+#define STAND_PIVOT_Z_M 0.040f   // the stand servo hangs under the electronics deck (small wheels: floor clearance at a lean)
+#endif
+#ifndef STAND_LEG_M
+#define STAND_LEG_M 0.130269f   // pivot (-33, 40) -> stowed foot (-62, 167) mm, robots/flamy_dc/cad/mass_properties.json
+#endif
+#ifndef STAND_PHI0_RAD
+#define STAND_PHI0_RAD 0.224497f
+#endif
+#ifndef STAND_WHEEL_R_M
+#define STAND_WHEEL_R_M 0.033f
+#endif
+#endif
+
+// --- rear kickstand geometry (lib/skills StandGeometry; defaults = Flamy 2's CAD)
+#ifndef STAND_PIVOT_X_M
+#define STAND_PIVOT_X_M -0.033f
+#endif
+#ifndef STAND_PIVOT_Z_M
+#define STAND_PIVOT_Z_M 0.020f
+#endif
+#ifndef STAND_LEG_M
+#define STAND_LEG_M 0.160611f
+#endif
+#ifndef STAND_PHI0_RAD
+#define STAND_PHI0_RAD 0.0872777f
+#endif
+#ifndef STAND_FOOT_R_M
+#define STAND_FOOT_R_M 0.006f
+#endif
+#ifndef STAND_WHEEL_R_M
+#define STAND_WHEEL_R_M 0.045f
+#endif
+
+// --- front kickstand geometry (lib/skills StandGeometry, metres / radians; side +1 = swings forward).
+// Defaults: the rear leg mirrored about the axle. Override per drive model from the CAD
+// (robots/flamy/cad/mass_properties*.json -> front_stand pivot / leg / phi0), e.g. -DFRONT_STAND_PIVOT_X_M=0.035f.
+#ifndef FRONT_STAND_PIVOT_X_M
+#define FRONT_STAND_PIVOT_X_M 0.033f
+#endif
+#ifndef FRONT_STAND_PIVOT_Z_M
+#define FRONT_STAND_PIVOT_Z_M 0.020f
+#endif
+#ifndef FRONT_STAND_LEG_M
+#define FRONT_STAND_LEG_M 0.160611f
+#endif
+#ifndef FRONT_STAND_PHI0_RAD
+#define FRONT_STAND_PHI0_RAD 0.0872777f
+#endif
+#ifndef FRONT_STAND_FOOT_R_M
+#define FRONT_STAND_FOOT_R_M 0.006f
+#endif
+
 // --- stepper backend
 // FastAccelStepper ramp acceleration used to track the controller's integrated
 // wheel speed. High on purpose: the control law already shapes the profile.

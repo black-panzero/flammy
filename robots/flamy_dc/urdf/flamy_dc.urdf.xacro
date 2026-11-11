@@ -1,0 +1,175 @@
+<?xml version="1.0"?>
+<!--
+  Flamy - two-wheeled self-balancing robot with an iPhone 13 as face and brain.
+
+  Frames: base_link origin = axle centre, x forward (screen side), y left, z up (REP-103).
+  Inertials come from the FreeCAD model (robots/flamy/cad/build_flamy.py -> mass_properties.json ->
+  export_models.py -> flamy_properties.xacro). base_link = body + phone; the wheels carry hub, tire,
+  coupler and the stepper rotor inertia.
+
+  Meshes: STL files are written in METRES (scale 1), in each link's own frame:
+    base_link.stl (whole body incl. phone), wheel.stl (one wheel, centred, axis = y),
+    stand.stl (kickstand leg, frame = servo axis, stowed pose).
+  Collision uses primitives (boxes / cylinders); the meshes are visual only.
+
+  Phone: portrait, screen faces +x as Flamy's face. The rear (main) camera then looks along -x.
+  Set screen_forward:=false to flip the phone in the cradle (rear camera looks forward, screen faces
+  backward). phone_camera_link is the rear wide camera; phone_front_camera_link is the TrueDepth camera.
+  Optical frames follow REP-103 camera conventions (z forward, x right, y down).
+
+  Rear kickstand: stand_joint (revolute, axis -y, 0 = stowed flat against the back, + = leg swings back and
+  down, 0 .. stand_max) driven by a DS3218MG servo; limits from the servo datasheet (6 V).
+  Front bumper nose + phone guard hoop are part of base_link (collision cylinders below).
+
+  Regenerate the flat URDF:
+    xacro flamy.urdf.xacro > flamy.urdf && check_urdf flamy.urdf
+-->
+<robot name="flamy_dc" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="mesh_prefix" default="package://flamy_description/meshes"/>
+  <xacro:arg name="screen_forward" default="true"/>
+  <xacro:arg name="gazebo" default="false"/>
+  <xacro:property name="mesh_prefix" value="$(arg mesh_prefix)"/>
+  <xacro:include filename="flamy_properties.xacro"/>
+
+  <material name="warm_grey"><color rgba="0.725 0.702 0.659 1"/></material>
+  <material name="ember"><color rgba="1.0 0.357 0.122 1"/></material>
+  <material name="tire"><color rgba="0.17 0.165 0.16 1"/></material>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="${base_com}" rpy="0 0 0"/>
+      <mass value="${base_mass}"/>
+      <xacro:base_inertia/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="${mesh_prefix}/base_link.stl" scale="1 1 1"/></geometry>
+      <material name="warm_grey"/>
+    </visual>
+    <collision name="chassis">
+      <origin xyz="0 0 0.006" rpy="0 0 0"/>
+      <geometry><box size="0.076 0.126 0.06"/></geometry>
+    </collision>
+    <collision name="stack">
+      <origin xyz="0 0 0.105" rpy="0 0 0"/>
+      <geometry><box size="0.076 0.118 0.13"/></geometry>
+    </collision>
+    <collision name="phone">
+      <origin xyz="${phone_xyz}" rpy="0 0 0"/>
+      <geometry><box size="0.0137 0.0775 0.1467"/></geometry>
+    </collision>
+    <collision name="bumper">
+      <origin xyz="${bumper_xyz}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${bumper_r}" length="${bumper_w}"/></geometry>
+    </collision>
+    <collision name="phone_guard">
+      <origin xyz="${guard_xyz}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${guard_r}" length="${guard_w}"/></geometry>
+    </collision>
+  </link>
+
+  <!-- rear kickstand leg -->
+  <link name="stand">
+    <inertial>
+      <origin xyz="${stand_com}" rpy="0 0 0"/>
+      <mass value="${stand_mass}"/>
+      <xacro:stand_inertia/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="${mesh_prefix}/stand.stl" scale="1 1 1"/></geometry>
+      <material name="ember"/>
+    </visual>
+    <collision name="foot">
+      <origin xyz="${stand_foot_xyz}" rpy="${pi/2} 0 0"/>
+      <geometry><cylinder radius="${stand_foot_r}" length="${stand_foot_len}"/></geometry>
+    </collision>
+  </link>
+  <joint name="stand_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="stand"/>
+    <origin xyz="${stand_xyz}" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0" upper="${stand_max}" effort="${stand_effort}" velocity="${stand_velocity}"/>
+    <dynamics damping="${stand_damping}" friction="${stand_friction}"/>
+  </joint>
+
+  <xacro:macro name="wheel" params="side reflect">
+    <link name="${side}_wheel">
+      <inertial>
+        <origin xyz="0 ${-reflect * wheel_com_abs_y} 0" rpy="0 0 0"/>
+        <mass value="${wheel_mass}"/>
+        <xacro:wheel_inertia/>
+      </inertial>
+      <visual>
+        <origin xyz="0 0 0" rpy="0 0 ${0 if reflect > 0 else pi}"/>
+        <geometry><mesh filename="${mesh_prefix}/wheel.stl" scale="1 1 1"/></geometry>
+        <material name="ember"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="${pi/2} 0 0"/>
+        <geometry><cylinder radius="${wheel_radius}" length="${wheel_width}"/></geometry>
+      </collision>
+    </link>
+    <joint name="${side}_wheel_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="${side}_wheel"/>
+      <origin xyz="0 ${reflect * wheel_y} 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <!-- NEMA17 pull-out torque ~0.4 N m; 25 rad/s ~ 1.1 m/s ground speed -->
+      <limit effort="0.4" velocity="25.0"/>
+      <dynamics damping="0.0005" friction="0.0"/>
+    </joint>
+  </xacro:macro>
+  <xacro:wheel side="left" reflect="1"/>
+  <xacro:wheel side="right" reflect="-1"/>
+
+  <!-- MPU-6050 on the axle plane, x forward, z up -->
+  <link name="imu_link"/>
+  <joint name="imu_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="imu_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <!-- phone geometric centre; yaw pi when the phone is flipped in the cradle -->
+  <link name="phone_link"/>
+  <joint name="phone_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="phone_link"/>
+    <xacro:if value="$(arg screen_forward)"><origin xyz="${phone_xyz}" rpy="0 0 0"/></xacro:if>
+    <xacro:unless value="$(arg screen_forward)"><origin xyz="${phone_xyz}" rpy="0 0 ${pi}"/></xacro:unless>
+  </joint>
+
+  <!-- iPhone 13 rear wide camera (approx. +-3 mm): x of the camera link points out of the lens (-x of phone) -->
+  <link name="phone_camera_link"/>
+  <joint name="phone_camera_joint" type="fixed">
+    <parent link="phone_link"/>
+    <child link="phone_camera_link"/>
+    <origin xyz="${rear_cam_xyz}" rpy="0 0 ${pi}"/>
+  </joint>
+  <link name="phone_camera_optical_frame"/>
+  <joint name="phone_camera_optical_joint" type="fixed">
+    <parent link="phone_camera_link"/>
+    <child link="phone_camera_optical_frame"/>
+    <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+
+  <!-- TrueDepth front camera, looks out of the screen (+x of phone) -->
+  <link name="phone_front_camera_link"/>
+  <joint name="phone_front_camera_joint" type="fixed">
+    <parent link="phone_link"/>
+    <child link="phone_front_camera_link"/>
+    <origin xyz="${front_cam_xyz}" rpy="0 0 0"/>
+  </joint>
+  <link name="phone_front_camera_optical_frame"/>
+  <joint name="phone_front_camera_optical_joint" type="fixed">
+    <parent link="phone_front_camera_link"/>
+    <child link="phone_front_camera_optical_frame"/>
+    <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+
+  <xacro:if value="$(arg gazebo)">
+    <xacro:include filename="flamy.gazebo.xacro"/>
+  </xacro:if>
+</robot>

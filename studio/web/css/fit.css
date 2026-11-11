@@ -363,6 +363,9 @@
 .stand-seg button { height: 28px; padding: 0 10px; }
 .rest-row { grid-template-columns: max-content 1fr 40px; flex: none; }
 .rest-row > .faint { white-space: nowrap; }
+.rest-row.has-which { grid-template-columns: max-content auto 1fr 40px; }
+.rest-which button { height: 24px; padding: 0 8px; font-size: var(--fs-11); }
+.rest-which[hidden], .stand-row[hidden] { display: none; }
 .skill-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .skill-btn { justify-content: center; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .skill-btn[aria-pressed="true"] { box-shadow: 0 0 0 1.5px var(--ember); color: var(--ember-ink); }
@@ -372,6 +375,10 @@
 @media (max-height: 940px) {
   .live.has-act .drive-card .card-body { gap: 8px; }
   .live.has-act .joy { zoom: 0.8; }
+  /* two kickstands: tighter rows so the card still fits at 900 px */
+  .recovery:has(.stand-row[data-which="front"]:not([hidden])) { gap: 7px; }
+  .recovery:has(.stand-row[data-which="front"]:not([hidden])) .stand-big { font-size: var(--fs-15, 15px); }
+  .recovery:has(.stand-row[data-which="front"]:not([hidden])) .stand-seg button { height: 26px; }
 }
 @media (max-height: 800px) {
   .live.has-act .joy { zoom: 0.62; }

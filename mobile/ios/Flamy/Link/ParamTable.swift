@@ -10,6 +10,7 @@ struct ParamSpec: Sendable, Identifiable, Hashable {
         case hardware = "Hardware"
         case dcMotor = "DC motors"
         case stand = "Kickstand"
+        case neck = "Neck"
     }
 
     let id: UInt8
@@ -66,6 +67,12 @@ struct ParamSpec: Sendable, Identifiable, Hashable {
         .init(id: 29, name: "stand_speed_dps", defaultValue: 120, min: 10, max: 600, unit: "deg/s", group: .stand),
         .init(id: 30, name: "getup_max_tries", defaultValue: 3, min: 1, max: 10, unit: "", group: .stand),
         .init(id: 31, name: "stand_trim_deg", defaultValue: 0, min: -20, max: 20, unit: "deg", group: .stand),
+        .init(id: 32, name: "front_stand_enable", defaultValue: 1, min: 0, max: 1, unit: "", group: .stand),
+        .init(id: 33, name: "front_rest_deg", defaultValue: 50, min: 30, max: 60, unit: "deg", group: .stand),
+        .init(id: 34, name: "front_stand_trim_deg", defaultValue: 0, min: -20, max: 20, unit: "deg", group: .stand),
+        .init(id: 35, name: "neck_pan_deg", defaultValue: 0, min: -90, max: 90, unit: "deg", group: .neck),
+        .init(id: 36, name: "neck_tilt_deg", defaultValue: 0, min: -30, max: 60, unit: "deg", group: .neck),
+        .init(id: 37, name: "neck_speed_dps", defaultValue: 180, min: 10, max: 600, unit: "deg/s", group: .neck),
     ]
 
     static let byID: [UInt8: ParamSpec] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })

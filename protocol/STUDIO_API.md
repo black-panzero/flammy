@@ -48,7 +48,7 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `param` | `id`, `name` (from the active robot's schema), `value` |
 | `joints` | `robot`, `names`: [manifest joint names], `angles_rad`: [float] — relayed FWP1 JOINTS, ≤ 20 Hz (rover bogies: + = nose up; rover `*_pair` dual-wheel carriers roll: + = left tyre up; crab: coxa + CCW from above, femur + lifts, tibia + folds down) |
 | `imu` | relayed FWP1 IMU at ≤ 30 Hz: `t_ms`, `ax`, `ay`, `az` (g, body frame x fwd / z up), `gx`, `gy`, `gz` (°/s), `pitch` (° fused, + = forward, ±180), `roll` (°), `accel_trust` (0…1, filter accel weight scale), `robot`, `rx_hz` |
-| `actuators` | relayed FWP1 ACTUATORS at ≤ 30 Hz: `t_ms`, `thrust_l`, `thrust_r` (m/s² wheel accel command), `duty_l`, `duty_r` (−1…1; steppers: wheel speed cmd / max speed), `stand_deg`, `stand_cmd_deg` (stand joint °, 0 = stowed), `phase` (int) + `phase_name` ("none" \| "detect" \| "stand_push" \| "swing_up" \| "catch" \| "balance" \| "lower" \| "settle"), `skill_id` + `skill` (name, "none" when idle), `skill_t_ms`, `robot`, `rx_hz` |
+| `actuators` | relayed FWP1 ACTUATORS at ≤ 30 Hz: `t_ms`, `thrust_l`, `thrust_r` (m/s² wheel accel command), `duty_l`, `duty_r` (−1…1; steppers: wheel speed cmd / max speed), `stand_deg`, `stand_cmd_deg` (rear stand joint °, 0 = stowed), `front_stand_deg`, `front_stand_cmd_deg` (front stand joint °; `null` on a robot without a front stand, i.e. a 20-byte ACTUATORS), `phase` (int) + `phase_name` ("none" \| "detect" \| "stand_push" \| "swing_up" \| "catch" \| "balance" \| "lower" \| "settle"), `skill_id` + `skill` (name, "none" when idle), `skill_t_ms`, `robot`, `rx_hz` |
 | `log` | `level`, `text`, `source` ("robot" \| "studio" \| "phone") , `t` (unix s) |
 | `phone` | `connected`, `name`, `battery`, `thermal`, `brain_state` ("idle" \| "listening" \| "thinking" \| "acting") |
 | `phone_frame` | `jpeg_b64`, `w`, `h`, `t`, `detections`: [{label, conf, box:[x,y,w,h] normalized}] |
@@ -76,7 +76,7 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `arm` | `on`: bool |
 | `mode` | `mode`: "idle" \| "balance" \| "wheels_test" \| "calibrate_imu" |
 | `claim` | `force`: bool |
-| `stand` | `mode`: "stow" \| "deploy" \| "auto" (or 0/1/2), `angle_deg`? (rest angle from the ground 1…60; omitted/0 = param `stand_rest_deg`) → FWP1 STAND |
+| `stand` | `mode`: "stow" \| "deploy" \| "auto" (or 0/1/2), `angle_deg`? (rest angle from the ground 1…60; omitted/0 = param `stand_rest_deg`, or `front_rest_deg` 30…60 for the front stand), `which`? "rear" (default) \| "front" \| "both" (or 0/1/2) → FWP1 STAND (+ trailing `which` byte unless rear) |
 | `skill` | `skill`: name ("balance" \| "get_up" \| "rest_down" \| "turn_left" \| "turn_right" \| "spin_in_place" \| "drive_straight") or id, `action`: "start" \| "stop" (or 1/0, default start), `arg`? (turn angle in ° for turns, distance in m for drive_straight; omitted = skill default) → FWP1 SKILL (turn ° → cdeg, m → mm). Unknown names are a logged error |
 | `param_set` | `id` or `name` (resolved against the active robot's schema; unknown → logged error), `value` |
 | `param_save` | — |

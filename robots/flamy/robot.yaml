@@ -1,9 +1,9 @@
 # Flamy — robot manifest (shared by CAD, URDF/MJCF, firmware, Studio, iOS).
 # The CAD agent owns `physical` + `mass_properties` and rewrites them from FreeCAD output.
 id: flamy
-name: Flamy
+name: Flamy 2 · Stepper        # Flamy 1 = the TT DC model, robots/flamy_dc
 kind: two_wheel_balancer        # future: rocker_bogie_rover, hexapod_crab
-version: 0.1.0
+version: 0.2.0
 drive:
   interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot
   max_speed_m_s: 0.6
@@ -16,27 +16,30 @@ physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy
   track: 176                    # wheel centre to centre
   body_width: 126               # outside of the motor side plates
   body_depth: 76
-  height_to_phone_top: 378       # floor -> phone top
-  phone_mount_height: 260       # axle -> phone centre (cradle adjustable)
-  phone_slide_x: 6              # cradle fore-aft slide, +-12
+  height_to_phone_top: 376       # floor -> phone top
+  phone_mount_height: 258       # axle -> phone centre, neck at its neutral pose
+  phone_slide_x: 19.3              # phone centre ahead of the axle; neck base slots trim +-6
+  neck_pan_deg: [-90, 90]          # MG90S in the neck base, + = look left
+  neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
+  phone_clamp_width: [58, 92]      # screw clamp jaw range; roll knob: portrait / landscape
   axle_height: 45                # = wheel radius
   ground_clearance: 21
   stand_pivot: [-33, 20]         # x, z from the axle: servo axis of the rear kickstand
   stand_leg_length: 161          # pivot -> foot pad centre
   stand_max_deg: 135             # joint range 0 (stowed) .. max
   stand_rest_min_deg: 2.5        # body-to-ground angle lying on the stowed leg
-  bumper_forward_rest_deg: 47.3  # forward lean at which the bumper nose + tires rest
+  bumper_forward_rest_deg: 46.8  # forward lean at which the bumper nose + tires rest
 
 mass_properties:                # SI, generated from CAD by robots/flamy/cad/export_models.py
   source: robots/flamy/cad/mass_properties.json
-  total_mass_kg: 1.4353
-  com_from_axle_m: [-0.0001, 0.0002, 0.0676]
-  base_link:   {mass_kg: 1.2933, com_m: [0.0010, 0.0002, 0.0724], ixx: 1.4077e-02, iyy: 1.3049e-02, izz: 1.9874e-03}
+  total_mass_kg: 1.5764
+  com_from_axle_m: [0.0001, -0.0000, 0.0823]
+  base_link:   {mass_kg: 1.4344, com_m: [0.0011, -0.0001, 0.0881], ixx: 1.7737e-02, iyy: 1.6856e-02, izz: 2.2646e-03}
   wheel:       {mass_kg: 0.0541, iyy_with_rotor: 6.2488e-05, ixx: 3.4226e-05}
-  stand:       {mass_kg: 0.0338, com_m: [-0.0089, 0.0024, 0.0796], iyy: 1.3247e-04, pivot_m: [-0.0330, 0.0000, 0.0200]}
+  stand:       {mass_kg: 0.0338, com_m: [-0.0089, 0.0024, 0.0796], iyy: 1.3249e-04, pivot_m: [-0.0330, 0.0000, 0.0200]}
   stand_rest_map_deg: [[1, 0.0], [2, 0.0], [5, 2.81], [10, 8.56], [15, 14.39], [20, 20.3], [30, 32.3], [40, 44.52], [45, 50.69], [50, 56.9], [60, 69.35], [70, 81.83], [80, 94.25], [85, 100.42]]   # [alpha, q]: stand angle for a rest angle
-  pitch_inertia_about_axle_kg_m2: 1.9837e-02
-  equivalent_pendulum_length_m: 0.2117
+  pitch_inertia_about_axle_kg_m2: 2.7986e-02
+  equivalent_pendulum_length_m: 0.2215
   measured: null                # fill in from the knife-edge test (docs/ASSEMBLY.md)
 
 components:                     # mass in grams, used for inertia
@@ -48,21 +51,26 @@ components:                     # mass in grams, used for inertia
   battery:     {type: "3S Li-ion 18650 pack 11.1V 2600mAh", mass: 150}
   regulator:   {type: "LM2596/MP1584 buck 12V->5V 3A", mass: 12}
   phone:       {type: "iPhone 13", dims_mm: [146.7, 71.5, 7.65], mass: 174}
+  phone_clamp: {type: "screw clamp, jaws 58-92 mm, phones up to 12.5 mm thick; roll knob with 4 detents (portrait / landscape)", mass: 60}
+  neck_servos: {type: "MG90S metal-gear micro servo (pan in the neck base, tilt on the fork)", count: 2, mass: 13.4, supply_v: 6.0,
+                stall_torque_nm: 0.216, pan_deg: [-90, 90], tilt_deg: [-30, 60], tilt_static_load_nm: 0.062,
+                pins: {esp32: {pan: 14, tilt: 4}, esp32s3: {pan: 16, tilt: 17}},
+                note: "commanded by params neck_pan_deg / neck_tilt_deg / neck_speed_dps (Tune page, phone); head goes straight when the robot is down. The sim model is rigid"}
   stand_servo: {type: "DS3218MG 20 kg.cm metal-gear servo, 180 deg (PWM 500-2500 us)", mass: 60, supply_v: 6.0,
                 stall_torque_nm: 1.96, no_load_speed_dps: 400, horn_offset_deg: 20,   # servo angle = stand q + 20
                 pins: {esp32: {pwm: 13, fb_adc: 35}, esp32s3: {pwm: 14, fb_adc: 2}},  # fb_adc optional: pot wiper tap
                 note: "rear kickstand; static load <= 0.8 N m (lying flat), catch impacts saturate at stall"}
-  servo_regulator: {type: "6.0 V >= 4 A step-down (XL4015 module / Pololu D24V50F6)", mass: 12, note: "servo only; common GND with the ESP32"}
+  servo_regulator: {type: "6.0 V >= 4 A step-down (XL4015 module / Pololu D24V50F6)", mass: 12, note: "stand + neck servos; common GND with the ESP32"}
   stand_leg:   {type: "PETG leg (2 arms + brace + foot bar) + TPU 85A foot pad + 25T Al horn", mass: 34}
-  bumper:      {type: "PETG struts + bar, TPU 95A nose sleeve; PETG phone guard hoop + TPU sleeve", mass: 40}
+  bumper:      {type: "PETG struts + bar, TPU 95A nose sleeve; PETG phone guard (on the tilt block) + TPU sleeve", mass: 42}
   wheels:      {type: "90mm PLA hub + TPU tire / rubber o-ring", mass: 45}
 
 joints: [stand_joint]           # relayed as JOINTS (<= 20 Hz); 0 = stowed, + = leg swings back/down (rad)
 
 firmware:
   boards:
-    esp32:    {pio_env: esp32dev,  i2c_sda: 21, i2c_scl: 22, step_l: 25, dir_l: 26, step_r: 32, dir_r: 33, en: 27, vbat_adc: 34, led: 2,  stand: 13, dc: {l_in1: 25, l_in2: 26, r_in1: 32, r_in2: 33, enc_la: 18, enc_lb: 19, enc_ra: 16, enc_rb: 17}}
-    esp32s3:  {pio_env: esp32s3,   i2c_sda: 8,  i2c_scl: 9,  step_l: 4,  dir_l: 5,  step_r: 6,  dir_r: 7,  en: 15, vbat_adc: 1,  led: 48, stand: 14, dc: {l_in1: 4,  l_in2: 5,  r_in1: 6,  r_in2: 7,  enc_la: 10, enc_lb: 11, enc_ra: 12, enc_rb: 13}}
+    esp32:    {pio_env: esp32dev,  i2c_sda: 21, i2c_scl: 22, step_l: 25, dir_l: 26, step_r: 32, dir_r: 33, en: 27, vbat_adc: 34, led: 2,  stand: 13, neck_pan: 14, neck_tilt: 4, dc: {l_in1: 25, l_in2: 26, r_in1: 32, r_in2: 33, enc_la: 18, enc_lb: 19, enc_ra: 16, enc_rb: 17}}
+    esp32s3:  {pio_env: esp32s3,   i2c_sda: 8,  i2c_scl: 9,  step_l: 4,  dir_l: 5,  step_r: 6,  dir_r: 7,  en: 15, vbat_adc: 1,  led: 48, stand: 14, neck_pan: 16, neck_tilt: 17, dc: {l_in1: 4,  l_in2: 5,  r_in1: 6,  r_in2: 7,  enc_la: 10, enc_lb: 11, enc_ra: 12, enc_rb: 13}}
     esp32c3:  {pio_env: esp32c3,   i2c_sda: 8,  i2c_scl: 9,  step_l: 4,  dir_l: 5,  step_r: 6,  dir_r: 7,  en: 10, vbat_adc: 0,  led: -1, stand: 3, experimental: true}
     esp32s2:  {pio_env: esp32s2,   i2c_sda: 8,  i2c_scl: 9,  step_l: 4,  dir_l: 5,  step_r: 6,  dir_r: 7,  en: 15, vbat_adc: 1,  led: 18, stand: 16, note: "no Bluetooth — Wi-Fi only"}
   vbat_divider: {r_top_k: 30, r_bottom_k: 10}   # ratio 4.0, 12.6 V -> 3.15 V
@@ -88,7 +96,7 @@ workspace:
     - {id: com,       title: Measure the real centre of mass, doc: docs/ASSEMBLY.md}
     - {id: balance,   title: First balance (hand ready),    doc: docs/BRINGUP.md}
     - {id: phone,     title: Dock the iPhone and pair,      doc: docs/BRINGUP.md}
-  firmware: {project: firmware, envs: [esp32dev, esp32dev_dc, esp32s3, esp32s3_dc, esp32c3, esp32s2], default_env: esp32s3, monitor_baud: 115200}
+  firmware: {project: firmware, envs: [esp32dev, esp32s3, esp32c3, esp32s2], only_envs: [esp32dev, esp32s3, esp32c3, esp32s2], default_env: esp32s3, monitor_baud: 115200}   # only_envs hides the *_dc builds: those belong to Flamy 1 (robots/flamy_dc)
   training: {module: training/jobs.py}
   tune:
     groups:
@@ -99,5 +107,6 @@ workspace:
       - {title: Filters,    params: [comp_alpha]}
       - {title: Hardware,   params: [wheel_diameter_mm, track_mm, steps_per_rev, vbat_scale, vbat_low_mv, telem_hz, invert_left, invert_right, kp_motor_dc, deadband_dc]}
       - {title: Kickstand,  params: [stand_rest_deg, stand_auto, getup_enable, stand_speed_dps, getup_max_tries, stand_trim_deg]}
+      - {title: Neck,       params: [neck_pan_deg, neck_tilt_deg, neck_speed_dps]}
   missions: {skills: [go_to, check_place, come_here, follow, turn_around, patrol]}
   sim: {scenarios: [flat_floor, randomized, heavy_phone, light_phone], terrains: []}

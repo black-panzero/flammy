@@ -22,6 +22,10 @@ Action names usable in `act:`:
   stand [rad] (absolute stand target), stand_rate [rad/s] (slew limit), done (> 0.5 finishes the skill),
   cmd_v [m/s] (speed setpoint of the balance loop: wheels balance, like drive_straight)
 A `kind: gains` package on any skill but balance overrides the built-in's tuning constants (TUNABLE) by name.
+
+Two kickstands: the rear one (`geom`, always modelled) and an optional front one (`fgeom`, side +1; Obs.has_front
+says it is fitted and enabled). With has_front False every skill behaves exactly as with the rear stand alone.
+Front observations (front, front_cmd, front_rest_deg) and Action.front / front_rate mirror the rear ones.
 """
 from __future__ import annotations
 
@@ -77,6 +81,11 @@ TURN_RATE = 1.6                # rad/s
 TURN_GAIN = 3.0                # 1/s near the end
 DRIVE_SPEED = 0.25             # m/s
 DRIVE_GAIN = 2.0
+# front kickstand
+FRONT_STAND_MAX_DEG = 125.0    # push travel of the front leg (face-down get-up)
+FRONT_HANDOVER_DEG = 7.0       # front push -> balance once the tilt is below this
+FRONT_STALL_SWING = 1.0        # 1: a stalled front push with the wheels down finishes with the wheel throw
+FRONT_REST_MIN_DEG = 30.0      # front rest angle from the ground: below this the phone nears the floor
 
 
 def clampf(x, lo, hi):
@@ -96,19 +105,21 @@ def approach(x, target, step):
 class StandGeometry:
     """2-D kickstand kinematics in the body x-z plane (axle = origin, x forward, z up).
 
-    The leg pivots at (pivot_x, pivot_z); at joint angle q its foot centre is pivot + L*(-sin(phi0+q), cos(phi0+q)),
-    i.e. phi0 = leg angle at q = 0 measured from +z towards -x (back). A foot of radius foot_r touches the floor when
-    its centre height is foot_r. Body pitch p (+ forward) rotates the body about +y."""
+    The leg pivots at (pivot_x, pivot_z); at joint angle q its foot centre is
+    pivot + L*(side*sin(phi0+q), cos(phi0+q)), i.e. phi0 = leg angle at q = 0 measured from +z towards the side the
+    leg swings to: side -1 = rear stand (swings back), +1 = front stand (swings forward). A foot of radius foot_r
+    touches the floor when its centre height is foot_r. Body pitch p (+ forward) rotates the body about +y."""
     pivot_x: float = -0.040
     pivot_z: float = 0.020
     leg: float = 0.120
     phi0: float = 0.0
     foot_r: float = 0.008
     wheel_r: float = 0.045
+    side: float = -1.0
 
     def foot_height(self, q_rad: float, pitch_rad: float) -> float:
         phi = self.phi0 + q_rad
-        fx, fz = self.pivot_x - self.leg * math.sin(phi), self.pivot_z + self.leg * math.cos(phi)
+        fx, fz = self.pivot_x + self.side * self.leg * math.sin(phi), self.pivot_z + self.leg * math.cos(phi)
         return self.wheel_r - fx * math.sin(pitch_rad) + fz * math.cos(pitch_rad) - self.foot_r
 
     def q_touch_deg(self, pitch_deg: float) -> float:
@@ -116,27 +127,38 @@ class StandGeometry:
         p = math.radians(pitch_deg)
         c = (self.foot_r - self.wheel_r + self.pivot_x * math.sin(p) - self.pivot_z * math.cos(p)) / self.leg
         c = clampf(c, -1.0, 1.0)
-        q = p + math.acos(c) - self.phi0
+        q = -self.side * p + math.acos(c) - self.phi0     # leg * cos(phi + side * p) = c * leg
         return clampf(math.degrees(q), 0.0, STAND_MAX_DEG)
 
+    def mirrored(self) -> "StandGeometry":
+        """The same leg mounted mirrored on the other side of the axle (the default front stand)."""
+        return StandGeometry(pivot_x=-self.pivot_x, pivot_z=self.pivot_z, leg=self.leg, phi0=self.phi0,
+                             foot_r=self.foot_r, wheel_r=self.wheel_r, side=-self.side)
+
     def pitch_on_stand_deg(self, q_deg: float) -> float:
-        """Body pitch (leaning back, <= 0) at which a stand held at q_deg carries the body."""
+        """Body pitch at which a stand held at q_deg carries the body: rear leaning back (<= 0), front leaning
+        forward (>= 0); +-90 if the foot never reaches the floor."""
         q = math.radians(q_deg)
-        lo, hi = -math.pi / 2, math.radians(10.0)
-        if self.foot_height(q, lo) > 0:      # foot never reaches the floor
-            return -90.0
+        far, near = (math.pi / 2) * (1 if self.side > 0 else -1), math.radians(10.0) * (-1 if self.side > 0 else 1)
+        if self.foot_height(q, far) > 0:     # foot never reaches the floor
+            return math.degrees(far)
         for _ in range(40):
-            mid = 0.5 * (lo + hi)
+            mid = 0.5 * (far + near)
             if self.foot_height(q, mid) > 0:
-                hi = mid
+                near = mid
             else:
-                lo = mid
-        return math.degrees(0.5 * (lo + hi))
+                far = mid
+        return math.degrees(0.5 * (far + near))
 
 
 def rest_pitch_deg(rest_deg: float) -> float:
     """stand_rest_deg is measured between the body axis and the ground: 90 = upright -> pitch 0."""
     return -(90.0 - clampf(rest_deg, 1.0, 60.0))
+
+
+def front_rest_pitch_deg(rest_deg: float) -> float:
+    """front_rest_deg (from the ground, leaning forward onto the front stand) -> body pitch >= 0, 30..60 deg."""
+    return 90.0 - clampf(rest_deg, FRONT_REST_MIN_DEG, 60.0)
 
 
 # ------------------------------------------------------------------ IO
@@ -157,6 +179,10 @@ class Obs:
     accel_z: float = 1.0        # g
     arg: float = 0.0            # skill argument (cdeg for turns, mm for drive_straight)
     dt: float = 0.005
+    has_front: bool = False     # front kickstand fitted and enabled (param front_stand_enable)
+    front: float = 0.0          # deg measured / estimated front stand angle
+    front_cmd: float = 0.0      # deg currently commanded
+    front_rest_deg: float = 50.0  # param front_rest_deg
 
 
 @dataclass
@@ -170,6 +196,8 @@ class Action:
     cmd_w: float = 0.0          # mrad/s, yaw setpoint (any wheel mode with a differential)
     stand: Optional[float] = None    # deg target, None = leave to the stand manager
     stand_rate: float = 0.0     # deg/s slew (0 = param stand_speed_dps)
+    front: Optional[float] = None    # deg front stand target, None = leave to the stand manager
+    front_rate: float = 0.0     # deg/s slew (0 = param stand_speed_dps)
     reset_balance: bool = False # reset the balance controller this tick (wheels just took over)
     phase: int = PH_NONE
     status: int = RUNNING
@@ -177,7 +205,7 @@ class Action:
 
 # ------------------------------------------------------------------ built-in controllers
 # Tuning constants a `kind: gains` package may override for the built-in with its id (firmware skills::Tuning).
-TUNABLE = ("STAND_FAST_DPS", "GETUP_TIMEOUT_S", "GETUP_SETTLE_S", "GETUP_SETTLE_MAX_S", "GETUP_SETTLE_RATE_DPS", "GETUP_HANDOVER_DEG", "GETUP_PUSH_STALL_S", "GETUP_OK_DEG", "GETUP_OK_RATE_DPS", "GETUP_OK_S", "GETUP_STOWED_DEG", "SWING_ACCEL", "SWING_CATCH_DEG", "SWING_MAX_DEG", "SWING_TIMEOUT_S", "SWING_SPEED_LIMIT", "SWING_BALANCE_SPEED_LIMIT", "CATCH_FAST_MAX_ALPHA", "CATCH_SLOW_DPS", "REST_TOUCH_DEG", "REST_LEAN_DEG", "REST_LEAN_S", "REST_TIMEOUT_S", "REST_OK_DEG", "REST_OK_RATE_DPS", "REST_OK_S", "CATCH_TIMEOUT_S", "CATCH_HOLD_S", "CATCH_OK_DEG", "TURN_RATE", "TURN_GAIN", "DRIVE_SPEED", "DRIVE_GAIN", "STAND_MAX_DEG")
+TUNABLE = ("STAND_FAST_DPS", "GETUP_TIMEOUT_S", "GETUP_SETTLE_S", "GETUP_SETTLE_MAX_S", "GETUP_SETTLE_RATE_DPS", "GETUP_HANDOVER_DEG", "GETUP_PUSH_STALL_S", "GETUP_OK_DEG", "GETUP_OK_RATE_DPS", "GETUP_OK_S", "GETUP_STOWED_DEG", "SWING_ACCEL", "SWING_CATCH_DEG", "SWING_MAX_DEG", "SWING_TIMEOUT_S", "SWING_SPEED_LIMIT", "SWING_BALANCE_SPEED_LIMIT", "CATCH_FAST_MAX_ALPHA", "CATCH_SLOW_DPS", "REST_TOUCH_DEG", "REST_LEAN_DEG", "REST_LEAN_S", "REST_TIMEOUT_S", "REST_OK_DEG", "REST_OK_RATE_DPS", "REST_OK_S", "CATCH_TIMEOUT_S", "CATCH_HOLD_S", "CATCH_OK_DEG", "TURN_RATE", "TURN_GAIN", "DRIVE_SPEED", "DRIVE_GAIN", "STAND_MAX_DEG", "FRONT_STAND_MAX_DEG", "FRONT_HANDOVER_DEG", "FRONT_STALL_SWING")
 
 
 class Skill:
@@ -185,8 +213,9 @@ class Skill:
     name = "none"
     source = "builtin"
 
-    def __init__(self, geom: StandGeometry):
+    def __init__(self, geom: StandGeometry, fgeom: Optional[StandGeometry] = None):
         self.geom = geom
+        self.fgeom = fgeom if fgeom is not None else geom.mirrored()   # front stand (used when Obs.has_front)
         self.overrides: Dict[str, float] = {}
 
     def k(self, name: str) -> float:
@@ -211,7 +240,9 @@ class GetUp(Skill):
     """detect (stand to the floor, wait still) -> stand_push (stand lifts the body, wheels free) -> balance
     (PD loop takes over, stand stows fast) -> done.  Face down on the nose bumper (~47°): swing_up = forward
     wheel throw at SWING_ACCEL until the tilt is < SWING_CATCH_DEG, then balance; nose + guard (> SWING_MAX_DEG,
-    wheels in the air) fails at once so the supervisor ends in FALLEN and waits for a human."""
+    wheels in the air) fails at once so the supervisor ends in FALLEN and waits for a human.
+    With a front stand (Obs.has_front) face down is stand_push with the front leg instead (wheels free) up to
+    FRONT_HANDOVER_DEG, then balance; a stalled push with the wheels on the floor finishes with the wheel throw."""
     skill_id, name = SK_GET_UP, "get_up"
 
     def start(self, o: Obs) -> None:
@@ -222,6 +253,8 @@ class GetUp(Skill):
         self.stall_t = 0.0
         self.q = o.stand
         self.face_down = o.pitch - o.pitch_trim > o.fall_angle * 0.5
+        self.front = self.face_down and o.has_front and self.fgeom is not None
+        self.thrown = False
 
     def _goto(self, ph):
         self.phase, self.phase_t = ph, 0.0
@@ -239,12 +272,31 @@ class GetUp(Skill):
                 a.stand = 0.0
             else:  # stand at least down to the floor at the current lean (props the body, no lift yet)
                 a.stand = max(o.stand_cmd, self.geom.q_touch_deg(min(o.pitch, 0.0)))
+            if self.front:  # front leg down to the floor at the current lean (props the nose, no lift yet)
+                a.front = max(o.front_cmd, self.fgeom.q_touch_deg(max(o.pitch, 0.0)))
             self.still_t = self.still_t + o.dt if abs(o.pitch_rate) < self.k("GETUP_SETTLE_RATE_DPS") else 0.0
             if abs(tilt) < self.k("GETUP_HANDOVER_DEG"):          # already (held) upright
                 self._goto(PH_BALANCE)
                 a.reset_balance = True
             elif self.still_t >= self.k("GETUP_SETTLE_S") or self.phase_t > self.k("GETUP_SETTLE_MAX_S"):
-                self._goto(PH_SWING_UP if self.face_down else PH_STAND_PUSH)
+                self._goto(PH_STAND_PUSH if (self.front or not self.face_down) else PH_SWING_UP)
+                if self.phase == PH_SWING_UP:
+                    self.thrown = True
+        elif self.phase == PH_STAND_PUSH and self.front:      # face down: the front leg levers the body up
+            a.wheels, a.stand, a.front = W_OFF, 0.0, self.k("FRONT_STAND_MAX_DEG")
+            if tilt < self.k("FRONT_HANDOVER_DEG"):
+                self._goto(PH_BALANCE)
+                a.reset_balance = True
+            elif o.front >= self.k("FRONT_STAND_MAX_DEG") - 3.0:
+                self.stall_t += o.dt
+                if self.stall_t > self.k("GETUP_PUSH_STALL_S"):
+                    if self.k("FRONT_STALL_SWING") > 0.5 and tilt < self.k("SWING_MAX_DEG"):   # wheels down: throw
+                        self._goto(PH_SWING_UP)
+                        self.thrown = True
+                    else:
+                        a.status = FAILED
+            else:
+                self.stall_t = 0.0
         elif self.phase == PH_STAND_PUSH:
             a.wheels = W_OFF
             a.stand = self.k("STAND_MAX_DEG")
@@ -260,6 +312,8 @@ class GetUp(Skill):
         elif self.phase == PH_SWING_UP:
             a.stand = 0.0
             a.wheels, a.accel, a.speed_limit = W_ACCEL, self.k("SWING_ACCEL"), self.k("SWING_SPEED_LIMIT")
+            if self.front:   # fold the front leg away while the wheels throw the body up
+                a.front, a.front_rate = 0.0, self.k("STAND_FAST_DPS")
             if tilt > self.k("SWING_MAX_DEG"):
                 a.wheels, a.accel = W_OFF, 0.0
                 a.status = FAILED
@@ -270,12 +324,15 @@ class GetUp(Skill):
                 a.status = FAILED
         if self.phase == PH_BALANCE:
             a.wheels = W_BALANCE
-            a.speed_limit = self.k("SWING_BALANCE_SPEED_LIMIT") if self.face_down else 0.0  # throw hands over at speed
+            a.speed_limit = self.k("SWING_BALANCE_SPEED_LIMIT") if self.thrown else 0.0  # throw hands over at speed
             a.stand = 0.0
             a.stand_rate = self.k("STAND_FAST_DPS")
+            if o.has_front:
+                a.front, a.front_rate = 0.0, self.k("STAND_FAST_DPS")
             if abs(tilt) > o.fall_angle and self.phase_t > 0.05:
                 a.status = FAILED
-            ok = abs(tilt) < self.k("GETUP_OK_DEG") and abs(o.pitch_rate) < self.k("GETUP_OK_RATE_DPS") and o.stand < self.k("GETUP_STOWED_DEG")
+            ok = abs(tilt) < self.k("GETUP_OK_DEG") and abs(o.pitch_rate) < self.k("GETUP_OK_RATE_DPS") and \
+                o.stand < self.k("GETUP_STOWED_DEG") and (not o.has_front or o.front < self.k("GETUP_STOWED_DEG"))
             self.ok_t = self.ok_t + o.dt if ok else 0.0
             if self.ok_t >= self.k("GETUP_OK_S"):
                 a.status = DONE
@@ -331,12 +388,14 @@ class RestDown(Skill):
 
 class Catch(Skill):
     """Started by the supervisor on a fall: stand out at full speed to the rest angle, wheels held for a moment,
-    then free; done once the body rests on the stand, failed if it ended up elsewhere (face down)."""
+    then free; done once the body rests on the stand, failed if it ended up elsewhere (face down).
+    A forward fall with a front stand (Obs.has_front) is caught by the front leg, mirrored."""
     skill_id, name = SK_CATCH, "catch"
 
     def start(self, o: Obs) -> None:
         self.ok_t = 0.0
         self.back = o.pitch < 0
+        self.front = (not self.back) and o.has_front and self.fgeom is not None
 
     def step(self, o: Obs) -> Action:
         target = rest_pitch_deg(o.rest_deg)
@@ -348,10 +407,22 @@ class Catch(Skill):
             a = Action(phase=PH_CATCH, stand=q_cap, stand_rate=self.k("STAND_FAST_DPS"))
         else:
             a = Action(phase=PH_CATCH, stand=q_target, stand_rate=self.k("CATCH_SLOW_DPS"))
-        a.wheels = W_HOLD if (o.t < self.k("CATCH_HOLD_S") and self.back) else W_OFF
+        ftarget = 0.0
+        if self.front:     # forward fall: the front stand catches it (fast to the alpha-45 angle, then slowly)
+            ftarget = front_rest_pitch_deg(o.front_rest_deg)
+            qf = self.fgeom.q_touch_deg(ftarget)
+            qf_cap = min(qf, self.fgeom.q_touch_deg(front_rest_pitch_deg(self.k("CATCH_FAST_MAX_ALPHA"))))
+            if o.front_cmd < qf_cap - 0.5:
+                a.front, a.front_rate = qf_cap, self.k("STAND_FAST_DPS")
+            else:
+                a.front, a.front_rate = qf, self.k("CATCH_SLOW_DPS")
+        elif o.has_front:  # backward (or no front catch): the front leg stays folded
+            a.front, a.front_rate = 0.0, self.k("STAND_FAST_DPS")
+        a.wheels = W_HOLD if (o.t < self.k("CATCH_HOLD_S") and (self.back or self.front)) else W_OFF
         if o.t > self.k("CATCH_HOLD_S"):
             a.phase = PH_SETTLE
-        on_stand = o.pitch < 0 and abs(o.pitch - target) < self.k("CATCH_OK_DEG")
+        on_stand = (o.pitch < 0 and abs(o.pitch - target) < self.k("CATCH_OK_DEG")) or \
+            (self.front and o.pitch > 0 and abs(o.pitch - ftarget) < self.k("CATCH_OK_DEG"))
         still = abs(o.pitch_rate) < self.k("REST_OK_RATE_DPS")
         self.ok_t = self.ok_t + o.dt if (still and o.t > 0.2) else 0.0
         if self.ok_t >= self.k("REST_OK_S"):
@@ -364,8 +435,8 @@ class Catch(Skill):
 class Turn(Skill):
     """Turn in place by `arg` cdeg (turn_left +, turn_right -, spin 360° by default) while balancing."""
 
-    def __init__(self, geom, skill_id):
-        super().__init__(geom)
+    def __init__(self, geom, skill_id, fgeom=None):
+        super().__init__(geom, fgeom)
         self.skill_id = skill_id
         self.name = SKILL_NAMES[skill_id]
         self.sign = -1.0 if skill_id == SK_TURN_RIGHT else 1.0
@@ -481,18 +552,18 @@ class Sequence:
         return list(fr[-1][1])
 
 
-def builtin_for(skill_id: int, geom: StandGeometry) -> Optional[Skill]:
+def builtin_for(skill_id: int, geom: StandGeometry, fgeom: Optional[StandGeometry] = None) -> Optional[Skill]:
     """A fresh built-in controller for skill_id (None if there is none)."""
     if skill_id == SK_GET_UP:
-        return GetUp(geom)
+        return GetUp(geom, fgeom)
     if skill_id == SK_REST_DOWN:
-        return RestDown(geom)
+        return RestDown(geom, fgeom)
     if skill_id == SK_CATCH:
-        return Catch(geom)
+        return Catch(geom, fgeom)
     if skill_id in (SK_TURN_LEFT, SK_TURN_RIGHT, SK_SPIN):
-        return Turn(geom, skill_id)
+        return Turn(geom, skill_id, fgeom)
     if skill_id == SK_DRIVE_STRAIGHT:
-        return DriveStraight(geom)
+        return DriveStraight(geom, fgeom)
     return None
 
 
@@ -502,8 +573,8 @@ class PackageSkill(Skill):
     or their timeout; any skill ends at skill.yaml `timeout_s` (default 8 s)."""
     source = "package"
 
-    def __init__(self, geom, meta: dict, pj: dict):
-        super().__init__(geom)
+    def __init__(self, geom, meta: dict, pj: dict, fgeom: Optional[StandGeometry] = None):
+        super().__init__(geom, fgeom)
         self.skill_id = int(meta["id"])
         self.name = str(meta.get("name", f"skill{self.skill_id}"))
         self.version = str(meta.get("version", "0"))
@@ -525,7 +596,7 @@ class PackageSkill(Skill):
             raise ValueError(f"unknown policy kind {self.kind!r}")
         self.inner: Optional[Skill] = None
         if self.kind == "gains" and self.skill_id != SK_BALANCE:   # tuned built-in
-            self.inner = builtin_for(self.skill_id, geom)
+            self.inner = builtin_for(self.skill_id, geom, self.fgeom)
             if self.inner is None:
                 raise ValueError(f"kind gains: no built-in controller for skill id {self.skill_id}")
             self.inner.tune(self.gains)
@@ -567,7 +638,8 @@ class PackageSkill(Skill):
         tilt = o.pitch - o.pitch_trim
         a.phase = PH_STAND_PUSH if abs(tilt) > 15 else PH_BALANCE
         if self.skill_id == SK_GET_UP:
-            ok = abs(tilt) < GETUP_OK_DEG and abs(o.pitch_rate) < GETUP_OK_RATE_DPS and o.stand < GETUP_STOWED_DEG
+            ok = abs(tilt) < GETUP_OK_DEG and abs(o.pitch_rate) < GETUP_OK_RATE_DPS and o.stand < GETUP_STOWED_DEG \
+                and (not o.has_front or o.front < GETUP_STOWED_DEG)
             self.ok_t = self.ok_t + o.dt if ok else 0.0
             if self.ok_t >= GETUP_OK_S:
                 a.status = DONE
@@ -584,8 +656,8 @@ class PackageSkill(Skill):
         return a
 
 
-def load_package_skills(skills_dir: str, geom: StandGeometry, log: Optional[Callable[[str], None]] = None
-                        ) -> Dict[int, PackageSkill]:
+def load_package_skills(skills_dir: str, geom: StandGeometry, log: Optional[Callable[[str], None]] = None,
+                        fgeom: Optional[StandGeometry] = None) -> Dict[int, PackageSkill]:
     """Promoted skills from <skills_dir>/index.yaml (or every <name>/skill.yaml with status: promoted)."""
     out: Dict[int, PackageSkill] = {}
     if not skills_dir or not os.path.isdir(skills_dir):
@@ -609,7 +681,7 @@ def load_package_skills(skills_dir: str, geom: StandGeometry, log: Optional[Call
             if not os.path.isfile(idx) and meta.get("status", "promoted") != "promoted":
                 continue
             pj = json.load(open(os.path.join(d, "policy.json")))
-            sk = PackageSkill(geom, meta, pj)
+            sk = PackageSkill(geom, meta, pj, fgeom)
             out[sk.skill_id] = sk
         except Exception as e:  # a broken package must never take the robot down: built-in stays
             if log:
@@ -623,13 +695,15 @@ class SkillRuntime:
     changes, step() every tick, and reads `status` / `action`."""
 
     def __init__(self, geom: Optional[StandGeometry] = None, skills_dir: Optional[str] = None,
-                 log: Optional[Callable[[str], None]] = None):
+                 log: Optional[Callable[[str], None]] = None, front_geom: Optional[StandGeometry] = None):
         self.geom = geom or StandGeometry()
+        self.fgeom = front_geom or self.geom.mirrored()   # front stand; used when Obs.has_front
+        g, f = self.geom, self.fgeom
         self.builtin: Dict[int, Skill] = {
-            SK_GET_UP: GetUp(self.geom), SK_REST_DOWN: RestDown(self.geom), SK_CATCH: Catch(self.geom),
-            SK_TURN_LEFT: Turn(self.geom, SK_TURN_LEFT), SK_TURN_RIGHT: Turn(self.geom, SK_TURN_RIGHT),
-            SK_SPIN: Turn(self.geom, SK_SPIN), SK_DRIVE_STRAIGHT: DriveStraight(self.geom)}
-        self.packages = load_package_skills(skills_dir, self.geom, log) if skills_dir else {}
+            SK_GET_UP: GetUp(g, f), SK_REST_DOWN: RestDown(g, f), SK_CATCH: Catch(g, f),
+            SK_TURN_LEFT: Turn(g, SK_TURN_LEFT, f), SK_TURN_RIGHT: Turn(g, SK_TURN_RIGHT, f),
+            SK_SPIN: Turn(g, SK_SPIN, f), SK_DRIVE_STRAIGHT: DriveStraight(g, f)}
+        self.packages = load_package_skills(skills_dir, self.geom, log, self.fgeom) if skills_dir else {}
         self.active: Optional[Skill] = None
         self.active_id = SK_NONE
         self.t = 0.0
@@ -682,18 +756,26 @@ class SkillRuntime:
 
 
 class StandManager:
-    """Where the kickstand goes when no skill drives it (firmware lib/skills StandManager)."""
+    """Where the kickstands go when no skill drives them (firmware lib/skills StandManager)."""
 
-    def __init__(self, geom: StandGeometry):
+    def __init__(self, geom: StandGeometry, front_geom: Optional[StandGeometry] = None):
         self.geom = geom
+        self.fgeom = front_geom
         self.trim = 0.0      # RESTING closed-loop correction, deg
+        self.ftrim = 0.0     # ... of the front stand
 
     def target(self, state: int, override: int, override_rest: float, o: Obs, prev: float) -> float:
-        """state: supervisor state; override: STAND mode (0 stow, 1 deploy, 2 auto). Returns deg."""
+        """Rear stand. state: supervisor state; override: STAND mode (0 stow, 1 deploy, 2 auto). Returns deg."""
         rest = override_rest if override_rest > 0 else o.rest_deg
         q_rest = self.geom.q_touch_deg(rest_pitch_deg(rest))
+        tilt = o.pitch - o.pitch_trim
         if state == 5:                                    # ESTOP: deployed is the safe state
+            if o.has_front and tilt > o.fall_angle:       # face down: the front stand props it, rear stays out
+                return prev
             return max(prev, q_rest) if prev > q_rest else q_rest
+        if state == 10 and o.has_front and o.pitch > 0:   # resting on the front stand
+            self.trim = 0.0
+            return 0.0
         if state == 10:                                   # RESTING: hold the rest angle on the IMU
             err = rest_pitch_deg(rest) - o.pitch           # body too low -> push more
             if abs(err) > 1.0:
@@ -712,6 +794,42 @@ class StandManager:
         if state == 1:                                    # IDLE: deploy when lying back, else leave it alone
             return q_rest if o.pitch - o.pitch_trim < -o.fall_angle else prev
         if state in (2, 3, 6):                            # ARMED_WAIT, BALANCING, WHEELS_TEST: stowed
+            return 0.0
+        return prev
+
+    def front_target(self, state: int, override: int, override_rest: float, o: Obs, prev: float) -> float:
+        """Front stand (mirror of target): deployed is the safe state face down (props the nose, phone off the
+        floor), stowed while balancing, out of the way lying on the back. 0 without a front stand."""
+        if self.fgeom is None or not o.has_front:
+            self.ftrim = 0.0
+            return 0.0
+        rest = override_rest if override_rest > 0 else o.front_rest_deg
+        fp = front_rest_pitch_deg(rest)
+        q_rest = self.fgeom.q_touch_deg(fp)
+        tilt = o.pitch - o.pitch_trim
+        if state == 5:                                    # ESTOP
+            if tilt < -o.fall_angle:                      # on its back: the rear stand props it
+                return prev
+            return max(prev, q_rest)
+        if state == 10:                                   # RESTING
+            if o.pitch <= 0:                              # ... on the rear stand
+                self.ftrim = 0.0
+                return 0.0
+            err = o.pitch - fp                            # nose too low -> push further out
+            if abs(err) > 1.0:
+                self.ftrim = clampf(self.ftrim + RESTING_TRIM_DPS * err * o.dt, -RESTING_TRIM_MAX_DEG,
+                                    RESTING_TRIM_MAX_DEG)
+            return clampf(q_rest + self.ftrim, 0.0, STAND_MAX_DEG)
+        self.ftrim = 0.0
+        if tilt < -o.fall_angle:                          # on its back: the front leg would lever the rear down
+            return 0.0
+        if override == 0:
+            return 0.0
+        if override == 1:
+            return q_rest
+        if state in (1, 4) and tilt > o.fall_angle:       # IDLE / FALLEN face down: prop the nose
+            return q_rest
+        if state in (2, 3, 6):
             return 0.0
         return prev
 

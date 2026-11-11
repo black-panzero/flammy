@@ -396,10 +396,12 @@ bool parse_info(const uint8_t* p, size_t len, Info* info) {
   return true;
 }
 
-size_t build_stand(uint8_t* p, uint8_t mode, double angle_cdeg) {
+size_t build_stand(uint8_t* p, uint8_t mode, double angle_cdeg, uint8_t which) {
   p[0] = mode;
   put_i16(p + 1, clamp_i16(angle_cdeg));
-  return STAND_LEN;
+  if (which == STAND_REAR) return STAND_LEN;
+  p[3] = which;
+  return STAND_WHICH_LEN;
 }
 
 size_t build_skill(uint8_t* p, uint8_t skill_id, uint8_t action, double arg) {
@@ -410,9 +412,10 @@ size_t build_skill(uint8_t* p, uint8_t skill_id, uint8_t action, double arg) {
 }
 
 bool parse_stand(const uint8_t* p, size_t len, Stand* s) {
-  if (len != STAND_LEN) return false;
+  if (len != STAND_LEN && len != STAND_WHICH_LEN) return false;
   s->mode = p[0];
   s->angle_cdeg = get_i16(p + 1);
+  s->which = len == STAND_WHICH_LEN ? p[3] : (uint8_t)STAND_REAR;
   return true;
 }
 
@@ -470,11 +473,14 @@ size_t build_actuators(uint8_t* p, const Actuators& a) {
   p[16] = a.phase;
   p[17] = a.skill_id;
   put_u16(p + 18, clamp_u16(a.skill_t_ms));
-  return ACTUATORS_LEN;
+  if (!a.has_front) return ACTUATORS_LEN;
+  put_i16(p + 20, clamp_i16(a.front_stand_deg * 100.0));
+  put_i16(p + 22, clamp_i16(a.front_stand_cmd_deg * 100.0));
+  return ACTUATORS_FRONT_LEN;
 }
 
 bool parse_actuators(const uint8_t* p, size_t len, Actuators* a) {
-  if (len != ACTUATORS_LEN) return false;
+  if (len != ACTUATORS_LEN && len != ACTUATORS_FRONT_LEN) return false;
   a->t_ms = get_u32(p);
   a->thrust_l = get_i16(p + 4) / 1000.0;
   a->thrust_r = get_i16(p + 6) / 1000.0;
@@ -485,6 +491,9 @@ bool parse_actuators(const uint8_t* p, size_t len, Actuators* a) {
   a->phase = p[16];
   a->skill_id = p[17];
   a->skill_t_ms = get_u16(p + 18);
+  a->has_front = len == ACTUATORS_FRONT_LEN;
+  a->front_stand_deg = a->has_front ? get_i16(p + 20) / 100.0 : 0.0;
+  a->front_stand_cmd_deg = a->has_front ? get_i16(p + 22) / 100.0 : 0.0;
   return true;
 }
 

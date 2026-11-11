@@ -2,8 +2,11 @@
 //   imuTile()        accel (g) and gyro (°/s) sparklines with x/y/z readouts, fused pitch / roll, accel trust
 //   driveBars(canvas) per wheel: measured speed (ink) and commanded thrust (ember); duty in the legend
 //   recoveryPanel()  state badge, the get-up phase strip (detect → stand push → swing up → catch → balance, with
-//                    the times of the last get-up), stand angle + Stow / Deploy / Auto + rest angle, skill buttons
-// UI -> server: {type:'stand', mode:'stow'|'deploy'|'auto', angle_deg}, {type:'skill', skill, skill_id, action:'start'|'stop', arg}
+//                    the times of the last get-up; the push reads "Front push" when the front leg did it), one row per
+//                    kickstand (rear, and front when ACTUATORS carries it) with its angle + Stow / Deploy / Auto, the
+//                    rest angle of either stand, skill buttons
+// UI -> server: {type:'stand', mode:'stow'|'deploy'|'auto', angle_deg, which:'rear'|'front'|'both'},
+//               {type:'skill', skill, skill_id, action:'start'|'stop', arg}
 import { h, setText, sfmt, timeAgo } from '../ui.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
@@ -144,27 +147,59 @@ const SKILLS = [
 export function recoveryPanel() {
   const badge = h('span.chip', h('span.dot'), h('span.lbl', '—'));
   const lastLine = h('span.faint.rec-last');
+  const PH_TITLE = ['', 'Detect the fall and which side is down', 'A stand pushes the body up (rear lying back, front face down)',
+    'Wheels swing it upright', 'Balance loop catches it', 'Balancing'];
   const stepEls = STEPS.map(([p, label]) => {
-    const t = h('span.num.ph-t', '');
-    const li = h('li.ph', { 'data-p': String(p), title: ['', 'Detect the fall and which side is down', 'Stand pushes the body up', 'Wheels swing it upright', 'Balance loop catches it', 'Balancing'][p] }, h('i.ph-bar'), h('span.ph-label', label), t);
-    li._t = t; return li;
+    const t = h('span.num.ph-t', ''), lab = h('span.ph-label', label);
+    const li = h('li.ph', { 'data-p': String(p), title: PH_TITLE[p] }, h('i.ph-bar'), lab, t);
+    li._t = t; li._lab = lab; li._base = label; return li;
   });
   const strip = h('ol.phase-strip', { 'aria-label': 'Get-up phases' }, stepEls);
-  const standNow = h('span.num.stand-big', '—');
-  const standCmd = h('span.faint.num.stand-cmd', '');
-  const modeSeg = h('div.seg.stand-seg', { role: 'group', 'aria-label': 'Stand' },
-    [['stow', 'Stow'], ['deploy', 'Deploy'], ['auto', 'Auto']].map(([m, l]) => h('button', { 'data-m': m, 'aria-pressed': 'false', onclick: () => standMode(m) }, l)));
+  // one row per kickstand: rear (stand_*), front (front_stand_*, only when the robot reports it)
+  const REST = {   // the rest angle each stand holds, from the ground (param id, name, slider range)
+    rear: { id: 26, name: 'stand_rest_deg', min: 1, max: 60, def: 45 },
+    front: { id: 33, name: 'front_rest_deg', min: 30, max: 60, def: 50 },
+  };
+  const standRow = (which, label) => {
+    const now_ = h('span.num.stand-big', '—'), cmd = h('span.faint.num.stand-cmd', '');
+    const seg = h('div.seg.stand-seg', { role: 'group', 'aria-label': `${label} stand` },
+      [['stow', 'Stow'], ['deploy', 'Deploy'], ['auto', 'Auto']].map(([m, l]) => h('button', { 'data-m': m, 'aria-pressed': 'false', onclick: () => standMode(which, m) }, l)));
+    const el = h('div.stand-row', { 'data-which': which }, h('div.stand-read', h('span.faint', label), h('div', now_, cmd)), seg);
+    return { el, now: now_, cmd, seg };
+  };
+  const rearRow = standRow('rear', 'Stand'), frontRow = standRow('front', 'Front stand');
+  frontRow.el.hidden = true;
+  let restWhich = 'rear';
   const rest = h('input.range', { type: 'range', min: 1, max: 60, step: 1, value: 45, 'aria-label': 'Rest angle from the ground' });
   const restOut = h('span.num.slider-out', '45°');
-  const updRest = () => { setText(restOut, `${rest.value}°`); rest.style.setProperty('--p', `${((rest.value - 1) / 59) * 100}%`); };
+  const restSeg = h('div.seg.rest-which', { role: 'group', 'aria-label': 'Rest angle of' },
+    [['rear', 'Rear'], ['front', 'Front']].map(([k, l]) => h('button', { 'data-k': k, 'aria-pressed': String(k === 'rear'), onclick: () => setRestWhich(k) }, l)));
+  restSeg.hidden = true;
+  const restRow = h('div.slider-row.rest-row', h('span.faint', 'Rest angle'), restSeg, rest, restOut);
+  const updRest = () => {
+    const R = REST[restWhich];
+    setText(restOut, `${rest.value}°`); rest.style.setProperty('--p', `${((rest.value - R.min) / (R.max - R.min)) * 100}%`);
+  };
+  function setRestWhich(k) {
+    restWhich = k;
+    const R = REST[k];
+    rest.min = R.min; rest.max = R.max;
+    rest.value = store.get('params')?.[R.name] ?? R.def;
+    rest.setAttribute('aria-label', `${k === 'front' ? 'Front' : 'Rear'} stand rest angle from the ground`);
+    restSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
+    updRest();
+  }
   rest.addEventListener('input', updRest); updRest();
   rest.addEventListener('change', () => {
-    const v = Number(rest.value);
-    send({ type: 'param_set', id: 26, name: 'stand_rest_deg', value: v });
-    if ((imu.act?.stand_cmd ?? 0) > 1) send({ type: 'stand', mode: 'deploy', angle_deg: v });
+    const v = Number(rest.value), R = REST[restWhich];
+    send({ type: 'param_set', id: R.id, name: R.name, value: v });
+    const dep = restWhich === 'front' ? imu.act?.front_cmd : imu.act?.stand_cmd;
+    if ((dep ?? 0) > 1) send({ type: 'stand', mode: 'deploy', angle_deg: v, which: restWhich });
   });
-  store.on('params', (p) => { const v = p?.stand_rest_deg; if (v != null && document.activeElement !== rest) { rest.value = v; updRest(); } }, { now: true });
-  function standMode(m) { send({ type: 'stand', mode: m, angle_deg: m === 'deploy' ? Number(rest.value) : 0 }); }
+  store.on('params', (p) => { const v = p?.[REST[restWhich].name]; if (v != null && document.activeElement !== rest) { rest.value = v; updRest(); } }, { now: true });
+  function standMode(which, m) {
+    send({ type: 'stand', mode: m, angle_deg: m === 'deploy' && which === restWhich ? Number(rest.value) : 0, which });
+  }
 
   const skillBtns = SKILLS.map(([k, l, arg]) => h('button.btn.btn-sm.skill-btn', { 'data-k': k, 'aria-pressed': 'false', onclick: () => send({ type: 'skill', skill: k, skill_id: SKILL_IDS[k], action: 'start', arg }) }, l));
   const stopBtn = h('button.btn.btn-sm.skill-btn.skill-stop', { onclick: () => send({ type: 'skill', skill: imu.act?.skill || 'balance', skill_id: imu.act?.skill_id || 0, action: 'stop', arg: 0 }) }, icon('stop'), 'Stop');
@@ -172,8 +207,8 @@ export function recoveryPanel() {
   const el = h('div.recovery',
     h('div.rec-top', badge, lastLine),
     strip,
-    h('div.stand-row', h('div.stand-read', h('span.faint', 'Stand'), h('div', standNow, standCmd)), modeSeg),
-    h('div.slider-row.rest-row', h('span.faint', 'Rest angle'), rest, restOut),
+    rearRow.el, frontRow.el,
+    restRow,
     h('div.skill-grid', skillBtns, stopBtn));
 
   let lastA = -1, lastRec = null, lastState = '';
@@ -184,6 +219,10 @@ export function recoveryPanel() {
     const phase = imu.act?.phase || 0;
     for (const li of stepEls) {
       const p = Number(li.dataset.p), t = g?.marks?.[p];
+      if (p === 2) {   // the face-down get-up pushes with the front leg
+        setText(li._lab, g?.side === 'front' ? 'Front' : li._base);
+        li.title = g?.side === 'front' ? 'The front stand levers the body up from face down' : PH_TITLE[2];
+      }
       const st = live && phase === p ? 'active' : t != null ? 'done' : 'todo';
       li.dataset.st = st;
       setText(li._t, t != null && g ? `+${(t - g.start).toFixed(1)} s` : '');
@@ -211,10 +250,20 @@ export function recoveryPanel() {
     if (imu.actVersion === lastA) return;
     lastA = imu.actVersion;
     const a = imu.act; if (!a) return;
-    setText(standNow, a.stand == null ? '—' : `${a.stand.toFixed(1)}°`);
-    setText(standCmd, a.stand_cmd == null ? '' : ` → ${a.stand_cmd.toFixed(0)}°`);
-    const dep = (a.stand_cmd ?? a.stand ?? 0) > 1;
-    modeSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === (dep ? 'deploy' : 'stow'))));
+    const showRow = (row, v, c) => {
+      setText(row.now, v == null ? '—' : `${v.toFixed(1)}°`);
+      setText(row.cmd, c == null ? '' : ` → ${c.toFixed(0)}°`);
+      const dep = (c ?? v ?? 0) > 1;
+      row.seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === (dep ? 'deploy' : 'stow'))));
+    };
+    showRow(rearRow, a.stand, a.stand_cmd);
+    const hasFront = a.front != null;
+    if (frontRow.el.hidden === hasFront) {
+      frontRow.el.hidden = !hasFront; restSeg.hidden = !hasFront; restRow.classList.toggle('has-which', hasFront);
+      setText(rearRow.el.querySelector('.stand-read .faint'), hasFront ? 'Rear stand' : 'Stand');
+      if (!hasFront && restWhich === 'front') setRestWhich('rear');
+    }
+    if (hasFront) showRow(frontRow, a.front, a.front_cmd);
     skillBtns.forEach(b => b.setAttribute('aria-pressed', String(!!a.skill_id && b.dataset.k === a.skill)));
     if (a.phase !== lastRec) { lastRec = a.phase; renderStrip(); }
   });

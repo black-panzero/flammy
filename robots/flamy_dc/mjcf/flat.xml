@@ -1,0 +1,11 @@
+<!-- Flamy on an empty floor: used by robots/flamy_dc/training/ (eval, gain search) so long runs never meet obstacles. -->
+<mujoco model="flamy_flat">
+  <include file="flamy.xml"/>
+  <worldbody>
+    <light name="key" pos="1 1 3" dir="-0.3 -0.3 -1" diffuse="0.7 0.7 0.7"/>
+    <geom name="floor" type="plane" size="50 50 0.05" rgba="0.85 0.82 0.78 1" friction="1.0 0.01 0.0005"/>
+  </worldbody>
+  <keyframe>
+    <key name="home" qpos="0 0 0.033 1 0 0 0 0 0 0"/>
+  </keyframe>
+</mujoco>

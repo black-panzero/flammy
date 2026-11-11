@@ -7,6 +7,10 @@ The mechanical source of truth is the parametric FreeCAD script
 `physical` / `mass_properties` sections of `robots/flamy/robot.yaml`. Electrical wiring is covered in
 `WIRING.md` (this folder).
 
+This robot is **Flamy 2**, the stepper Flamy. The phone head (screw clamp, portrait / landscape, pan and
+tilt) is described in `HEAD_AND_DRIVES.md`. **Flamy 1**, the TT DC gear-motor Flamy, is its own robot:
+`robots/flamy_dc` (`docs/ASSEMBLY.md` there).
+
 Frame used everywhere: origin at the **axle centre**, x forward (screen side), y left, z up.
 
 ![front](../cad/renders/flamy_front34.png)
@@ -19,18 +23,18 @@ Frame used everywhere: origin at the **axle centre**, x forward (screen side), y
 | −24 … 36 mm | printed U-chassis: bottom deck + two motor side plates; NEMA17s on the inner faces, shafts outward | the heaviest parts (560 g) sit on the axle, so they add mass but no pitch inertia |
 | 0 mm (axle plane) | MPU-6050 (GY-521) on a printed pedestal, between the motors, chip centred on x = y = 0 | at the pivot the accelerometer sees no tangential acceleration from pitching |
 | 44 mm | electronics deck: ESP32 DevKit V1 on header sockets, 2 × A4988 with heatsinks, 100 µF bulk cap | short motor leads, USB port faces right (−y) for flashing |
-| 104 mm | battery deck: 3S 18650 pack (strap), LM2596 buck (right), rocker kill switch (left, faces rear) | the pack is mid-high, which raises the CoM and slows the fall |
-| 165 mm | top deck with a dovetail rail | carries the cradle |
-| 187–333 mm | ember cradle + iPhone 13 (portrait, screen forward), slides ±12 mm fore-aft on the rail | the 174 g phone is the top mass; the slide trims the CoM over the axle |
+| 104 mm | battery deck: 3S 18650 pack (strap), LM2596 buck (right), rocker kill switch (left, between the standoffs, faces left) | the pack is mid-high, which raises the CoM and slows the fall |
+| 142 mm | top deck: neck base on four slotted M3 screws (±6 mm fore-aft), 6 V servo regulator on the left strip | the slots trim the CoM over the axle |
+| 145–258 mm | neck: MG90S pan servo through the deck, turntable, mast + fork with the MG90S tilt servo | pan ±90°, tilt −30° … +60° |
+| 184–331 mm | screw clamp + iPhone 13 (portrait or landscape, screen forward) on the tilt block | the tilt axis passes 24 mm behind the head's CoM, so the tilt servo holds it at 34 % of stall |
 | −13 … 27 mm, behind the motors | **rear kickstand**: DS3218MG servo (axis along y at x −33, z +20) in a PETG bracket; PETG leg stowed flat against the back of the stack, TPU foot pad behind the top deck | catches backward falls, holds the body leaning back at `stand_rest_deg`, pushes it back up |
-| +20 … +40 mm, 52 mm ahead of the chassis | **front bumper**: PETG struts on the motor plates, TPU nose bar at x 90, z 40 | forward falls stop on nose + tires at ~47°, phone ≥ 150 mm off the floor |
-| 345 mm | **phone guard hoop** on the cradle, 24 mm ahead of the screen | violent forward tumbles end on nose + hoop, never on the screen |
+| +54 … +66 mm, 72 mm ahead of the chassis | **front bumper**: PETG struts on the motor plates, TPU nose bar at x 110, z 60 | a slow forward topple stops on nose + tires at 47°, phone 145 mm off the floor (the old nose at x 90, z 40 let the heavier head roll over it) |
+| 353 mm | **phone guard**: spine on the tilt block, front bar 36 mm ahead of the screen and 22 mm above the phone, rear bar behind the tilt axis | a shoved forward tumble ends on nose + guard at 80° with the phone 20–30 mm off the floor |
 
-CAD result: **1435 g** total (1272 g before the kickstand, bumper and guard), body CoM **73 mm** above
-the axle and 0.1 mm behind it with the cradle at +6 mm and the leg stowed, pitch inertia about the axle
-0.0204 kg·m² (body + stowed leg), equivalent pendulum length 210 mm (open-loop fall pole ≈ 0.9 Hz). The
-battery sits 5 mm forward of centre (`bat_x`) and the cradle default moved from +4 to +6 mm to balance the
-rear stand.
+CAD result: **1576 g** total with an iPhone 13, body CoM **87 mm** above the axle and 0.2 mm ahead of it
+with the neck at −7 mm and the leg stowed, pitch inertia about the axle 0.0285 kg·m² (body + stowed
+leg), equivalent pendulum length 220 mm. The battery sits 5 mm behind centre (`bat_x`) to balance the
+phone, which now rides 19 mm ahead of the axle.
 
 ![on the stand](../cad/renders/flamy_stand_side.png)
 ![resting low](../cad/renders/flamy_stand_resting.png)
@@ -47,20 +51,17 @@ layers, 20 % gyroid**. The mass model assumes exactly these settings. Accent par
 | `imu_pedestal` | 1 | PLA grey | 3.3 | M2.5 self-tapping into the centre |
 | `deck_electronics` | 1 | PLA grey | 20.3 | 3 mm, cable slots |
 | `deck_battery` | 1 | PLA grey | 20.7 | strap slots |
-| `deck_top` | 1 | PLA grey | 21.1 | |
-| `cradle_rail` + 2 × `rail_endstop` | 1 + 2 | PLA grey | 7.6 | print the rail on its side for clean dovetail flanks |
+| `deck_top` | 1 | PLA grey | 20.4 | window for the pan servo, 4 × M3 for the neck base |
+| head (`neck_base` … `phone_guard`, with servos and screws) | | PETG / TPU | 207 | see `HEAD_AND_DRIVES.md` |
 | `switch_housing` | 1 | PLA grey | 3.1 | KCD1 21 × 15 mm cut-out |
-| `phone_cradle` | 1 | **PLA ember** | 27.3 | print upright, tree supports under the slider only |
 | wheel `hub` | 2 | **PLA ember** | ≈ 20 each | 5 mm D-bore, set screw onto the coupler |
 | wheel `tire` | 2 | TPU 95A dark grey | ≈ 23 each | press over the hub |
 | `hubcap` | 2 | PLA black | 2 | |
 | `stand_leg` | 1 | **PETG ember** | 24.9 | print flat on its side, **4 perimeters, 40 % infill**; ream the hub bores (2.4 mm horn side for M2.5, 3.2 mm idler side) |
 | `stand_foot_pad` | 1 | TPU 85A black | 4.3 | sleeve, slide over the foot bar before closing the leg; 100 % / 50 % infill |
 | `stand_bracket` | 1 | PETG grey | 10.8 | print on the floor plate; flange screw holes 2.0 mm for M2.5 self-tapping |
-| `bumper_frame` (2 struts + bar) | 1 | PETG grey | 13.3 | print on its side; 2 × M3 per strut into the motor side plates (drill 3.2 mm through the plates at x 28 / 34, z 20) |
+| `bumper_frame` (2 struts + bar) | 1 | PETG grey | 16.3 | print on its side; 2 × M3 per strut into the motor side plates (drill 3.2 mm through the plates at x 28 / 34, z 20) |
 | `front_bumper` | 1 | TPU 95A black | 9.1 | nose sleeve, pushed over the bar |
-| `phone_guard` | 1 | PETG ember | 14.0 | glue/fuse to the cradle side walls (or print the cradle with it as one part) |
-| `phone_guard_pad` | 1 | TPU 95A black | 4.1 | sleeve over the hoop bar |
 
 ## Bill of materials (with the masses used by the simulation)
 
@@ -75,12 +76,13 @@ layers, 20 % gyroid**. The mass model assumes exactly these settings. Accent par
 | KCD1 rocker switch (kill switch, battery +) | 1 | 4 | |
 | 100 µF 25 V electrolytic across VMOT | 1 | 1.5 | at the A4988 sockets |
 | 5 mm bore aluminium flange coupler | 2 | 6 | wheel link |
-| M3 aluminium hex standoffs 5.5 AF, M-F | 12 | 0.052 g/mm | stacks: 65 mm = 40 + 25, 57 mm = 45 + 12, 58 mm = 45 + 12 + 1 mm washer |
-| M3 screws / nuts, M2.5 for the IMU, M3 thumbscrew for the cradle | — | 18 total | |
+| M3 aluminium hex standoffs 5.5 AF, M-F | 12 | 0.052 g/mm | stacks: 65 mm = 40 + 25, 57 mm = 45 + 12, 35 mm |
+| M3 screws / nuts, M2.5 for the IMU | — | 18 total | |
+| MG90S micro servo + head screws | 2 | 13.4 | see `HEAD_AND_DRIVES.md` |
 | wiring (motor leads, 18 AWG power, I²C, divider 30 k / 10 k) | — | 25 | |
 | iPhone 13 | 1 | 174 | 146.7 × 71.5 × 7.65 mm |
 | **DS3218MG** metal-gear servo, 20 kg·cm @ 6 V, 0.15 s/60°, 180° (PWM 500–2500 µs) | 1 | 60 | kickstand; comes with the 25T aluminium disc horn (4 g) |
-| 6.0 V ≥ 4 A step-down (XL4015 module or Pololu D24V50F6) | 1 | 12.5 | servo supply only, on the battery-deck left strip; set 6.0 V before connecting |
+| 6.0 V ≥ 4 A step-down (XL4015 module or Pololu D24V50F6) | 1 | 12.5 | supply for the stand servo and both neck servos, on the top-deck left strip; set 6.0 V before connecting |
 | M3 × 12 shoulder screw + 3 mm brass bushing | 1 | 2.1 | idler pivot of the leg (coaxial with the servo spline) |
 | M2.5 × 8 screws | 8 | — | 4 × horn → leg hub, 4 × servo flange → bracket |
 | servo extension lead 15 cm (3-wire) | 1 | 5 | up the back through the electronics-deck slot |
@@ -97,17 +99,17 @@ layers, 20 % gyroid**. The mass model assumes exactly these settings. Accent par
    A4988 current limit (Vref ≈ 0.6–0.8 V for 1.5 A motors) **before** fitting the motors' plugs. Pass
    the motor leads up through the side slots.
 5. **Second standoffs** (57 mm) and the **battery deck**: buck on the right strip (adjust it to 5.1 V
-   first), switch housing and rocker on the left (lever faces rear), pack in the middle with the strap.
+   first), switch housing and rocker on the left between the standoffs (lever faces left), pack in the middle with the strap.
    Battery + -> switch -> 12 V bus -> VMOT (+ 100 µF) and buck IN; buck OUT -> ESP32 VIN.
    Divider 30 k / 10 k from the switched bus to GPIO34.
-6. **Third standoffs** (58 mm) and the **top deck**; slide the cradle rail in, fit the end stops, slide
-   the cradle on, and fit the thumbscrew from below.
+6. **Third standoffs** (35 mm) and the **top deck**; build the head on it (`HEAD_AND_DRIVES.md`):
+   pan servo through the window, neck base on its four slotted screws, turntable, retainer, mast,
+   tilt servo, tilt block, clamp, guard.
 7. **Wheels.** Couplers onto the motor shafts (flat), hubs onto the couplers, tires on, caps on. Check
    the track is 176 mm wheel centre to centre.
-8. **Phone.** Drop the iPhone into the cradle screen-forward; the rear camera sits in the free top-left
-   corner (seen from the back) and the Lightning port is accessible through the cup.
-9. **Kickstand** (see below), **front bumper** (two struts into the motor plates, TPU nose on the bar) and
-   the **phone guard** on the cradle.
+8. **Phone.** Open the jaws, put the phone in screen-forward and tighten the clamp knob. The jaws grip
+   the long edges at mid-height, so the cameras, the port and the buttons stay free.
+9. **Kickstand** (see below) and **front bumper** (two struts into the motor plates, TPU nose on the bar).
 10. Run `BRINGUP.md`: `WHEELS_TEST` on a stand first, then `CALIBRATE_IMU`, then balance.
 
 ## Rear kickstand
@@ -121,15 +123,15 @@ at `stand_rest_deg` (body axis to floor). Lying on the stowed leg = 2.5°.
 | rest angle α (body to floor) | 2.5 (stowed) | 10 | 20 | 30 | 45 | 60 | 80 | 85 (get-up end) |
 |---|---|---|---|---|---|---|---|---|
 | stand angle q | 0° | 8.6° | 20.3° | 32.3° | 50.7° | 69.4° | 94.3° | 100.4° |
-| static servo torque | 0.84 N·m | 0.81 | 0.75 | 0.70 | 0.56 | 0.38 | 0.12 | 0.07 |
+| static servo torque | 1.12 N·m | 1.08 | 1.00 | 0.91 | 0.72 | 0.51 | 0.18 | 0.10 |
 
 (full table: `cad/mass_properties.json` → `stand.kinematics` / `rest_map_alpha_to_q_deg`; roughly
 q ≈ 1.2 × (α − 2.5).) The servo torque is the static torque to hold or lift the body there with the wheels
 free to roll; it is largest lying flat (the leg is horizontal and carries almost the whole gravity moment of
-the body about the axle, 1.33 kg × 9.81 × 73 mm × sin 87.5° ≈ 0.95 N·m × (foot − pivot)/foot lever 0.89).
+the body about the axle, 1.47 kg × 9.81 × 87 mm × sin 87.5° ≈ 1.25 N·m × (foot − pivot)/foot lever 0.89).
 
-**Why a DS3218MG.** Worst case = lifting from the lowest rest angle: 0.84 N·m static. A 20 kg·cm
-(1.96 N·m @ 6 V) servo gives 2.3× margin, which also covers the dynamic push (MuJoCo: the push from 2.5°
+**Why a DS3218MG.** Worst case = lifting from the lowest rest angle: 1.12 N·m static with the 2-DOF head
+(0.84 N·m with the old fixed cradle). A 20 kg·cm (1.96 N·m @ 6 V) servo gives 1.8× margin, which also covers the dynamic push (MuJoCo: the push from 2.5°
 saturates the servo at stall for ~1 s and still completes) and catch impacts (servo saturates at stall,
 metal gears). An MG996R (≈ 1.0–1.1 N·m stall) would sit at ~80 % of stall holding the body flat and stall on
 any dynamic push: rejected. 180° travel is enough (0–135° used + trim); 270° versions also work (change
@@ -145,17 +147,27 @@ Assembly:
 4. Fit the leg: servo-side arm onto the horn (4 × M2.5), idler-side arm on the M3 shoulder screw through
    the brass bushing into the −y cheek. The leg must swing freely 0–135° with no contact with the decks.
 5. Wiring: servo lead up the back through the electronics-deck cable slot. Signal → ESP32 GPIO 13
-   (DevKit V1) / GPIO 14 (S3). Power from the 6 V buck on the battery deck (buck IN from the switched 12 V
+   (DevKit V1) / GPIO 14 (S3). Power from the 6 V buck on the top deck (buck IN from the switched 12 V
    bus, OUT → servo red/brown, GND common with the ESP32). Optional angle feedback: solder a thin wire to
    the servo pot wiper → GPIO 35 / GPIO 2 (through 10 k) so the firmware can read the real stand angle.
 6. Check: stowed, the robot balances as before; resting on the stand at 45°, the phone is ~175 mm off the
    floor; pushing the body down by hand on a deployed stand must not skip gear teeth.
 
-Feasibility in MuJoCo (`python3 robots/flamy/cad/stand_feasibility.py`, randomized friction / mass / CoM /
-servo and stepper torque / latency): backward falls are caught by the stand (100 %), get-up from resting at
-2.5–60° with stand push + LQR hand-over (100 %), controlled rest-down (100 %), forward topples stop on the
-bumper nose and wheel thrust (≥ 15–20 m/s² wheel acceleration command) gets up from there; a violent
-forward tumble ends on nose + phone guard (phone protected) where get-up is **not** possible without help.
+Feasibility in MuJoCo (`python3 robots/flamy/cad/stand_feasibility.py --n 8`, randomized friction / mass /
+CoM / servo and stepper torque / latency), re-run with the 2-DOF head (neck rigid at its neutral pose):
+
+| scenario | result |
+|---|---|
+| backward fall caught on the stand | 24 / 24 |
+| get-up from resting at 2.5 / 20 / 45 / 60° | 32 / 32 |
+| controlled rest-down | 24 / 24 |
+| slow forward topple | 16 / 16, stops on the nose at 47°, phone 145 mm up |
+| forward shove 15–30 N | 16 / 16, ends on nose + guard at 80°, phone 20–30 mm up |
+| get-up from face-down by wheel thrust | 25–75 % depending on the throw: **not reliable**, expect to lift it by hand |
+
+Margins are thinner than with the lighter fixed cradle: an intermediate build whose CoM sat 0.7 mm
+forward lost one catch trial and one rest-down trial out of 8. Trim the CoM with the neck slots before
+relying on the stand, and treat the catch and rest-down controllers as not yet re-tuned for this head.
 
 ## Measure the real CoM and update the model
 
@@ -169,12 +181,12 @@ Printed parts rarely come out at the CAD mass (infill, glue, wiring). Measure, t
    along the edge's normal.
 2. Slide the robot until it balances. Mark the contact line on the side plate.
 3. Measure from the motor shaft centre to the mark along the body's long axis: that is `h` (the CoM height
-   above the axle, without wheels). The CAD value is 73 mm with the phone at the nominal 260 mm (leg stowed).
+   above the axle, without wheels). The CAD value is 87 mm with the phone centre 258 mm above the axle (leg stowed, neck neutral).
 
 **Fore-aft CoM (balance trim).** Stand the robot on its wheels with the motors disabled (IDLE) on a flat
 floor and find the angle at which it rests balanced (hold it lightly; it hovers there). Read the pitch in
 Studio: `com_x = h · tan(pitch_rest)` (positive pitch_rest means the CoM is behind the axle). Either
-slide the cradle forward by `Δx_phone = com_x · m_body / 174 g` (rail ±12 mm), or set
+slide the neck base forward by `Δx = com_x · m_body / 316 g` (slots ±6 mm; 316 g is the head with the phone), or set
 `pitch_trim_deg = pitch_rest`.
 
 **Pitch inertia (optional, compound pendulum).** Hang the wheel-less robot upside-down from its motor

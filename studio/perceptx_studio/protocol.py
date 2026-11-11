@@ -41,6 +41,8 @@ STATES = ["boot", "idle", "armed_wait", "balancing", "fallen", "estop", "wheels_
 # state 8 "active": armed and driving/walking, for robots that do not balance (rover, crab)
 # 9 getting_up (get_up skill running), 10 resting (on the kickstand), 11 lowering (rest_down / catch in progress)
 STAND_MODES = ["stow", "deploy", "auto"]
+# STAND optional trailing `which` (absent = 0 rear): which kickstand the command is for
+STAND_WHICH = ["rear", "front", "both"]
 # ACTUATORS.phase: how the robot is getting up / lying down
 PHASES = ["none", "detect", "stand_push", "swing_up", "catch", "balance", "lower", "settle"]
 # skill ids (SKILL, ACTUATORS.skill_id); ids >= 32 are robot-package custom skills (robots/<id>/skills/)
@@ -86,6 +88,14 @@ PARAMS: Dict[int, Tuple[str, float, float, float]] = {
     29: ("stand_speed_dps", 120, 10, 600),
     30: ("getup_max_tries", 3, 1, 10),
     31: ("stand_trim_deg", 0, -20, 20),
+    # front kickstand (Flamy; a robot without the second servo ignores them)
+    32: ("front_stand_enable", 1, 0, 1),
+    33: ("front_rest_deg", 50, 30, 60),
+    34: ("front_stand_trim_deg", 0, -20, 20),
+    # neck (phone head): pan / tilt targets and their slew rate. Commands as params: PARAM_SET moves the head.
+    35: ("neck_pan_deg", 0, -90, 90),
+    36: ("neck_tilt_deg", 0, -30, 60),
+    37: ("neck_speed_dps", 180, 10, 600),
 }
 PARAM_IDS = {v[0]: k for k, v in PARAMS.items()}
 
@@ -93,8 +103,10 @@ STATE_FMT = "<IhhhhhiihHBBBhhH"  # 35 bytes
 assert struct.calcsize(STATE_FMT) == 35
 IMU_FMT = "<IhhhhhhhhB"  # 21 bytes
 assert struct.calcsize(IMU_FMT) == 21
-ACTUATORS_FMT = "<IhhhhhhBBH"  # 20 bytes
+ACTUATORS_FMT = "<IhhhhhhBBH"  # 20 bytes (every robot)
 assert struct.calcsize(ACTUATORS_FMT) == 20
+ACTUATORS_FRONT_FMT = "<hh"     # + 4 bytes: front stand angle / command (robots with a front kickstand)
+ACTUATORS_LEN, ACTUATORS_FRONT_LEN = 20, 24
 
 
 def crc16(data: bytes) -> int:
@@ -166,9 +178,11 @@ def wifi_set(ssid: str, password: str) -> bytes:
     s, p = ssid.encode(), password.encode()
     return bytes([len(s)]) + s + bytes([len(p)]) + p
 def emote_led(r: int, g: int, b: int, pattern: int) -> bytes: return bytes([r, g, b, pattern])
-def stand(mode_: int, angle_cdeg: float = 0) -> bytes:
-    """STAND: mode 0 stow, 1 deploy, 2 auto; angle_cdeg = rest angle from the ground (100-6000, 0 = param)."""
-    return struct.pack("<Bh", mode_ & 0xFF, _clamp_i16(angle_cdeg))
+def stand(mode_: int, angle_cdeg: float = 0, which: int = 0) -> bytes:
+    """STAND: mode 0 stow, 1 deploy, 2 auto; angle_cdeg = rest angle from the ground (100-6000, 0 = param);
+    which 0 rear (default: the byte is omitted, so robots without a front stand still accept it), 1 front, 2 both."""
+    p = struct.pack("<Bh", mode_ & 0xFF, _clamp_i16(angle_cdeg))
+    return p + bytes([which & 0xFF]) if which else p
 def skill(skill_id: int, action: int, arg: float = 0) -> bytes:
     """SKILL: action 0 stop, 1 start; arg is skill-specific (turn angle in cdeg, ...)."""
     return struct.pack("<BBh", skill_id & 0xFF, action & 0xFF, _clamp_i16(arg))
@@ -240,7 +254,9 @@ class Imu:
 
 @dataclass
 class Actuators:
-    """ACTUATORS payload in engineering units: thrust m/s², duty -1..1, stand deg, skill time ms."""
+    """ACTUATORS payload in engineering units: thrust m/s², duty -1..1, stand deg, skill time ms.
+    front_stand_deg / front_stand_cmd_deg: None on a robot without a front kickstand (20-byte payload),
+    else the 4 trailing bytes are sent (24 bytes). unpack accepts both lengths."""
     t_ms: int = 0
     thrust_l: float = 0.0
     thrust_r: float = 0.0
@@ -251,19 +267,31 @@ class Actuators:
     phase: int = 0
     skill_id: int = 0
     skill_t_ms: int = 0
+    front_stand_deg: Optional[float] = None
+    front_stand_cmd_deg: Optional[float] = None
 
     def pack(self) -> bytes:
-        return struct.pack(ACTUATORS_FMT, self.t_ms & 0xFFFFFFFF, _clamp_i16(self.thrust_l * 1000),
-                           _clamp_i16(self.thrust_r * 1000), _clamp_i16(max(-1.0, min(1.0, self.duty_l)) * 1000),
-                           _clamp_i16(max(-1.0, min(1.0, self.duty_r)) * 1000), _clamp_i16(self.stand_deg * 100),
-                           _clamp_i16(self.stand_cmd_deg * 100), self.phase & 0xFF, self.skill_id & 0xFF,
-                           max(0, min(65535, int(self.skill_t_ms))))
+        p = struct.pack(ACTUATORS_FMT, self.t_ms & 0xFFFFFFFF, _clamp_i16(self.thrust_l * 1000),
+                        _clamp_i16(self.thrust_r * 1000), _clamp_i16(max(-1.0, min(1.0, self.duty_l)) * 1000),
+                        _clamp_i16(max(-1.0, min(1.0, self.duty_r)) * 1000), _clamp_i16(self.stand_deg * 100),
+                        _clamp_i16(self.stand_cmd_deg * 100), self.phase & 0xFF, self.skill_id & 0xFF,
+                        max(0, min(65535, int(self.skill_t_ms))))
+        if self.front_stand_deg is None and self.front_stand_cmd_deg is None:
+            return p
+        return p + struct.pack(ACTUATORS_FRONT_FMT, _clamp_i16((self.front_stand_deg or 0.0) * 100),
+                               _clamp_i16((self.front_stand_cmd_deg or 0.0) * 100))
 
     @staticmethod
     def unpack(p: bytes) -> "Actuators":
-        f = struct.unpack(ACTUATORS_FMT, p)
-        return Actuators(f[0], f[1] / 1000, f[2] / 1000, f[3] / 1000, f[4] / 1000, f[5] / 100, f[6] / 100,
-                         f[7], f[8], f[9])
+        if len(p) not in (ACTUATORS_LEN, ACTUATORS_FRONT_LEN):
+            raise ValueError(f"ACTUATORS payload is {len(p)} bytes (20 or 24)")
+        f = struct.unpack(ACTUATORS_FMT, p[:ACTUATORS_LEN])
+        a = Actuators(f[0], f[1] / 1000, f[2] / 1000, f[3] / 1000, f[4] / 1000, f[5] / 100, f[6] / 100,
+                      f[7], f[8], f[9])
+        if len(p) == ACTUATORS_FRONT_LEN:
+            fs, fc = struct.unpack(ACTUATORS_FRONT_FMT, p[ACTUATORS_LEN:])
+            a.front_stand_deg, a.front_stand_cmd_deg = fs / 100, fc / 100
+        return a
 
 
 def info(board: int, motor: int, caps: int, fw: str, name: str) -> bytes:
@@ -310,8 +338,10 @@ def to_dict(fr: Frame) -> Dict[str, Any]:
         d["phase_name"] = PHASES[a.phase] if a.phase < len(PHASES) else "unknown"
         d["skill"] = SKILLS.get(a.skill_id, f"skill{a.skill_id}")
     elif t == STAND:
-        m, ang = struct.unpack("<Bh", p)
-        d.update(mode=m, mode_name=STAND_MODES[m] if m < len(STAND_MODES) else "unknown", angle_cdeg=ang)
+        m, ang = struct.unpack("<Bh", p[:3])
+        w = p[3] if len(p) > 3 else 0
+        d.update(mode=m, mode_name=STAND_MODES[m] if m < len(STAND_MODES) else "unknown", angle_cdeg=ang,
+                 which=w, which_name=STAND_WHICH[w] if w < len(STAND_WHICH) else "unknown")
     elif t == SKILL:
         sid, act, arg = struct.unpack("<BBh", p)
         d.update(skill_id=sid, skill=SKILLS.get(sid, f"skill{sid}"), action=act, arg=arg)
@@ -366,12 +396,18 @@ def _vectors() -> Dict[str, Any]:
         ("drive3_crab_walk", DRIVE3, drive3(0, 120, -250, 300), 14, SRC_PHONE),
         ("joints_rover", JOINTS, joints([0.12, -0.08, 0.031, -0.5]), 205, SRC_SIM),
         ("stand_deploy", STAND, stand(1, 4500), 15, SRC_STUDIO),
+        ("stand_front_deploy", STAND, stand(1, 5000, which=1), 17, SRC_STUDIO),
+        ("stand_both_auto", STAND, stand(2, 0, which=2), 18, SRC_PHONE),
         ("skill_turn_left", SKILL, skill(4, 1, -9000), 16, SRC_PHONE),
         ("imu", IMU, Imu(t_ms=123460, ax=-0.712, ay=0.015, az=0.705, gx=-1.2, gy=-35.7, gz=0.4, pitch=-45.25,
                          roll=1.5, accel_trust=200 / 255).pack(), 206, SRC_ROBOT),
         ("actuators", ACTUATORS, Actuators(t_ms=123465, thrust_l=-2.5, thrust_r=1.25, duty_l=-0.333, duty_r=0.5,
                                            stand_deg=62.5, stand_cmd_deg=-0.75, phase=2, skill_id=2,
                                            skill_t_ms=1350).pack(), 207, SRC_ROBOT),
+        ("actuators_front", ACTUATORS, Actuators(t_ms=123470, thrust_l=3.75, thrust_r=3.75, duty_l=0.25, duty_r=0.25,
+                                                 stand_deg=0.0, stand_cmd_deg=0.0, phase=2, skill_id=2, skill_t_ms=820,
+                                                 front_stand_deg=71.25, front_stand_cmd_deg=-3.5).pack(), 209,
+         SRC_ROBOT),
         ("state_resting", STATE, State(t_ms=99, pitch_deg=-135.5, state=10, vbat_mv=12000, loop_us=5000).pack(),
          208, SRC_SIM),
     ]

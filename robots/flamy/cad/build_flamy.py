@@ -1,18 +1,39 @@
-"""Flamy - parametric FreeCAD model (physics-first).
+"""Flamy - parametric FreeCAD model (physics-first), two drive variants, 2-DOF phone head.
 
-Run headless:   freecadcmd robots/flamy/cad/build_flamy.py
-(Optional env:  FLAMY_PHONE_X=<mm fore-aft cradle slide>, FLAMY_PHONE_Z=<mm axle->phone centre>)
+Run headless (no window):
+    freecadcmd robots/flamy/cad/build_flamy.py                       # stepper (NEMA17) model
+    FLAMY_DRIVE=tt freecadcmd robots/flamy/cad/build_flamy.py        # TT DC gear-motor model
+
+Environment (all optional):
+    FLAMY_DRIVE   = stepper | tt
+    FLAMY_PHONE   = "height,width,thickness,mass"  mm / g   (default iPhone 13: 146.7,71.5,7.65,174)
+    FLAMY_ORIENT  = portrait | landscape           (clamp turned 90 deg on its roll knob)
+    FLAMY_PAN, FLAMY_TILT = neck pose in degrees   (+pan = look left, +tilt = look up)
+    FLAMY_NECK_X  = fore-aft position of the neck on the top deck, mm (slots, +-6)
+    FLAMY_LABEL   = name of a preview build
+Any non-default phone / orientation / pose makes a PREVIEW build: it only writes
+build/preview/Flamy<tag>_<label>.FCStd and build/parts<tag>_<label>/ (for render.py) and leaves the
+canonical files alone.
 
 Frame: origin at the axle centre, x forward (screen side), y left, z up, millimetres.
-Outputs (next to this file unless noted):
-  Flamy.FCStd, flamy.step, mass_properties.json
-  build/parts/*.stl + build/parts.json   (per-part tessellation for render.py, mm)
-  ../meshes/base_link.stl, ../meshes/wheel.stl   (STL in METRES, link frames)
+Canonical outputs.  Each model is its own robot package: the stepper model is robots/flamy/ ("Flamy 2"),
+the TT model is robots/flamy_dc/ ("Flamy 1").  <pkg> below is that package:
+  <pkg>/cad/Flamy.FCStd | Flamy_TT.FCStd, flamy.step | flamy_tt.step, mass_properties.json
+  <pkg>/meshes/base_link.stl, wheel.stl, stand.stl   (STL in METRES, link frames)
+  build/parts<tag>/*.stl + build/parts<tag>.json     (here, scratch: per-part tessellation for render.py, mm)
+Then  [FLAMY_DRIVE=tt] python3 robots/flamy/cad/export_models.py  writes the package's URDF properties, MJCF
+and the physical / mass_properties sections of its robot.yaml.
 
-Masses: purchased parts use their datasheet masses (robot.yaml), printed parts use
-volume x PLA/TPU density x (shell + infill) fraction.  Inertias come from the solids
-(OCC MatrixOfInertia about each solid's CoM, scaled to the part mass) and are combined
-per link with the parallel-axis theorem.
+Head: a screw clamp (58-92 mm jaws, knob instead of a spring) on a roll knob with 4 detents (portrait /
+landscape), on a tilt block between the arms of a fork, on a mast that stands on a pan turntable.  Two
+MG90S micro servos: pan in the neck base (hangs through the top deck), tilt on the fork.  The tilt axis
+passes ~26 mm behind the phone's centre of mass, so gravity loads the tilt servo at ~1/3 of its stall
+torque whatever the tilt angle or the orientation.
+
+Masses: purchased parts use their datasheet masses, printed parts use volume x density x (shell +
+infill) fraction.  Inertias come from the solids (OCC MatrixOfInertia about each solid's CoM, scaled to
+the part mass) and are combined per link with the parallel-axis theorem.  The head is part of base_link
+at its neutral pose; mass_properties.json["neck"] has the joint frames and the moving masses.
 """
 import json
 import math
@@ -30,28 +51,47 @@ if not os.path.exists(os.path.join(HERE, "build_flamy.py")):
     HERE = os.path.join(os.getcwd(), "robots", "flamy", "cad")
 ROBOT = os.path.dirname(HERE)
 
+# --------------------------------------------------------------------------- configuration
+DRIVE = os.environ.get("FLAMY_DRIVE", "stepper").strip().lower()
+if DRIVE not in ("stepper", "tt"):
+    raise SystemExit("FLAMY_DRIVE must be 'stepper' or 'tt'")
+TT = DRIVE == "tt"
+TAG = "_tt" if TT else ""
+PHONE_DEFAULT = (146.7, 71.5, 7.65, 174.0)                  # iPhone 13: height, width, thickness (mm), mass (g)
+PHONE = tuple(float(v) for v in os.environ["FLAMY_PHONE"].split(",")) if os.environ.get("FLAMY_PHONE") else PHONE_DEFAULT
+ORIENT = os.environ.get("FLAMY_ORIENT", "portrait").strip().lower()
+if ORIENT not in ("portrait", "landscape"):
+    raise SystemExit("FLAMY_ORIENT must be 'portrait' or 'landscape'")
+LANDSCAPE = ORIENT == "landscape"
+PAN = float(os.environ.get("FLAMY_PAN", 0.0))
+TILT = float(os.environ.get("FLAMY_TILT", 0.0))
+NECK_X_DEFAULT = dict(stepper=-7.0, tt=-10.0)[DRIVE]         # puts the CoM over the axle (see the printout)
+NECK_X = float(os.environ.get("FLAMY_NECK_X", NECK_X_DEFAULT))
+PREVIEW = PHONE != PHONE_DEFAULT or LANDSCAPE or PAN != 0.0 or TILT != 0.0 or NECK_X != NECK_X_DEFAULT
+LABEL = os.environ.get("FLAMY_LABEL") or ("%s_pan%+.0f_tilt%+.0f" % (ORIENT, PAN, TILT))
+
 # --------------------------------------------------------------------------- parameters
 P = dict(
+    drive=DRIVE,
     wheel_d=90.0, wheel_w=22.0, track=176.0,
     tire_t=7.0,                          # TPU tire radial thickness
     plate_y=63.0, plate_t=4.0,           # side (motor) plate outer face |y|, thickness
     body_x=38.0,                         # half depth of decks (76 mm deep)
+    chassis_x=38.0,                      # half depth of the U-chassis (bottom deck + side plates)
     deck_t=3.0,
     deck1_z=-24.0,                       # bottom deck underside
     deck2_z=44.0,                        # electronics deck underside
-    deck3_z=104.0,                       # battery deck underside
-    deck4_z=165.0,                       # top deck underside (cradle rail)
+    deck3_z=104.0,                       # battery deck underside (stepper model only)
+    deck4_z=142.0,                       # top deck underside (neck base); 35 mm standoffs above the battery deck
     standoff_x=30.0, standoff_y=47.0,
     motor=42.3, motor_len=40.0, motor_mass=280.0,
-    phone_h=146.7, phone_w=71.5, phone_t=7.65, phone_mass=174.0,
-    phone_z=float(os.environ.get("FLAMY_PHONE_Z", 260.0)),   # axle -> phone centre
-    phone_x=float(os.environ.get("FLAMY_PHONE_X", 6.0)),     # cradle slide, +fwd (+-12); 6 mm puts the CoM over the axle (stand, bumper, guard)
-    rail_travel=12.0,
+    phone_h=PHONE[0], phone_w=PHONE[1], phone_t=PHONE[2], phone_mass=PHONE[3],
+    phone_orient=ORIENT,
     pla_density=1.24e-3, tpu_density=1.21e-3,                # g/mm^3
     infill=0.20, shell=0.8,                                  # mm walls/top/bottom
     rotor_inertia=68e-7,                                     # kg m^2, NEMA17 40 mm rotor
-    petg_density=1.27e-3,                                    # g/mm^3 (stand leg, servo bracket)
-    bat_x=5.0,                                               # battery pack shifted forward (balances the rear stand)
+    petg_density=1.27e-3,                                    # g/mm^3 (stand leg, brackets, head)
+    bat_x=-5.0,                                              # battery pack fore-aft (trims the CoM over the axle with the neck at neck_x)
     # --- rear kickstand (servo-driven folding leg).  Pivot = servo output axis (y), behind the motors.
     stand_px=-33.0, stand_pz=20.0,                           # pivot (servo shaft) in the body frame
     stand_crank_x=-42.0, stand_crank_z=44.0,                 # arm crank point when stowed (clears the decks)
@@ -62,10 +102,50 @@ P = dict(
     servo_mass=60.0,                                         # DS3218MG 20 kg.cm metal-gear servo
     # --- front bumper: TPU nose bar (cylinder along y) on two PETG struts.  A forward fall rests on it + the tires
     #     at ~45 deg; it must sit high and far enough forward that the CoM stays behind the nose contact.
-    bumper_x=90.0, bumper_z=40.0, bumper_r=6.0, bumper_w=104.0,
-    # --- phone guard: a hoop bar ahead of / above the phone top on the cradle (violent forward tumbles)
-    guard_dx=24.0, guard_dz=12.0, guard_r=5.0,                # bar centre relative to (screen plane, phone top)
+    bumper_x=110.0, bumper_z=60.0, bumper_r=6.0, bumper_w=104.0,   # re-tuned in MuJoCo for the heavier, more forward head
+    # --- phone guard: a bar ahead of / above the phone top, on a spine bolted to the tilt block
+    guard_dx=36.0, guard_dz=22.0, guard_r=5.0,
+    guard_rear_x=-22.0,                                      # rear bar (backward tumbles over the stand): x in the tilt frame, behind the roll knob                # bar centre relative to (screen plane, phone top)
+    # --- head: universal screw clamp + roll detents + tilt + pan (two MG90S)
+    clamp_min_w=58.0, clamp_max_w=92.0,                      # phone widths the jaws accept (with the case on)
+    clamp_max_t=12.5,                                        # thickest phone + case the jaw lips take
+    clamp_default_w=PHONE_DEFAULT[1], clamp_default_t=PHONE_DEFAULT[2],   # the fixed jaw centres this phone on the roll axis
+    jaw_lean_deg=15.0,                                       # jaw faces lean in: any thickness is pressed back onto the pads
+    jaw_depth=14.0, pad_t=1.0,                               # jaw height above the phone back, TPU pad thickness
+    clamp_body_t=8.5,                                        # clamp slide body thickness
+    roll_face_r=13.0,                                        # tilt axis -> roll detent face (everything on the fork stays inside this radius)
+    mast_h=90.0,                                             # turntable top -> tilt axis (clears a 166 mm phone in portrait)
+    mast_front=-22.0, mast_depth=8.0,                        # mast front face (behind the tilt axis) and its depth
+    neck_x=NECK_X, neck_x0=-1.0, rail_travel=6.0,            # neck position on the top deck; slots allow neck_x0 +- rail_travel
+    pan_limit_deg=90.0, tilt_up_deg=60.0, tilt_down_deg=30.0,
+    neck_servo_mass=13.4,                                    # MG90S
+    neck_pan_deg=PAN, neck_tilt_deg=TILT,
 )
+if TT:
+    # TT gear motor (1:48, 3-6 V): dimensions from the SunFounder / Adafruit drawing (see docs/HEAD_AND_DRIVES.md)
+    P.update(
+        wheel_d=66.0, wheel_w=26.5, tire_t=6.0,              # standard 65 mm TT wheel (65-67.5 x 26-27 mm)
+        tt_hub_proud=3.5,                                    # wheel hub boss stands this far proud of the tyre side wall
+        plate_t=2.0,                                         # thin PETG plate: the wheel hub reaches through it to the gearbox
+        tt_gb_w=22.3, tt_gb_t=18.7, tt_gb_below=11.0, tt_len=64.4,   # gearbox width / thickness, shaft above the gearbox end, overall length
+        tt_hole_dz=20.1, tt_hole_dx=8.75, tt_hole_d=3.2,     # 2 x M3 through holes: 31.1 - 11.0 above the shaft, 17.5 apart
+        tt_nub_dz=11.0, tt_nub_d=4.4,                        # locating nub between the shaft and the holes
+        tt_shaft_d=5.5, tt_shaft_flat=3.7, tt_shaft_len=9.1, # double-flat output shaft
+        tt_tab=5.0,                                          # screw tab below the gearbox end
+        motor_mass=30.6,
+        rotor_inertia=1.6e-4,                                # kg m^2 ESTIMATE: 130-size rotor (~0.7 g cm^2) x 48^2
+        # Small wheels: at a lean the chassis corners and the stand servo come down to the floor much sooner than on
+        # the 90 mm wheels.  The chassis is therefore 58 mm deep with its deck on the gearbox underside (the motor's
+        # screw tab hangs through a slot), and the stand servo hangs under the electronics deck: nothing but tyres,
+        # stand foot and bumper touches the floor up to 50 deg of lean either way.
+        chassis_x=29.0, standoff_x=25.0,
+        deck1_z=-14.0, deck2_z=59.0, deck3_z=None, deck4_z=92.0,   # 70 mm and 30 mm standoffs; battery on the bottom deck
+        stand_pz=40.0, stand_crank_x=-43.0, stand_crank_z=54.0,
+        bat_x=0.0,
+        stand_foot_x=-62.0, stand_foot_z=167.0,              # 130 mm leg, stowed leaning back so the panning phone and the mast pass in front of the foot
+        neck_x0=-5.0,
+    )
+    P["track"] = 2.0 * (P["plate_y"] + 1.5 + P["wheel_w"] / 2.0)   # tyre side wall 1.5 mm off the plate
 WY = P["track"] / 2.0                    # wheel centre |y|
 PLATE_IN = P["plate_y"] - P["plate_t"]   # inner face of side plate (motor face)
 
@@ -73,15 +153,17 @@ C = dict(  # colours (sRGB hex)
     body="#B9B3A8", body2="#A8A196", ember="#FF5B1F", tire="#2B2A29", motor="#3B3C3F",
     motor_cap="#1C1C1E", metal="#A9AEB3", pcb="#1F2A24", pcb_blue="#1D3557", pcb_green="#1E5B3A",
     chip="#111111", battery="#2E4A6B", phone="#2A2C31", screen="#070708", eye="#FFF4E8",
-    brass="#B89B5E", rubber="#222222", lens="#0E0F12",
+    brass="#B89B5E", rubber="#222222", lens="#0E0F12", tt_yellow="#E8B420", tt_white="#E9E7E2",
+    servo_blue="#27408B",
 )
 
 PARTS = []  # dict(name, link, shape, mass_g, color, kind, material, explode, note)
 
 
-def add(name, link, shape, color, mass=None, material="PLA", explode=(0, 0, 0), note="", render_only=False, print_=None):
+def add(name, link, shape, color, mass=None, material="PLA", explode=(0, 0, 0), note="", render_only=False, print_=None,
+        sub=""):
     PARTS.append(dict(name=name, link=link, shape=shape, color=color, mass=mass, material=material,
-                      explode=explode, note=note, render_only=render_only, print_=print_))
+                      explode=explode, note=note, render_only=render_only, print_=print_, sub=sub))
 
 
 # --------------------------------------------------------------------------- helpers
@@ -132,6 +214,27 @@ def hexprism(af, h, base):  # hex standoff, across-flats af, along +z
     return Part.Face(Part.makePolygon(pts)).extrude(V(0, 0, h))
 
 
+def hexprism_x(af, h, base):  # hex nut / pocket, across-flats af, along +x from base
+    s = hexprism(af, h, (0, 0, 0))
+    s.rotate(V(0, 0, 0), V(0, 1, 0), 90.0)
+    s.translate(V(*base))
+    return s
+
+
+def prism_xy(pts, z0, z1):  # polygon in the xy plane extruded along z
+    w = Part.makePolygon([V(x, y, z0) for x, y in pts] + [V(pts[0][0], pts[0][1], z0)])
+    return Part.Face(w).extrude(V(0, 0, z1 - z0))
+
+
+def prism_xz(pts, y0, y1):  # polygon in the xz plane extruded along y
+    w = Part.makePolygon([V(x, y0, z) for x, z in pts] + [V(pts[0][0], y0, pts[0][1])])
+    return Part.Face(w).extrude(V(0, y1 - y0, 0))
+
+
+def annulus(r0, r1, z0, z1, cx=0.0, cy=0.0):
+    return cyl(r1, z1 - z0, (cx, cy, z0), (0, 0, 1)).cut(cyl(r0, z1 - z0 + 2, (cx, cy, z0 - 1), (0, 0, 1)))
+
+
 def fuse(shapes):
     s = shapes[0]
     for t in shapes[1:]:
@@ -168,6 +271,28 @@ def bar_xz(p0, p1, w, y0, y1):
     return b.fuse(ends)
 
 
+def gprops(shape):
+    """(volume, com[3], inertia-about-com 3x3 for unit density, area) for solids or compounds."""
+    sols = shape.Solids if shape.Solids else [shape]
+    Vt = sum(x.Volume for x in sols)
+    com = [sum(x.Volume * getattr(x.CenterOfMass, a) for x in sols) / Vt for a in "xyz"]
+    I = [[0.0] * 3 for _ in range(3)]
+    for x in sols:
+        Mi = x.MatrixOfInertia
+        Ic = [[Mi.A11, Mi.A12, Mi.A13], [Mi.A21, Mi.A22, Mi.A23], [Mi.A31, Mi.A32, Mi.A33]]
+        c = x.CenterOfMass; d = [c.x - com[0], c.y - com[1], c.z - com[2]]; d2 = sum(v * v for v in d)
+        for i in range(3):
+            for j in range(3):
+                I[i][j] += Ic[i][j] + x.Volume * ((d2 if i == j else 0.0) - d[i] * d[j])
+    return Vt, com, I, shape.Area
+
+
+def printed_mass(shape, rho, shell_mm=None, infill=None):
+    Vv, _, _, A = gprops(shape)
+    shell = min(Vv, A * (P["shell"] if shell_mm is None else shell_mm))
+    return rho * (shell + (P["infill"] if infill is None else infill) * (Vv - shell))
+
+
 SO = [(sx * P["standoff_x"], sy * P["standoff_y"]) for sx in (-1, 1) for sy in (-1, 1)]
 
 
@@ -186,73 +311,131 @@ def deck(z0, holes=True, extra_cuts=()):
 
 # =========================================================================== BODY
 bx = P["body_x"]
+cx_ = P["chassis_x"]
 d1z = P["deck1_z"]; d1t = d1z + P["deck_t"]
+BX = P["bat_x"]
 
 # --- chassis: one printed U-channel = bottom deck + two motor side plates
 side_top = 36.0
 plates = []
 for s in (1, -1):
     y0, y1 = (PLATE_IN, P["plate_y"]) if s > 0 else (-P["plate_y"], -PLATE_IN)
-    p = rbox(-bx, bx, y0, y1, d1z, side_top, 12.0, "y")
-    bore = cyl(11.5, 10, (0, y0 - 1, 0), (0, 1, 0))
-    mh = [cyl(1.7, 10, (sx * 15.5, y0 - 1, sz * 15.5), (0, 1, 0)) for sx in (-1, 1) for sz in (-1, 1)]
-    # lightening / cable window above the motor (rounded slot through the plate)
-    w = Part.makeCylinder(5, 10, V(-14, y0 - 1, 29), V(0, 1, 0)).fuse(
-        [Part.makeCylinder(5, 10, V(14, y0 - 1, 29), V(0, 1, 0)), box(-14, 14, y0 - 1, y1 + 1, 24, 34)])
-    plates.append(cut(p, [bore] + mh + [w]))
-base_plate = rbox(-bx, bx, -P["plate_y"], P["plate_y"], d1z, d1t, 12.0, "z")
+    p = rbox(-cx_, cx_, y0, y1, d1z, side_top, 12.0, "y")
+    if not TT:
+        bore = cyl(11.5, 10, (0, y0 - 1, 0), (0, 1, 0))
+        mh = [cyl(1.7, 10, (sx * 15.5, y0 - 1, sz * 15.5), (0, 1, 0)) for sx in (-1, 1) for sz in (-1, 1)]
+        # lightening / cable window above the motor (rounded slot through the plate)
+        w = Part.makeCylinder(5, 10, V(-14, y0 - 1, 29), V(0, 1, 0)).fuse(
+            [Part.makeCylinder(5, 10, V(14, y0 - 1, 29), V(0, 1, 0)), box(-14, 14, y0 - 1, y1 + 1, 24, 34)])
+        plates.append(cut(p, [bore] + mh + [w]))
+    else:
+        # TT motor seat: the gearbox lies flat on the inner face and stands on the bottom deck between two rails,
+        # shaft through the 14 mm hub hole, 2 x M3 x 25 through plate + gearbox, a 5.4 mm hole for the locating
+        # nub; its screw tab hangs through a slot in the deck.  The gearbox drops in, the screws only clamp.
+        hub = cyl(7.0, 10, (0, y0 - 1, 0), (0, 1, 0))
+        mh = [cyl(P["tt_hole_d"] / 2, 10, (sx * P["tt_hole_dx"], y0 - 1, P["tt_hole_dz"]), (0, 1, 0)) for sx in (-1, 1)]
+        nub = cyl(P["tt_nub_d"] / 2 + 0.5, 10, (0, y0 - 1, P["tt_nub_dz"]), (0, 1, 0))
+        p = cut(p, [hub, nub] + mh)
+        gw = P["tt_gb_w"] / 2 + 0.25
+        yi0, yi1 = (PLATE_IN - 4.0, PLATE_IN) if s > 0 else (-PLATE_IN, -PLATE_IN + 4.0)
+        rails = [box(sx * gw if sx > 0 else -gw - 3, gw + 3 if sx > 0 else -gw, yi0, yi1, d1t, 14.0) for sx in (1, -1)]
+        plates.append(fuse([p] + rails))
+base_plate = rbox(-cx_, cx_, -P["plate_y"], P["plate_y"], d1z, d1t, 12.0, "z")
 base_plate = cut(base_plate, [slot_z(0, 0, d1z - 1, 5, 26, 9, "y")] + [cyl(1.7, 6, (x, y, d1z - 1), (0, 0, 1)) for x, y in SO])
+if TT:   # slots for the TT motors' screw tabs (the gearbox end sits on the deck)
+    base_plate = cut(base_plate, [box(-4.0, 4.0, sy * (PLATE_IN - P["tt_gb_t"] / 2) - 2.0, sy * (PLATE_IN - P["tt_gb_t"] / 2) + 2.0,
+                                      d1z - 1, d1t + 1) for sy in (1, -1)])
+if not TT:   # NEMA17 underside sits 0.15 mm below the deck top and its connector hangs lower: relieve the deck under each motor
+    base_plate = cut(base_plate, [box(-P["motor"] / 2 - 0.3, P["motor"] / 2 + 0.3, sy * 18.5 if sy > 0 else -PLATE_IN, PLATE_IN if sy > 0 else -18.5,
+                                      d1t - 0.5, d1t + 1) for sy in (1, -1)] +
+                     [box(-8.5, 8.5, sy * 18.5 if sy > 0 else -27.5, 27.5 if sy > 0 else -18.5, d1z - 1, d1t + 1) for sy in (1, -1)])
 # bumper lips front/back (protect the decks when it falls)
-lips = [rbox(sx * bx - (4 if sx > 0 else 0), sx * bx + (0 if sx > 0 else 4), -PLATE_IN, PLATE_IN, d1t, d1t + 6, 2.0, "x")
+lips = [rbox(sx * cx_ - (4 if sx > 0 else 0), sx * cx_ + (0 if sx > 0 else 4), -PLATE_IN, PLATE_IN, d1t, d1t + 6, 2.0, "x")
         for sx in (1, -1)]
-lips[1] = lips[1].cut(box(-bx - 1, -bx + 5, -24.0, 24.0, d1t - 1, d1t + 8))   # rear lip: gap for the stand servo bracket
+lips[1] = lips[1].cut(box(-cx_ - 1, -cx_ + 5, -24.0, 24.0, d1t - 1, d1t + 8))   # rear lip: gap for the stand servo bracket
 chassis = fuse([base_plate] + plates + lips)
 chassis = soften(chassis, 0.6)
-add("chassis", "base_link", chassis, C["body"], note="printed U-channel: bottom deck + motor plates", explode=(0, 0, -30))
+add("chassis", "base_link", chassis, C["body"], material="PETG" if TT else "PLA", print_=(1.2, 0.3) if TT else None,
+    note=("printed U-channel: bottom deck + 2 mm TT motor plates with saddles (PETG)" if TT
+          else "printed U-channel: bottom deck + motor plates"), explode=(0, 0, -30))
 
-# --- motors (NEMA17 42x42x40) mounted on the inner faces of the side plates, shafts outward
-for s, nm in ((1, "L"), (-1, "R")):
-    m = P["motor"]; L = P["motor_len"]
-    y_face = s * PLATE_IN
-    y_back = y_face - s * L
-    y0, y1 = min(y_face, y_back), max(y_face, y_back)
-    body = box(-m / 2, m / 2, y0, y1, -m / 2, m / 2)
-    body = body.makeChamfer(4.0, edges_parallel(body, "y"))
-    # end caps darker: split visual into body (centre stack) and caps
-    cap_t = 8.0
-    cap_back = box(-m / 2, m / 2, min(y_back, y_back + s * cap_t), max(y_back, y_back + s * cap_t), -m / 2, m / 2)
-    cap_back = cap_back.makeChamfer(4.0, edges_parallel(cap_back, "y"))
-    core = body.cut(cap_back)
-    boss = cyl(11.0, 2.0, (0, y_face, 0), (0, s, 0))
-    conn = box(-8, 8, y0 + (0 if s > 0 else L - 6), y0 + (6 if s > 0 else L), -m / 2 - 5, -m / 2)  # rear connector
-    mm = P["motor_mass"]
-    vol_total = core.Volume + cap_back.Volume
-    add(f"motor_{nm}", "base_link", core.fuse(boss), C["motor"], mass=mm * core.Volume / vol_total, material="steel",
-        explode=(0, s * 35, 0), note="NEMA17 42x42x40 1.8deg")
-    add(f"motor_{nm}_cap", "base_link", cap_back.fuse(conn), C["motor_cap"], mass=mm * cap_back.Volume / vol_total,
-        material="steel", explode=(0, s * 35, 0))
+if not TT:
+    # --- motors (NEMA17 42x42x40) mounted on the inner faces of the side plates, shafts outward
+    for s, nm in ((1, "L"), (-1, "R")):
+        m = P["motor"]; L = P["motor_len"]
+        y_face = s * PLATE_IN
+        y_back = y_face - s * L
+        y0, y1 = min(y_face, y_back), max(y_face, y_back)
+        body = box(-m / 2, m / 2, y0, y1, -m / 2, m / 2)
+        body = body.makeChamfer(4.0, edges_parallel(body, "y"))
+        # end caps darker: split visual into body (centre stack) and caps
+        cap_t = 8.0
+        cap_back = box(-m / 2, m / 2, min(y_back, y_back + s * cap_t), max(y_back, y_back + s * cap_t), -m / 2, m / 2)
+        cap_back = cap_back.makeChamfer(4.0, edges_parallel(cap_back, "y"))
+        core = body.cut(cap_back)
+        boss = cyl(11.0, 2.0, (0, y_face, 0), (0, s, 0))
+        conn = box(-8, 8, y0 + (0 if s > 0 else L - 6), y0 + (6 if s > 0 else L), -m / 2 - 5, -m / 2)  # rear connector
+        mm = P["motor_mass"]
+        vol_total = core.Volume + cap_back.Volume
+        add(f"motor_{nm}", "base_link", core.fuse(boss), C["motor"], mass=mm * core.Volume / vol_total, material="steel",
+            explode=(0, s * 35, 0), note="NEMA17 42x42x40 1.8deg")
+        add(f"motor_{nm}_cap", "base_link", cap_back.fuse(conn), C["motor_cap"], mass=mm * cap_back.Volume / vol_total,
+            material="steel", explode=(0, s * 35, 0))
+else:
+    # --- TT gear motors, long axis up: gearbox z -11 .. +26, motor can up to +53.4, shaft on the wheel axis
+    for s, nm in ((1, "L"), (-1, "R")):
+        gw = P["tt_gb_w"] / 2; gt = P["tt_gb_t"]
+        ya, yb = sorted((s * PLATE_IN, s * (PLATE_IN - gt)))
+        yc = (ya + yb) / 2
+        z0 = -P["tt_gb_below"]; z_gb = z0 + 37.0; z_top = z0 + P["tt_len"]
+        gb = rbox(-gw, gw, ya, yb, z0, z_gb, 4.0, "y")
+        gb = cut(gb, [cyl(P["tt_hole_d"] / 2 - 0.2, gt + 2, (sx * P["tt_hole_dx"], ya - 1, P["tt_hole_dz"]), (0, 1, 0)) for sx in (-1, 1)])
+        tab = box(-3.0, 3.0, yc - 1.0, yc + 1.0, z0 - P["tt_tab"], z0).cut(cyl(1.4, 4, (0, yc - 2, z0 - 2.4), (0, 1, 0)))
+        can = cyl(10.0, z_top - z_gb - 2.0, (0, yc, z_gb), (0, 0, 1)).common(box(-11, 11, yc - 7.6, yc + 7.6, z_gb - 1, z_top))
+        endcap = cyl(5.0, 2.0, (0, yc, z_top - 2.0), (0, 0, 1))
+        add(f"motor_{nm}", "base_link", gb.fuse(tab), C["tt_yellow"], mass=13.0, material="ABS", explode=(0, -s * 30, 0),
+            note="TT gear motor 1:48, 3-6 V, 200 rpm / 0.8 kgf.cm stall at 6 V, 30.6 g")
+        add(f"motor_{nm}_cap", "base_link", can.fuse(endcap), C["metal"], mass=P["motor_mass"] - 13.0 - 1.0, material="steel",
+            explode=(0, -s * 30, 0))
 
-# --- IMU (GY-521) on the axle plane between the motors, on a printed pedestal
-ped = rbox(-9, 9, -9, 9, d1t, -0.8, 3.0, "z")
-ped = ped.cut(cyl(1.3, 30, (0, 0, d1t - 1), (0, 0, 1)))
-add("imu_pedestal", "base_link", ped, C["body2"], explode=(0, 0, -30))
-imu_pcb = rbox(-8, 8, -10.5, 10.5, -0.8, 0.8, 1.0, "z")
-imu_chip = box(-2, 2, -2, 2, 0.8, 1.7)
-add("imu_gy521", "base_link", imu_pcb, C["pcb_blue"], mass=2.5, material="FR4", explode=(0, 0, -15), note="MPU-6050, chip on axle plane")
-add("imu_chip", "base_link", imu_chip, C["chip"], mass=0.1, material="FR4", explode=(0, 0, -15))
+# --- IMU (GY-521) between the motors: on the axle plane on a pedestal (stepper), or on a bridge over the flat
+#     battery holder (TT; the chip then sits IMU_Z above the axle plane)
+if not TT:
+    IMU_Z = 0.0
+    ped = rbox(-9, 9, -9, 9, d1t, -0.8, 3.0, "z")
+    ped = ped.cut(cyl(1.3, 30, (0, 0, d1t - 1), (0, 0, 1)))
+else:
+    IMU_Z = d1t + 21.0 + 1.0 + 2.5 + 0.8             # holder 21 high, 1 mm air, 2.5 mm bridge, half the PCB
+    ped = fuse([box(-10, 10, -42.0, 42.0, IMU_Z - 3.3, IMU_Z - 0.8)] +
+               [box(-10, 10, sy * 39.3 if sy > 0 else -42.0, 42.0 if sy > 0 else -39.3, d1t, IMU_Z - 0.8) for sy in (1, -1)])
+    ped = cut(ped, [cyl(1.3, 6, (sx * 5.0, 0, IMU_Z - 4), (0, 0, 1)) for sx in (-1, 1)])
+add("imu_pedestal", "base_link", ped, C["body2"], explode=(0, 0, -30) if not TT else (0, 0, 8),
+    note="" if not TT else "bridge over the battery holder, glued/screwed to the bottom deck beside the gearboxes")
+imu_pcb = rbox(-8, 8, -10.5, 10.5, IMU_Z - 0.8, IMU_Z + 0.8, 1.0, "z")
+imu_chip = box(-2, 2, -2, 2, IMU_Z + 0.8, IMU_Z + 1.7)
+add("imu_gy521", "base_link", imu_pcb, C["pcb_blue"], mass=2.5, material="FR4", explode=(0, 0, -15) if not TT else (0, 0, 14),
+    note="MPU-6050, chip on axle plane" if not TT else "MPU-6050 on the bridge, %.1f mm above the axle plane" % IMU_Z)
+add("imu_chip", "base_link", imu_chip, C["chip"], mass=0.1, material="FR4", explode=(0, 0, -15) if not TT else (0, 0, 14))
 
 # --- standoffs (M3 aluminium hex, 5.5 AF)
-levels = [(d1t, P["deck2_z"]), (P["deck2_z"] + P["deck_t"], P["deck3_z"]), (P["deck3_z"] + P["deck_t"], P["deck4_z"])]
+z2 = P["deck2_z"]; z2t = z2 + P["deck_t"]
+z4 = P["deck4_z"]; z4t = z4 + P["deck_t"]
+if TT:
+    levels = [(d1t, z2), (z2t, z4)]; lev_ex = [-10, 30]
+else:
+    levels = [(d1t, z2), (z2t, P["deck3_z"]), (P["deck3_z"] + P["deck_t"], z4)]; lev_ex = [-10, 20, 55]
 for li, (za, zb) in enumerate(levels):
     for (x, y) in SO:
         h = zb - za
         add(f"standoff_{li}_{x:+.0f}_{y:+.0f}", "base_link", hexprism(5.5, h, (x, y, za)), C["metal"],
-            mass=0.052 * h, material="Al", explode=(0, 0, [-10, 20, 55][li]))
+            mass=0.052 * h, material="Al", explode=(0, 0, lev_ex[li]))
 # (aluminium M3 hex standoff ~0.054 g/mm)
 
-# --- electronics deck: ESP32 DevKit V1 + 2x A4988 + bulk cap
-z2 = P["deck2_z"]; z2t = z2 + P["deck_t"]
+# --- electronics deck: ESP32 DevKit V1 + motor drivers + bulk cap
 cable2 = [slot_z(0, 0, z2 - 1, 5, 30, 10, "y"), slot_z(-30, 0, z2 - 1, 5, 40, 8, "y")]
+if TT:
+    cable2 += [slot_z(0, sy * 36, z2 - 1, 5, 20, 7, "x") for sy in (-1, 1)]     # TT motor leads come up beside the cans
+    cable2 += [cyl(1.7, 6, (P["stand_px"] + 4, y, z2 - 1), (0, 0, 1)) for y in (-12.0, 6.0)]   # stand servo bracket
 add("deck_electronics", "base_link", deck(z2, extra_cuts=cable2), C["body"], explode=(0, 0, 10))
 # ESP32 DevKit V1: 51.5 x 28.3 PCB on 8.5 mm header sockets
 ex = -14.0
@@ -264,134 +447,343 @@ shield = box(ex - 9, ex + 9, 25.75 - 18.0, 25.75 - 1.0, z2t + 10.1, z2t + 13.2)
 add("esp32_module", "base_link", shield, C["metal"], mass=3.0, material="steel", explode=(0, 0, 22))
 usb = box(ex - 4, ex + 4, -25.75 - 1.0, -25.75 + 5.0, z2t + 10.1, z2t + 13.1)
 add("esp32_usb", "base_link", usb, C["metal"], mass=0.3, material="steel", explode=(0, 0, 22))
-for s, nm in ((1, "L"), (-1, "R")):
-    yc = s * 19.0; xc = 21.0
-    add(f"a4988_{nm}_sock", "base_link", fuse([box(xc - 7.6, xc - 5.1, yc - 10, yc + 10, z2t, z2t + 8.5),
-                                               box(xc + 5.1, xc + 7.6, yc - 10, yc + 10, z2t, z2t + 8.5)]),
-        C["motor_cap"], mass=1.5, material="PA", explode=(0, 0, 15))
-    add(f"a4988_{nm}", "base_link", box(xc - 7.6, xc + 7.6, yc - 10.15, yc + 10.15, z2t + 8.5, z2t + 10.1), C["pcb_green"],
-        mass=1.5, material="FR4", explode=(0, 0, 22), note="A4988 carrier")
-    hs = fuse([box(xc - 4.5, xc + 4.5, yc - 4.5, yc + 4.5, z2t + 10.1, z2t + 11.5)] +
-              [box(xc - 4.5, xc + 4.5, yc - 4.5 + 1.8 * k, yc - 4.5 + 1.8 * k + 0.9, z2t + 11.5, z2t + 16.0) for k in range(5)])
-    add(f"a4988_{nm}_heatsink", "base_link", hs, C["metal"], mass=1.5, material="Al", explode=(0, 0, 22))
-cap = cyl(4.0, 12.0, (24.0, 0.0, z2t), (0, 0, 1))
+if not TT:
+    for s, nm in ((1, "L"), (-1, "R")):
+        yc = s * 19.0; xc = 21.0
+        add(f"a4988_{nm}_sock", "base_link", fuse([box(xc - 7.6, xc - 5.1, yc - 10, yc + 10, z2t, z2t + 8.5),
+                                                   box(xc + 5.1, xc + 7.6, yc - 10, yc + 10, z2t, z2t + 8.5)]),
+            C["motor_cap"], mass=1.5, material="PA", explode=(0, 0, 15))
+        add(f"a4988_{nm}", "base_link", box(xc - 7.6, xc + 7.6, yc - 10.15, yc + 10.15, z2t + 8.5, z2t + 10.1), C["pcb_green"],
+            mass=1.5, material="FR4", explode=(0, 0, 22), note="A4988 carrier")
+        hs = fuse([box(xc - 4.5, xc + 4.5, yc - 4.5, yc + 4.5, z2t + 10.1, z2t + 11.5)] +
+                  [box(xc - 4.5, xc + 4.5, yc - 4.5 + 1.8 * k, yc - 4.5 + 1.8 * k + 0.9, z2t + 11.5, z2t + 16.0) for k in range(5)])
+        add(f"a4988_{nm}_heatsink", "base_link", hs, C["metal"], mass=1.5, material="Al", explode=(0, 0, 22))
+    cap = cyl(4.0, 12.0, (24.0, 0.0, z2t), (0, 0, 1))
+else:
+    xc = 21.0   # one dual H-bridge breakout (DRV8833 26.7 x 17.8 mm; a TB6612FNG board fits the same sockets' footprint)
+    add("drv8833_sock", "base_link", fuse([box(xc - 8.9, xc - 6.4, -12, 12, z2t, z2t + 8.5), box(xc + 6.4, xc + 8.9, -12, 12, z2t, z2t + 8.5)]),
+        C["motor_cap"], mass=2.0, material="PA", explode=(0, 0, 15))
+    add("drv8833", "base_link", box(xc - 8.9, xc + 8.9, -13.35, 13.35, z2t + 8.5, z2t + 10.1), C["pcb_green"], mass=2.0,
+        material="FR4", explode=(0, 0, 22), note="DRV8833 dual H-bridge (1.5 A per channel) for the two TT motors")
+    add("drv8833_chip", "base_link", box(xc - 3.2, xc + 3.2, -2.5, 2.5, z2t + 10.1, z2t + 11.3), C["chip"], mass=0.2, material="FR4",
+        explode=(0, 0, 22))
+    cap = cyl(4.0, 12.0, (24.0, 22.0, z2t), (0, 0, 1))
 add("bulk_cap_100uF", "base_link", cap, "#2D2D30", mass=1.5, material="Al", explode=(0, 0, 22))
 
-# --- battery deck: 3S 18650 pack + buck converter + power switch
-z3 = P["deck3_z"]; z3t = z3 + P["deck_t"]
-cable3 = [slot_z(0, -36, z3 - 1, 5, 24, 8, "x"), slot_z(0, 36, z3 - 1, 5, 24, 8, "x")]
-BX = P["bat_x"]
-strap_slots = [slot_z(BX + sx * 31.5, 0, z3 - 1, 5, 18, 3, "y") for sx in (-1, 1)]
-add("deck_battery", "base_link", deck(z3, extra_cuts=cable3 + strap_slots), C["body"], explode=(0, 0, 45))
-bat = rbox(BX - 28, BX + 28, -33.5, 33.5, z3t, z3t + 19.0, 7.0, "y", soft=1.5)
-add("battery_3s", "base_link", bat, C["battery"], mass=150.0, material="Li-ion", explode=(0, 0, 70),
-    note="3S1P 18650 11.1 V 2600 mAh")
-strap = fuse([box(BX - 29, BX + 29, -6, 6, z3t + 19.0, z3t + 20.2), box(BX - 29, BX - 28, -6, 6, z3t, z3t + 19.5),
-              box(BX + 28, BX + 29, -6, 6, z3t, z3t + 19.5)])
-add("battery_strap", "base_link", strap, C["motor_cap"], mass=3.0, material="nylon", explode=(0, 0, 72))
-lbl = box(BX - 20, BX + 20, -33.6, -33.5, z3t + 4, z3t + 15)
-add("battery_label", "base_link", lbl, C["ember"], mass=0.0, render_only=True, explode=(0, 0, 70))
+# --- battery
+if not TT:
+    z3 = P["deck3_z"]; z3t = z3 + P["deck_t"]
+    cable3 = [slot_z(0, -36, z3 - 1, 5, 24, 8, "x"), slot_z(0, 36, z3 - 1, 5, 24, 8, "x")]
+    strap_slots = [slot_z(BX + sx * 31.5, 0, z3 - 1, 5, 18, 3, "y") for sx in (-1, 1)]
+    add("deck_battery", "base_link", deck(z3, extra_cuts=cable3 + strap_slots), C["body"], explode=(0, 0, 45))
+    bat = rbox(BX - 28, BX + 28, -33.5, 33.5, z3t, z3t + 19.0, 7.0, "y", soft=1.5)
+    add("battery_3s", "base_link", bat, C["battery"], mass=150.0, material="Li-ion", explode=(0, 0, 70),
+        note="3S1P 18650 11.1 V 2600 mAh")
+    strap = fuse([box(BX - 29, BX + 29, -6, 6, z3t + 19.0, z3t + 20.2), box(BX - 29, BX - 28, -6, 6, z3t, z3t + 19.5),
+                  box(BX + 28, BX + 29, -6, 6, z3t, z3t + 19.5)])
+    add("battery_strap", "base_link", strap, C["motor_cap"], mass=3.0, material="nylon", explode=(0, 0, 72))
+    lbl = box(BX - 20, BX + 20, -33.6, -33.5, z3t + 4, z3t + 15)
+    add("battery_label", "base_link", lbl, C["ember"], mass=0.0, render_only=True, explode=(0, 0, 70))
+    zp = z3t; pex = 60                    # power strip (bucks + switch) lives beside the battery
+else:
+    # 2S: two 18650 cells in a standard 77 x 41 x 21 mm holder, flat on the bottom deck over the axle (2 x M3)
+    bat = rbox(BX - 20.5, BX + 20.5, -38.5, 38.5, d1t, d1t + 21.0, 4.0, "y", soft=1.0)
+    add("battery_2s", "base_link", bat, C["battery"], mass=104.0, material="Li-ion", explode=(0, 0, -5),
+        note="2S 18650 (2 cells in a 77 x 41 x 21 holder), 7.4 V; flat on the bottom deck between the gearboxes")
+    lbl = box(BX - 12, BX + 12, -38.6, -38.5, d1t + 4, d1t + 17)
+    add("battery_label", "base_link", lbl, C["ember"], mass=0.0, render_only=True, explode=(0, 0, -5))
+    zp = z2t; pex = 22                    # power strip shares the electronics deck
 # buck (LM2596 module 43 x 21) on the right strip, along x
 by = -46.0
-add("buck_pcb", "base_link", box(-21.5, 21.5, by - 10.5, by + 10.5, z3t + 4.0, z3t + 5.6), C["pcb_blue"], mass=6.0,
-    material="FR4", explode=(0, 0, 60), note="LM2596 buck 12 V -> 5 V")
-add("buck_inductor", "base_link", box(-4, 8, by - 6, by + 6, z3t + 5.6, z3t + 13.0), "#202022", mass=4.0,
-    material="ferrite", explode=(0, 0, 60))
-add("buck_caps", "base_link", fuse([cyl(4.0, 11, (-14, by - 4, z3t + 5.6), (0, 0, 1)), cyl(4.0, 11, (15, by + 4, z3t + 5.6), (0, 0, 1))]),
-    "#2D2D30", mass=2.0, material="Al", explode=(0, 0, 60))
-add("buck_spacers", "base_link", fuse([cyl(1.6, 4, (sx * 18, by + sy * 7.5, z3t), (0, 0, 1)) for sx in (-1, 1) for sy in (-1, 1)]),
-    C["metal"], mass=0.5, material="nylon", explode=(0, 0, 55))
-# power switch: printed housing on the left strip, rocker faces the rear (-x)
-sy_ = 46.0
-hous = rbox(-36, -16, sy_ - 10, sy_ + 10, z3t, z3t + 16, 3.0, "x")
-hous = hous.cut(box(-37, -26, sy_ - 7.5, sy_ + 7.5, z3t + 3, z3t + 13))
-add("switch_housing", "base_link", soften(hous, 0.5), C["body2"], explode=(0, 0, 60))
-rock = box(-36.5, -27, sy_ - 7, sy_ + 7, z3t + 3.5, z3t + 12.5)
-rock = rock.fuse(soften(box(-38.0, -36.5, sy_ - 6, sy_ + 6, z3t + 8.0, z3t + 12.0), 0.5))
-add("power_switch", "base_link", rock, C["ember"], mass=4.0, material="PA", explode=(0, 0, 60), note="KCD1 rocker, kill switch")
+add("buck_pcb", "base_link", box(-21.5, 21.5, by - 10.5, by + 10.5, zp + 4.0, zp + 5.6), C["pcb_blue"], mass=6.0,
+    material="FR4", explode=(0, 0, pex), note="LM2596 buck -> 5 V")
+add("buck_inductor", "base_link", box(-4, 8, by - 6, by + 6, zp + 5.6, zp + 13.0), "#202022", mass=4.0,
+    material="ferrite", explode=(0, 0, pex))
+add("buck_caps", "base_link", fuse([cyl(4.0, 11, (-14, by - 4, zp + 5.6), (0, 0, 1)), cyl(4.0, 11, (15, by + 4, zp + 5.6), (0, 0, 1))]),
+    "#2D2D30", mass=2.0, material="Al", explode=(0, 0, pex))
+add("buck_spacers", "base_link", fuse([cyl(1.6, 4, (sx * 18, by + sy * 7.5, zp), (0, 0, 1)) for sx in (-1, 1) for sy in (-1, 1)]),
+    C["metal"], mass=0.5, material="nylon", explode=(0, 0, pex - 5))
+# power switch: printed housing on the left strip between the standoffs, rocker faces outward (+y)
+sw0, sw1 = (-10.5, 10.5) if TT else (-26.0, -5.0)   # clear of the standoffs (x = +-25 on the TT model, +-30 otherwise)
+ye = PLATE_IN - 0.3                                    # deck edge
+hous = rbox(sw0, sw1, ye - 19.0, ye, zp, zp + 16, 3.0, "y")
+hous = hous.cut(box(sw0 + 2.5, sw1 - 2.5, ye - 10.0, ye + 1.0, zp + 3, zp + 13))
+add("switch_housing", "base_link", soften(hous, 0.5), C["body2"], explode=(0, 0, pex))
+rock = box(sw0 + 3.0, sw1 - 3.0, ye - 9.5, ye, zp + 3.5, zp + 12.5)
+rock = rock.fuse(soften(box(sw0 + 4.0, sw1 - 4.0, ye, ye + 1.5, zp + 8.0, zp + 12.0), 0.5))
+add("power_switch", "base_link", rock, C["ember"], mass=4.0, material="PA", explode=(0, 0, pex), note="KCD1 rocker, kill switch")
 
-# --- top deck + dovetail rail
-z4 = P["deck4_z"]; z4t = z4 + P["deck_t"]
-add("deck_top", "base_link", deck(z4, extra_cuts=[slot_z(-28, 0, z4 - 1, 5, 18, 8, "y")]), C["body"], explode=(0, 0, 80))
-rail_w = 20.0
-rail = box(-34, 34, -rail_w / 2, rail_w / 2, z4t, z4t + 3.0).fuse(box(-34, 34, -rail_w / 2 - 3, rail_w / 2 + 3, z4t + 3.0, z4t + 6.0))
-rail = rail.cut(box(-30 + P["rail_travel"] * 0, 30, -1.7, 1.7, z4t - 1, z4t + 7))  # thumbscrew slot
-rail = soften(rail, 0.5)
-add("cradle_rail", "base_link", rail, C["body2"], explode=(0, 0, 85), note="dovetail rail, +-12 mm fore-aft CoM trim")
-for sx in (-1, 1):
-    add(f"rail_endstop_{sx:+d}", "base_link", rbox(sx * 34 - (3 if sx > 0 else 0), sx * 34 + (0 if sx > 0 else 3), -15, 15, z4t, z4t + 9, 1.5, "x"),
-        C["body2"], explode=(0, 0, 85))
-
-# --- phone cradle (ember), slides on the rail
-pz = P["phone_z"]; px = P["phone_x"]
+# =========================================================================== HEAD (neck base, pan, tilt, roll, clamp)
+# Local frames.  H: origin where the tilt axis (y) meets the roll axis (x); x forward, z up; the clamp and the
+# phone are built in H in portrait.  PN: origin on the pan axis at the top of the turntable; H sits MAST_H
+# above it.  Body: the pan axis stands at (NECK_X, 0) on the top deck.
 ph, pw, pt = P["phone_h"], P["phone_w"], P["phone_t"]
-pb = pz - ph / 2.0                                       # phone bottom
-xb, xf = px - pt / 2.0, px + pt / 2.0                    # phone back / screen
-cup_floor = 2.4
-z_cup0 = pb - cup_floor
-slider = rbox(px - 16, px + 16, -rail_w / 2 - 6, rail_w / 2 + 6, z4t + 0.0, z_cup0 + 1.0, 4.0, "z")
-slider = slider.cut(box(px - 17, px + 17, -rail_w / 2 - 3.3, rail_w / 2 + 3.3, z4t + 2.7, z4t + 6.3))
-slider = slider.cut(box(px - 17, px + 17, -rail_w / 2 - 0.3, rail_w / 2 + 0.3, z4t - 1, z4t + 3.3))
-wall = 2.6
-outer = rbox(xb - wall - 3.0, xf + wall, -pw / 2 - wall, pw / 2 + wall, z_cup0, pb + 18.0, 9.0, "x")
-inner = rbox(xb - 0.25, xf + 0.25, -pw / 2 - 0.25, pw / 2 + 0.25, pb, pb + 40.0, 8.0, "x")
-cup = outer.cut(inner)
-cup = cup.cut(box(xf - 0.1, xf + wall + 1, -pw / 2 + 6, pw / 2 - 6, pb + 2.0, pb + 40))      # open front over the screen
-cup = cup.cut(cyl(6.0, 20, (px, 0, z_cup0 - 1), (0, 0, 1)).fuse(box(px - 6, px + 6, -6, 6, z_cup0 - 1, z_cup0 + 5)))  # lightning port
-side_h = 95.0
-sides = []
-for s in (1, -1):
-    y_in = s * (pw / 2 + 0.25); y_out = s * (pw / 2 + wall)
-    g = rbox(xb - wall - 3.0, xf + wall, min(y_in, y_out), max(y_in, y_out), pb + 10.0, pb + side_h, 3.0, "y")
-    g = g.cut(box(px - 0.8, px + 0.8, min(y_in, y_out) - 1, max(y_in, y_out) + 1, pb + 30, pb + 60))   # volume-button relief
-    lip = box(xf, xf + wall, min(y_in, y_in - s * 3.0), max(y_in, y_in - s * 3.0), pb + 10.0, pb + side_h)
-    sides.append(soften(g.fuse(lip), 0.6))
-spine_top = pz + 18.0
-spine = rbox(xb - 3.0, xb, -18, 18, pb, spine_top, 6.0, "x")
-spine = spine.cut(rbox(xb - 4, xb + 1, -10, 10, pb + 30, spine_top - 14, 5.0, "x"))           # window
-brace = rbox(xb - 3.0, xb, -pw / 2 - wall, pw / 2 + wall, pb + side_h - 12, pb + side_h, 4.0, "x")
-cradle = fuse([slider, cup, spine, brace] + sides)
-cradle = cradle.cut(cyl(1.7, 30, (px, 0, z4t - 5), (0, 0, 1)))
-add("phone_cradle", "base_link", cradle, C["ember"], explode=(0, 0, 105),
-    note="ember PLA cradle, slides on the rail; rear camera and screen unobstructed")
-# phone guard hoop (PETG, TPU sleeve): two uprights off the cradle side walls to a bar 12 mm above the phone top
-# and 24 mm ahead of the screen.  The phone still drops in from the top (the bar is ahead of it, not over it).
-gx, gz, gr = xf + P["guard_dx"], pb + ph + P["guard_dz"], P["guard_r"]
-ups = []
-for s_ in (1, -1):
-    y0, y1 = (pw / 2 + wall, pw / 2 + wall + 3.5) if s_ > 0 else (-pw / 2 - wall - 3.5, -pw / 2 - wall)
-    ups.append(fuse([rbox(xb - wall - 3.0, xf + wall, y0, y1, pb + 40.0, pb + side_h, 3.0, "y"),
-                     bar_xz((px + 2.0, pb + side_h - 6.0), (gx, gz), 7.0, y0, y1)]))
-gbar = cyl(3.0, pw + 2 * wall + 7.0, (gx, -pw / 2 - wall - 3.5, gz), (0, 1, 0))
-add("phone_guard", "base_link", fuse(ups + [gbar]), C["ember"], material="PETG", explode=(0, 0, 125),
-    print_=(1.2, 0.4), note="PETG hoop on the cradle sides; keeps the phone off the floor in a tumble")
-gpad = cyl(gr, pw - 2.0, (gx, -pw / 2 + 1.0, gz), (0, 1, 0)).cut(cyl(3.1, pw + 2, (gx, -pw / 2, gz), (0, 1, 0)))
-add("phone_guard_pad", "base_link", soften(gpad, 0.8), C["rubber"], material="TPU", explode=(0, 0, 125), print_=(1.2, 0.5))
-knob = cyl(6.5, 5.0, (px, 0, z4 - 5.0), (0, 0, 1)).fuse(cyl(1.5, 10, (px, 0, z4 - 2), (0, 0, 1)))
-add("thumbscrew", "base_link", knob, C["motor_cap"], mass=3.0, material="steel", explode=(0, 0, 60))
+TL = math.tan(math.radians(P["jaw_lean_deg"]))
+R_CL = P["roll_face_r"]
+XBF = R_CL + P["clamp_body_t"]                    # clamp body front face
+XB = XBF + P["pad_t"]                             # phone back plane
+JD = P["jaw_depth"]
+ZB0, ZB1 = -17.0, 13.0                            # clamp body extent across the jaws' travel direction
 
-# --- the phone (iPhone 13, portrait, screen forward)
-phone = rbox(xb, xf, -pw / 2, pw / 2, pb, pb + ph, 10.5, "x")
-phone = soften(phone, 1.2)
-screen = rbox(xf - 0.05, xf + 0.15, -pw / 2 + 1.6, pw / 2 - 1.6, pb + 1.6, pb + ph - 1.6, 9.0, "x")
-bump_c = (pz + ph / 2 - 16.0, pw / 2 - 16.0)       # rear camera module centre (z, y), from the back: top-left
-bump = rbox(xb - 1.6, xb, bump_c[1] - 14.5, bump_c[1] + 14.5, bump_c[0] - 14.5, bump_c[0] + 14.5, 5.0, "x")
-lenses = fuse([cyl(5.6, 1.4, (xb - 1.6, bump_c[1] - 6.8 * k, bump_c[0] + 6.8 * k), (-1, 0, 0)) for k in (-1, 1)])
-add("iphone13", "base_link", phone, C["phone"], mass=P["phone_mass"] - 6.0, material="phone", explode=(0, 0, 165),
-    note="iPhone 13 146.7x71.5x7.65, 174 g")
-add("iphone13_screen", "base_link", screen, C["screen"], mass=4.0, material="glass", explode=(0, 0, 165))
-add("iphone13_cam_bump", "base_link", bump.fuse(lenses), "#33363C", mass=2.0, material="glass", explode=(0, 0, 165))
-# Flamy's face on the screen (render only)
-eyes = fuse([rbox(xf + 0.12, xf + 0.32, s * 15 - 6, s * 15 + 6, pz + 14, pz + 34, 5.5, "x") for s in (-1, 1)])
-add("face_eyes", "base_link", eyes, C["eye"], mass=0.0, render_only=True, explode=(0, 0, 165))
+
+def half_gap(w, t):                               # roll axis -> jaw face at the phone-back plane, for a centred phone
+    return w / 2.0 + t * TL + P["pad_t"]
+
+
+G0 = half_gap(P["clamp_default_w"], P["clamp_default_t"])   # fixed jaw (+y in portrait)
+if not (P["clamp_min_w"] <= pw <= P["clamp_max_w"]) or pt > P["clamp_max_t"]:
+    raise SystemExit("phone %.1f x %.1f mm is outside the clamp range (width %g-%g, thickness <= %g)"
+                     % (pw, pt, P["clamp_min_w"], P["clamp_max_w"], P["clamp_max_t"]))
+YJ = G0 - 2.0 * half_gap(pw, pt)                  # moving jaw face
+YC = (G0 + YJ) / 2.0                              # phone centre line (0 for the default phone)
+MAST_H = P["mast_h"]; MFX = P["mast_front"]; MAST_D = P["mast_depth"]
+Z_NB = z4t                                        # neck base sits on the top deck
+Z_PN = Z_NB + 22.5                                # turntable top
+NX0 = P["neck_x0"]
+if abs(NECK_X - NX0) > P["rail_travel"] + 1e-9:
+    raise SystemExit("FLAMY_NECK_X must be within %g +- %g mm (slot travel)" % (NX0, P["rail_travel"]))
+
+
+def place(shape, sub, roll=False):
+    """Local build frame -> body frame at the configured pose."""
+    s = shape.copy()
+    if sub == "neck_tilt":
+        if roll and LANDSCAPE:
+            s.rotate(V(0, 0, 0), V(1, 0, 0), -90.0)        # moving jaw + knob go to the top
+        if TILT:
+            s.rotate(V(0, 0, 0), V(0, 1, 0), -TILT)        # + = look up
+        s.translate(V(0, 0, MAST_H))
+    if sub in ("neck_tilt", "neck_pan"):
+        if PAN:
+            s.rotate(V(0, 0, 0), V(0, 0, 1), PAN)          # + = look left
+        s.translate(V(NECK_X, 0, Z_PN))
+    return s
+
+
+def place_pt(p, sub, roll=False):
+    c = place(Part.Vertex(V(*p)), sub, roll).Point
+    return (c.x, c.y, c.z)
+
+
+HEAD = []   # (name, sub, roll, local shape, colour, kwargs)
+
+
+def hadd(name, sub, shape, color, roll=False, **kw):
+    HEAD.append((name, sub, roll, shape, color, kw))
+
+
+# --- top deck: window for the pan servo (it hangs through the deck, +-6 mm trim) and 4 x M3 for the neck base
+win = box(NX0 - 17.2 - P["rail_travel"] - 0.5, NX0 + 6.2 + P["rail_travel"] + 0.5, -6.6, 6.6, z4 - 1, z4t + 1)
+nb_holes = [cyl(1.7, 6, (NX0 + sx * 20.0, sy * 31.0, z4 - 1), (0, 0, 1)) for sx in (-1, 1) for sy in (-1, 1)]
+add("deck_top", "base_link", deck(z4, extra_cuts=[win] + nb_holes), C["body"], explode=(0, 0, 80))
+
+# --- neck base (fixed): plate + bearing ring + 4 posts for the retainer; the pan servo's tabs screw onto the plate
+nb = rbox(NECK_X - 30, NECK_X + 30, -36, 36, Z_NB, Z_NB + 5.0, 6.0, "z")
+nb = nb.fuse(annulus(23.0, 29.0, Z_NB + 5.0, Z_NB + 13.5, NECK_X, 0.0))
+POSTS = [(NECK_X + sx * 23.5, sy * 23.5) for sx in (-1, 1) for sy in (-1, 1)]
+nb = fuse([nb] + [cyl(4.0, 11.2, (x, y, Z_NB + 5.0), (0, 0, 1)) for x, y in POSTS])
+nb = cut(nb, [box(NECK_X - 17.2, NECK_X + 6.2, -6.3, 6.3, Z_NB - 1, Z_NB + 6.0)] +
+         [cyl(1.3, 12, (x, y, Z_NB + 6.0), (0, 0, 1)) for x, y in POSTS] +
+         [cyl(0.9, 7, (NECK_X - 5.5 + sx * 13.9, 0, Z_NB - 1), (0, 0, 1)) for sx in (-1, 1)] +
+         [slot_z(NECK_X + sx * 20.0, sy * 31.0, Z_NB - 1, 7, 3.4 + 2 * P["rail_travel"], 3.4, "x") for sx in (-1, 1) for sy in (-1, 1)] +
+         [box(NECK_X - 30, NECK_X - 22.5, -3.0, 3.0, Z_NB + 5.0, Z_NB + 14.0)])     # notch in the ring: pan servo lead
+add("neck_base", "base_link", nb, C["body2"], material="PETG", print_=(1.2, 0.4), explode=(0, 0, 95), sub="neck_base",
+    note="PETG; 4 x M3 into the top deck through +-6 mm slots (fore-aft CoM trim); turntable runs on the ring")
+ret = annulus(25.6, 37.5, Z_NB + 16.2, Z_NB + 18.7, NECK_X, 0.0)
+ret = cut(ret, [cyl(1.7, 5, (x, y, Z_NB + 15.0), (0, 0, 1)) for x, y in POSTS])
+add("neck_retainer", "base_link", ret, C["body2"], material="PETG", print_=(1.2, 0.5), explode=(0, 0, 112), sub="neck_base",
+    note="PETG ring, 4 x M3 x 8 countersunk into the posts; holds the turntable flange down")
+
+
+def mg90s(axis_up=True):
+    """MG90S (22.8 x 12.2 x 22.7 case, tabs 32.1 wide at 15.9-18.4 above the base, shaft 5.9 from the end).
+    Returned with the output spline along +z, tab underside at z = 0 and the shaft axis at x = y = 0."""
+    case = rbox(-16.9, 5.9, -6.1, 6.1, -15.9, 6.7, 1.0, "z")
+    tabs = box(-21.55, 10.55, -6.1, 6.1, 0.0, 2.5)
+    tabs = cut(tabs, [cyl(1.1, 4, (-5.5 + sx * 13.9, 0, -1), (0, 0, 1)) for sx in (-1, 1)])
+    boss = cyl(5.9, 4.0, (0, 0, 6.7), (0, 0, 1))
+    spline = cyl(2.4, 3.2, (0, 0, 10.7), (0, 0, 1))
+    return case.fuse(tabs).fuse(boss), spline
+
+
+sv_body, sv_spl = mg90s()
+pan_body = sv_body.copy(); pan_body.translate(V(NECK_X, 0, Z_NB + 5.0))
+pan_spl = sv_spl.copy(); pan_spl.translate(V(NECK_X, 0, Z_NB + 5.0))
+add("pan_servo", "base_link", pan_body, C["servo_blue"], mass=P["neck_servo_mass"] - 0.8, material="servo", explode=(0, 0, 100),
+    sub="neck_base", note="MG90S, 1.8 kgf.cm @4.8 V / 2.2 @6 V, 0.1 s/60 deg; tabs on the neck base, body hangs through the deck")
+add("pan_servo_spline", "base_link", pan_spl, C["brass"], mass=0.8, material="brass", explode=(0, 0, 100), sub="neck_base")
+
+# --- pan link (frame PN): turntable + mast + fork, tilt servo, idler screw
+disc = cyl(29.0, 2.5, (0, 0, -9.0), (0, 0, 1)).fuse(cyl(25.0, 6.5, (0, 0, -6.5), (0, 0, 1)))
+tongue = box(MFX - MAST_D, -15.0, -18, 18, -3.3, 0.0)
+disc = fuse([disc, tongue])
+disc = cut(disc, [cyl(6.6, 2.5, (0, 0, -9.1), (0, 0, 1)),                                           # servo boss
+                  cyl(4.1, 6.6, (0, 0, -9.1), (0, 0, 1)), box(-3.0, 17.5, -3.0, 3.0, -9.1, -2.5),       # horn pocket (open below)
+                  cyl(2.9, 4.0, (0, 0, -3.0), (0, 0, 1))] +                                            # horn screw access
+           [cyl(1.7, 6, (MFX - MAST_D / 2, sy * 11.0, -4.0), (0, 0, 1)) for sy in (-1, 1)])                    # mast screws
+hadd("pan_turntable", "neck_pan", disc, C["body2"], material="PETG", print_=(1.2, 0.5), explode=(0, 0, 120),
+     note="PETG turntable; servo horn in the pocket underneath, horn screw from the top, 2 x M3 countersunk up into the mast")
+# rear corners chamfered: the mast must stay within 31 mm of the pan axis to pass the stowed stand foot at any pan angle
+mast = prism_xy([(MFX, -18), (MFX, 18), (MFX - 2.0, 18), (MFX - MAST_D, 8), (MFX - MAST_D, -8), (MFX - 2.0, -18)], 0.0, MAST_H + 9.0)
+mast = mast.cut(box(MFX - MAST_D - 1.0, MFX + 1.0, -10, 10, 14.0, MAST_H - 24.0))
+gusset = prism_xz([(MFX, 0.0), (MFX + 8.0, 0.0), (MFX, 16.0)], -18.0, 18.0)
+arm_p = prism_xz([(MFX, MAST_H - 9), (4.0, MAST_H - 9), (11.5, MAST_H - 3.5), (11.5, MAST_H + 3.5), (4.0, MAST_H + 9),
+                  (MFX, MAST_H + 9)], 14.0, 18.0)
+arm_p = cut(arm_p, [box(-17.1, 6.1, 13, 19, MAST_H - 6.3, MAST_H + 6.3)] +
+            [cyl(0.9, 6, (-5.5 + sx * 13.9, 13, MAST_H), (0, 1, 0)) for sx in (-1, 1)])
+arm_m = box(MFX, 0.0, -18, -14, MAST_H - 9, MAST_H + 9).fuse(cyl(9.0, 4.0, (0, -18, MAST_H), (0, 1, 0)))
+arm_m = arm_m.cut(cyl(3.15, 6, (0, -19, MAST_H), (0, 1, 0)))
+mastf = fuse([mast, gusset, arm_p, arm_m])
+mastf = cut(mastf, [cyl(1.3, 12, (MFX - MAST_D / 2, sy * 11.0, -1.0), (0, 0, 1)) for sy in (-1, 1)])
+hadd("neck_mast", "neck_pan", mastf, C["body2"], material="PETG", print_=(1.2, 0.35), explode=(-30, 0, 135),
+     note="PETG mast + fork, print lying on its back; tilt servo in the +y arm, idler screw in the -y arm")
+tb, ts = mg90s()
+for shp in (tb, ts):                                   # spline toward -y, case outboard of the +y arm
+    shp.rotate(V(0, 0, 0), V(1, 0, 0), 90.0)
+    shp.translate(V(0, 20.5, MAST_H))
+hadd("tilt_servo", "neck_pan", tb, C["servo_blue"], mass=P["neck_servo_mass"] - 0.8, material="servo", explode=(-30, 45, 135),
+     note="MG90S; tabs on the outside of the +y fork arm (2 self-tapping screws from the servo bag)")
+hadd("tilt_servo_spline", "neck_pan", ts, C["brass"], mass=0.8, material="brass", explode=(-30, 45, 135))
+idler = cyl(3.0, 17.0, (0, -21.0, MAST_H), (0, 1, 0)).fuse(cyl(5.0, 3.5, (0, -21.5, MAST_H), (0, 1, 0)))
+hadd("tilt_idler_screw", "neck_pan", idler, C["metal"], mass=4.5, material="steel", explode=(-30, -40, 135),
+     note="M6 x 16 = idler axis, coaxial with the tilt servo, threads into the tilt block")
+pan_horn = cyl(3.9, 4.0, (0, 0, -6.8), (0, 0, 1)).fuse(box(0, 16.0, -2.5, 2.5, -4.6, -2.6))
+hadd("pan_horn", "neck_pan", pan_horn, C["tt_white"], mass=0.5, material="POM", explode=(0, 0, 112),
+     note="single-arm horn from the MG90S bag")
+
+# --- tilt link (frame H): tilt block (roll detent face, guard lug), roll knob, clamp, guard, phone
+blk = fuse([box(-8.0, R_CL, -12, 12, -12, 12), box(-5.0, 5.0, 3.0, 12.0, 12.0, 18.0),          # body + horn ear
+            box(1.0, 7.0, -12.0, -3.0, 12.0, 38.0), cyl(5.0, 2.0, (0, -14.0, 0), (0, 1, 0))])   # guard lug, idler washer
+blk = cut(blk, [cyl(2.65, 30, (-9, 0, 0), (1, 0, 0))] +                                         # roll bolt
+          [cyl(2.1, 1.7, (R_CL - 1.7, sy * 7.5, sz * 7.5), (1, 0, 0)) for sy in (-1, 1) for sz in (-1, 1)] +   # 4 detents, 90 deg
+          [cyl(6.5, 2.9, (0, 9.2, 0), (0, 1, 0)), cyl(4.1, 4.2, (0, 5.0, 0), (0, 1, 0)), box(-3.0, 3.0, 5.0, 12.1, 0.0, 17.0),  # servo boss + horn pocket
+           cyl(2.5, 19.6, (0, -14.5, 0), (0, 1, 0))] +                                          # horn-screw access / M6 idler thread
+          [cyl(1.3, 8, (0.0, -7.5, z), (1, 0, 0)) for z in (24.0, 34.0)])                       # guard screws
+hadd("tilt_block", "neck_tilt", blk, C["body2"], material="PETG", print_=(1.6, 0.6), explode=(0, 0, 150),
+     note="PETG; pivots on the tilt servo horn (+y) and the M6 idler (-y); front face = roll seat with 4 detents")
+t_horn = cyl(3.9, 4.0, (0, 5.2, 0), (0, 1, 0)).fuse(box(-2.5, 2.5, 5.2, 7.2, 0, 16.0))
+hadd("tilt_horn", "neck_tilt", t_horn, C["tt_white"], mass=0.5, material="POM", explode=(0, 20, 150))
+rk = cyl(2.5, 25.0, (-8.0, 0, 0), (1, 0, 0)).fuse(cyl(12.0, 8.0, (-16.0, 0, 0), (1, 0, 0)))
+hadd("roll_knob", "neck_tilt", rk, C["motor_cap"], mass=8.0, material="steel", explode=(-25, 0, 150),
+     note="M5 x 25 bolt in a printed 24 mm knob: loosen 2 turns, turn the clamp 90 deg to the next detent, tighten")
+
+# clamp body: slide body + fixed jaw (+y), tongue tunnel, clamp-screw bore + nut slot, roll nut pocket, detent nubs
+jaw_f = prism_xy([(R_CL, G0), (XB, G0), (XB + JD, G0 - JD * TL), (XB + JD, G0 + 6.0), (R_CL, G0 + 6.0)], ZB0, ZB1)
+cbody = fuse([box(R_CL, XBF, -20.0, G0, ZB0, ZB1), jaw_f] +
+             [Part.makeCone(2.0, 1.2, 1.5, V(R_CL, sy * 7.5, sz * 7.5), V(-1, 0, 0)) for sy in (-1, 1) for sz in (-1, 1)])
+cbody = cut(cbody, [box(14.5, 20.0, -21.0, G0 - 2.0, -14.75, -5.25),                            # tongue tunnel
+                    cyl(2.25, G0 + 19.0, (17.25, -21.0, 8.5), (0, 1, 0)),                       # M4 clamp screw
+                    box(13.65, 20.85, -12.4, -9.0, 8.5 - 4.1, ZB1 + 1.0),                       # captive M4 nut, dropped in from the top
+                    cyl(2.65, 10, (R_CL - 2, 0, 0), (1, 0, 0)), hexprism_x(8.2, 4.4, (XBF - 4.2, 0, 0))])   # roll bolt + captive M5 nut
+hadd("clamp_body", "neck_tilt", cbody, C["ember"], roll=True, material="PETG", print_=(1.6, 0.6), explode=(25, 0, 150),
+     note="PETG; fixed jaw, tunnel for the moving jaw's tongue, captive M4 nut (clamp screw) and M5 nut (roll knob)")
+jaw_m = prism_xy([(R_CL, YJ), (XB, YJ), (XB + JD, YJ + JD * TL), (XB + JD, YJ - 8.0), (R_CL, YJ - 8.0)], ZB0, ZB1)
+jaw_m = fuse([jaw_m, box(14.75, 19.75, YJ - 0.1, YJ + 58.0, -14.5, -5.5)])
+jaw_m = jaw_m.cut(cyl(2.25, 10, (17.25, YJ - 9.0, 8.5), (0, 1, 0)))
+hadd("clamp_jaw", "neck_tilt", jaw_m, C["ember"], roll=True, material="PETG", print_=(1.6, 0.6), explode=(25, -30, 150),
+     note="PETG moving jaw; its 58 mm tongue slides in the body, the clamp screw pulls it in")
+cs = fuse([cyl(2.0, 70.0, (17.25, YJ - 8.0, 8.5), (0, 1, 0)), cyl(9.0, 9.0, (17.25, YJ - 17.0, 8.5), (0, 1, 0)),
+           cyl(3.9, 3.2, (17.25, YJ, 8.5), (0, 1, 0))])
+hadd("clamp_screw", "neck_tilt", cs, C["motor_cap"], roll=True, mass=11.0, material="steel", explode=(25, -55, 150),
+     note="M4 x 70 in a printed 18 mm knob + M4 lock nut behind the jaw: turn to close the jaws on the phone")
+pads = fuse([box(XBF, XB, G0 - 24.0, G0 - 4.0, ZB0 + 1, ZB1 - 1), box(XBF, XB, -19.0, -5.5, ZB0 + 1, ZB1 - 1),
+             prism_xy([(XB, G0), (XB + JD, G0 - JD * TL), (XB + JD, G0 - JD * TL - 1.0), (XB, G0 - 1.0)], ZB0 + 1, ZB1 - 1),
+             prism_xy([(XB, YJ), (XB + JD, YJ + JD * TL), (XB + JD, YJ + JD * TL + 1.0), (XB, YJ + 1.0)], ZB0 + 1, ZB1 - 1)])
+hadd("clamp_pads", "neck_tilt", pads, C["rubber"], roll=True, material="TPU", print_=(1.0, 1.0), explode=(40, 0, 150),
+     note="1 mm TPU pads (or self-adhesive rubber) on the body and both jaw faces")
+
+# guard: spine on the tilt-block lug -> boom over the phone top -> TPU-sleeved bar ahead of the screen
+ZT = ph / 2.0                                         # the bar clears a portrait phone; landscape sits lower
+XG = XB + pt + P["guard_dx"]; ZG = ZT + P["guard_dz"]
+XR = P["guard_rear_x"]
+gd = fuse([box(7.0, 12.6, -12.0, -3.0, 14.0, ZG + 5.0), box(XR, XG, -12.0, -3.0, ZG - 5.0, ZG + 5.0),
+           cyl(3.0, pw + 2.0, (XG, -pw / 2 - 1.0, ZG), (0, 1, 0)), cyl(3.0, pw + 2.0, (XR, -pw / 2 - 1.0, ZG), (0, 1, 0))])
+gd = gd.cut(box(6.0, 13.6, -9.2, -5.8, 16.0, 42.0))                                            # +-6 mm height slot
+hadd("phone_guard", "neck_tilt", gd, C["ember"], material="PETG", print_=(1.6, 0.6), explode=(0, 0, 185),
+     note="PETG spine + boom + front and rear bars, 2 x M3 into the tilt-block lug (slot: +-6 mm); tilts and pans with the phone")
+gpad = fuse([cyl(P["guard_r"], -12.5 + pw / 2 - 1.0, (XG, -pw / 2 + 1.0, ZG), (0, 1, 0)),
+             cyl(P["guard_r"], pw / 2 - 1.0 + 2.5, (XG, -2.5, ZG), (0, 1, 0)),
+             cyl(P["guard_r"], -12.5 + pw / 2 - 1.0, (XR, -pw / 2 + 1.0, ZG), (0, 1, 0)),
+             cyl(P["guard_r"], pw / 2 - 1.0 + 2.5, (XR, -2.5, ZG), (0, 1, 0))])
+gpad = cut(gpad, [cyl(3.1, pw + 4, (x_, -pw / 2 - 2, ZG), (0, 1, 0)) for x_ in (XG, XR)])
+hadd("phone_guard_pad", "neck_tilt", gpad, C["rubber"], material="TPU", print_=(1.2, 0.5), explode=(0, 0, 185))
+
+# the phone (portrait in H, screen toward +x)
+phone = rbox(XB, XB + pt, YC - pw / 2, YC + pw / 2, -ph / 2, ph / 2, min(10.5, pw / 6.5), "x")
+phone = soften(phone, min(1.2, pt / 5.0))
+screen = rbox(XB + pt - 0.05, XB + pt + 0.15, YC - pw / 2 + 1.6, YC + pw / 2 - 1.6, -ph / 2 + 1.6, ph / 2 - 1.6, 9.0, "x")
+bump_c = (ph / 2 - 16.0, YC + pw / 2 - 16.0)       # rear camera module centre (z, y), from the back: top-left
+bump = rbox(XB - 1.6, XB, bump_c[1] - 14.5, bump_c[1] + 14.5, bump_c[0] - 14.5, bump_c[0] + 14.5, 5.0, "x")
+lenses = fuse([cyl(5.6, 1.4, (XB - 1.6, bump_c[1] - 6.8 * k, bump_c[0] + 6.8 * k), (-1, 0, 0)) for k in (-1, 1)])
+PHN = "iPhone 13 %gx%gx%g, %g g" % (ph, pw, pt, P["phone_mass"]) if PHONE == PHONE_DEFAULT else "phone %gx%gx%g, %g g" % (ph, pw, pt, P["phone_mass"])
+hadd("iphone13", "neck_tilt", phone, C["phone"], roll=True, mass=P["phone_mass"] - 6.0, material="phone", explode=(60, 0, 150), note=PHN)
+hadd("iphone13_screen", "neck_tilt", screen, C["screen"], roll=True, mass=4.0, material="glass", explode=(60, 0, 150))
+hadd("iphone13_cam_bump", "neck_tilt", bump.fuse(lenses), "#33363C", roll=True, mass=2.0, material="glass", explode=(60, 0, 150))
+# Flamy's face on the screen (render only; drawn upright in either orientation)
+if LANDSCAPE:
+    eyes = fuse([rbox(XB + pt + 0.12, XB + pt + 0.32, s * 24 - 7, s * 24 + 7, -YC - 9, -YC + 13, 6.0, "x") for s in (-1, 1)])
+else:
+    eyes = fuse([rbox(XB + pt + 0.12, XB + pt + 0.32, YC + s * 15 - 6, YC + s * 15 + 6, 14, 34, 5.5, "x") for s in (-1, 1)])
+hadd("face_eyes", "neck_tilt", eyes, C["eye"], mass=0.0, render_only=True, explode=(60, 0, 150))
+
+# head mass properties in the local frames (neutral pose), then place everything in the body frame
+RHO = {"TPU": P["tpu_density"], "PETG": P["petg_density"]}
+
+
+def _roll(shape, roll):
+    s = shape.copy()
+    if roll and LANDSCAPE:
+        s.rotate(V(0, 0, 0), V(1, 0, 0), -90.0)
+    return s
+
+
+def _mass(shape, kw):
+    if kw.get("render_only"):
+        return 0.0
+    if kw.get("mass") is not None:
+        return kw["mass"]
+    return printed_mass(shape, RHO.get(kw.get("material", "PLA"), P["pla_density"]), *(kw.get("print_") or (None, None)))
+
+
+tilt_m = 0.0; tilt_mc = [0.0, 0.0, 0.0]; pan_m = 0.0; pan_mc = [0.0, 0.0, 0.0]
+for name, sub, roll, shp, col, kw in HEAD:
+    m_ = _mass(shp, kw)
+    if m_ <= 0:
+        continue
+    c_ = gprops(_roll(shp, roll))[1]
+    if sub == "neck_tilt":
+        tilt_m += m_; tilt_mc = [tilt_mc[i] + m_ * c_[i] for i in range(3)]
+        c_ = [c_[0], c_[1], c_[2] + MAST_H]
+    pan_m += m_; pan_mc = [pan_mc[i] + m_ * c_[i] for i in range(3)]
+TILT_COM = [v / tilt_m for v in tilt_mc]             # H frame
+PAN_COM = [v / pan_m for v in pan_mc]                # PN frame (everything that pans, tilt link included)
+for name, sub, roll, shp, col, kw in HEAD:
+    add(name, "base_link", place(shp, sub, roll), col, sub=sub, **kw)
+
+# reference points
+PHONE_C = place_pt((XB + pt / 2.0, YC, 0.0), "neck_tilt", True)
+REAR_CAM = place_pt((XB - 1.6, bump_c[1] + 6.8, bump_c[0] + 6.8), "neck_tilt", True)
+FRONT_CAM = place_pt((XB + pt, YC - 8.0, ph / 2 - 5.5), "neck_tilt", True)
+GUARD_C = place_pt((XG, 0.0, ZG), "neck_tilt")
+GUARD_REAR_C = place_pt((XR, 0.0, ZG), "neck_tilt")
+TILT_AXIS = (NECK_X, 0.0, Z_PN + MAST_H)
+P["phone_z"] = Z_PN + MAST_H                          # axle -> phone centre at the neutral pose
+P["phone_x"] = NECK_X + XB + pt / 2.0
+# geometry checks that the layout relies on
+L_MAX_DOWN = (XB * math.cos(math.radians(P["tilt_down_deg"])) - (MFX + 2.0)) / math.sin(math.radians(P["tilt_down_deg"]))
+if ph / 2.0 > L_MAX_DOWN and not LANDSCAPE:
+    print("WARNING: a %.0f mm phone in portrait touches the mast at full tilt-down; limit tilt-down or use landscape" % ph)
 
 # --- wiring (lumped): motor leads, battery leads, I2C
-wires = fuse([cyl(2.2, 60, (-14, sy * 6, -10), (0, 0, 1)) for sy in (-1, 1)] + [cyl(2.0, 58, (0, -36, 47), (0, 0, 1))])
+wires = fuse([cyl(2.2, 60, (-14, sy * 6, -10), (0, 0, 1)) for sy in (-1, 1)] + [cyl(2.0, z4 - z2t - 2.0, (0, -36, z2t), (0, 0, 1))])
 add("wiring_harness", "base_link", wires, "#2C2C2E", mass=25.0, material="Cu/PVC", explode=(0, 0, 20))
 add("fasteners_misc", "base_link", Part.makeSphere(4.0, V(0, 0, 60)), C["metal"], mass=18.0, material="steel",
     render_only=False, note="M3 screws/nuts, lumped near the stack centre")
+nl = cyl(1.5, MAST_H - 20.0, (MFX - MAST_D / 2, 0, 6.0), (0, 0, 1))
+add("neck_servo_leads", "base_link", place(nl, "neck_pan"), "#2C2C2E", mass=6.0, material="Cu/PVC", explode=(-30, 0, 135),
+    sub="neck_pan", note="tilt servo lead down the mast window, 60 mm free loop to the deck window for +-90 deg pan")
 
-# =========================================================================== REAR KICKSTAND + FRONT SKID
+# =========================================================================== REAR KICKSTAND + FRONT BUMPER
 # Folding rear leg on a DS3218MG servo mounted behind the motors (output axis along y at STAND_P).
 # Stowed (q = 0) the two arms lie flat against the back of the stack and the foot pad sits behind the
 # top deck; q > 0 swings the leg back and down (joint axis -y).  Deployed, the TPU foot pad rests on the
@@ -416,29 +808,33 @@ add("stand_servo", "base_link", fuse([case, flange]), C["motor_cap"], mass=P["se
 add("stand_servo_spline", "base_link", boss, C["metal"], mass=2.0, material="brass", explode=(-60, 0, 0))
 # --- servo bracket (PETG): +y cheek takes the flange screws, -y cheek carries the idler pin, joined by a
 #     floor plate screwed (2 x M3) to the bottom deck through the rear-lip gap
-cheek_p = box(sv_x0 - 1.0, sv_x1 + 1.0, 10.5, 14.5, d1t, sv_z1 + 9.0)
+bk0, bk1 = (sv_z0 - 9.0, z2) if TT else (d1t, sv_z1 + 9.0)      # TT: the bracket hangs under the electronics deck
+cheek_p = box(sv_x0 - 1.0, sv_x1 + 1.0, 10.5, 14.5, bk0, bk1)
 cheek_p = cheek_p.cut(box(sv_x0 - 0.2, sv_x1 + 0.2, 10.0, 15.0, sv_z0 - 0.2, sv_z1 + 0.2))
-cheek_m = box(sv_x0 - 1.0, sv_x1 + 1.0, -22.5, -18.5, d1t, sv_z1 + 9.0)
+cheek_m = box(sv_x0 - 1.0, sv_x1 + 1.0, -22.5, -18.5, bk0, bk1)
 cheek_m = cheek_m.cut(cyl(1.6, 6, (SPX, -23, SPZ), (0, 1, 0)))
-floor_pl = box(sv_x0 - 1.0, sv_x1 + 1.0, -22.5, 14.5, d1t, d1t + 3.0)
-floor_pl = cut(floor_pl, [cyl(1.7, 5, (SPX + 4, y, d1t - 1), (0, 0, 1)) for y in (-12.0, 6.0)])
+fp0 = z2 - 3.0 if TT else d1t
+floor_pl = box(sv_x0 - 1.0, sv_x1 + 1.0, -22.5, 14.5, fp0, fp0 + 3.0)
+floor_pl = cut(floor_pl, [cyl(1.7, 5, (SPX + 4, y, fp0 - 1), (0, 0, 1)) for y in (-12.0, 6.0)])
 brk = soften(fuse([cheek_p, cheek_m, floor_pl]), 0.5)
 add("stand_bracket", "base_link", brk, C["body2"], material="PETG", explode=(-45, 0, 0), print_=(1.2, 0.4),
-    note="PETG servo bracket, 2 x M3 into the bottom deck + 4 x M2.5 flange screws")
+    note=("PETG servo bracket, hangs under the electronics deck (2 x M3) + 4 x M2.5 flange screws" if TT
+          else "PETG servo bracket, 2 x M3 into the bottom deck + 4 x M2.5 flange screws"))
 pin = cyl(1.5, 13.0, (SPX, -31.5, SPZ), (0, 1, 0)).fuse(cyl(2.8, 1.8, (SPX, -33.3, SPZ), (0, 1, 0)))
 add("stand_idler_pin", "base_link", pin, C["metal"], mass=1.5, material="steel", explode=(-45, -25, 0),
     note="M3 x 12 shoulder screw = idler axis, coaxial with the servo spline")
 # --- servo supply: 6 V >= 4 A buck on the battery deck left strip (servo stalls must not brown out the ESP32)
-sb = rbox(-12.0, 21.0, 37.0, 57.0, z3t + 4.0, z3t + 5.6, 1.0, "z")
-add("servo_buck_pcb", "base_link", sb, C["pcb_blue"], mass=7.0, material="FR4", explode=(0, 0, 60),
-    note="6.0 V 5 A step-down (XL4015 / Pololu D24V50F6 class) for the stand servo")
-add("servo_buck_parts", "base_link", fuse([box(-4, 8, 41, 53, z3t + 5.6, z3t + 12.0), cyl(3.5, 9, (14, 47, z3t + 5.6), (0, 0, 1))]),
-    "#202022", mass=5.0, material="ferrite", explode=(0, 0, 60))
-add("servo_buck_spacers", "base_link", fuse([cyl(1.6, 4, (x, y, z3t), (0, 0, 1)) for x in (-9.0, 18.0) for y in (40.0, 54.0)]),
-    C["metal"], mass=0.5, material="nylon", explode=(0, 0, 55))
+zs = z4t                                               # on the top deck's left strip, next to the neck (short servo leads)
+sb = rbox(-12.0, 21.0, 38.5, 58.5, zs + 4.0, zs + 5.6, 1.0, "z")
+add("servo_buck_pcb", "base_link", sb, C["pcb_blue"], mass=7.0, material="FR4", explode=(0, 0, 90),
+    note="6.0 V 5 A step-down (XL4015 / Pololu D24V50F6 class) for the stand servo + the two neck servos")
+add("servo_buck_parts", "base_link", fuse([box(-4, 8, 42.5, 54.5, zs + 5.6, zs + 12.0), cyl(3.5, 9, (14, 48.5, zs + 5.6), (0, 0, 1))]),
+    "#202022", mass=5.0, material="ferrite", explode=(0, 0, 90))
+add("servo_buck_spacers", "base_link", fuse([cyl(1.6, 4, (x, y, zs), (0, 0, 1)) for x in (-9.0, 18.0) for y in (41.5, 55.5)]),
+    C["metal"], mass=0.5, material="nylon", explode=(0, 0, 85))
 # servo lead: up the back through the electronics-deck slot (signal -> ESP32), power on to the buck
-lead = fuse([cyl(1.6, 44 - sv_z1 + 6, (-30.0, 5.0, sv_z1 - 3), (0, 0, 1)),
-             cyl(1.4, 58, (0.0, 36.0, 47.0), (0, 0, 1))])
+lead = fuse([cyl(1.6, z2 - sv_z1 + 6, (-30.0, 5.0, sv_z1 - 3), (0, 0, 1))] +
+            ([] if TT else [cyl(1.4, P["deck3_z"] - z2t + 1.0, (0.0, 36.0, z2t), (0, 0, 1))]))
 add("stand_servo_lead", "base_link", lead, "#2C2C2E", mass=5.0, material="Cu/PVC", explode=(-30, 0, 20))
 
 # --- the leg (stand link): two PETG arms (servo side on the horn, idler side on the shoulder screw),
@@ -451,7 +847,7 @@ for s in (1, -1):
     a2 = bar_xz(CR, FT, AW, y0, y1)
     arm = fuse([hub, a1, a2]).cut(cyl(1.6 if s < 0 else 1.2, AT + 2, (SPX, y0 - 1, SPZ), (0, 1, 0)))
     legs.append(arm)
-brace_z = 120.0
+brace_z = CR[1] + 0.56 * (FT[1] - CR[1])        # 120 on the stepper model
 tb = (brace_z - CR[1]) / (FT[1] - CR[1])
 brace_x = CR[0] + tb * (FT[0] - CR[0])
 brace = bar_xz((brace_x, brace_z - 0.01), (brace_x, brace_z + 0.01), AW, -AY - 0.5, AY + 0.5)
@@ -471,7 +867,7 @@ add("stand_horn", "stand", horn, C["metal"], mass=4.0, material="Al", explode=(-
 bush = cyl(3.0, AY - 22.5, (SPX, -AY, SPZ), (0, 1, 0)).cut(cyl(1.6, AY, (SPX, -AY - 1, SPZ), (0, 1, 0)))
 add("stand_bushing", "stand", bush, C["brass"], mass=0.6, material="brass", explode=(-90, -20, 0))
 
-# --- front bumper: TPU nose bar ~45 mm ahead of the tires, 80 mm above the floor, on two PETG struts screwed
+# --- front bumper: TPU nose bar ~65 mm ahead of the tires, ~100 mm above the floor, on two PETG struts screwed
 #     (2 x M3 each) to the inner faces of the motor side plates.  Forward falls stop on nose + tires at ~47 deg
 #     (beyond fall_angle_deg 40) with the CoM well behind the nose contact, so a topple from upright stays there
 #     (MuJoCo: cad/stand_feasibility.py).  A nose near the wheel radius lets the body roll over it.
@@ -483,9 +879,9 @@ add("front_bumper", "base_link", soften(nose, 1.0), C["rubber"], material="TPU",
 struts = []
 for s_ in (1, -1):
     y0, y1 = (PLATE_IN - 5.5, PLATE_IN - 0.3) if s_ > 0 else (-PLATE_IN + 0.3, -PLATE_IN + 5.5)
-    root = rbox(24.0, bx, y0, y1, 13.0, 27.0, 3.0, "y")
-    root = cut(root, [cyl(1.7, 8, (x, y0 - 1, 20.0), (0, 1, 0)) for x in (28.0, 34.0)])
-    struts.append(fuse([root, bar_xz((bx - 2.0, 20.0), (bxn, bzn), 11.0, y0, y1)]))
+    root = rbox(cx_ - 14.0, cx_, y0, y1, 13.0, 27.0, 3.0, "y")
+    root = cut(root, [cyl(1.7, 8, (x, y0 - 1, 20.0), (0, 1, 0)) for x in (cx_ - 10.0, cx_ - 4.0)])
+    struts.append(fuse([root, bar_xz((cx_ - 2.0, 20.0), (bxn, bzn), 11.0, y0, y1)]))
 bar = cyl(3.5, bwn + 2.0, (bxn, -bwn / 2 - 1.0, bzn), (0, 1, 0))
 yi = PLATE_IN - 5.5
 add("bumper_frame", "base_link", soften(fuse(struts + [bar]), 0.6), C["body2"], material="PETG", explode=(60, 0, 0),
@@ -504,21 +900,40 @@ for k in range(24):
     a = 2 * math.pi * k / 24
     g = box(-0.8, 0.8, -W / 2 - 1, W / 2 + 1, R - 1.2, R + 1).rotate(V(0, 0, 0), V(0, 1, 0), math.degrees(a))
     tire = tire.cut(g)
-hub_w = 18.0
-hub = cyl(r_hub, hub_w, (0, -hub_w / 2, 0), (0, 1, 0))
-hub = hub.cut(cyl(r_hub - 3.5, hub_w - 6.0, (0, -hub_w / 2 + 3.0, 0), (0, 1, 0)).cut(cyl(11, hub_w, (0, -hub_w / 2, 0), (0, 1, 0))))
-for k in range(5):
-    a = 2 * math.pi * k / 5 + math.pi / 10
-    hole = cyl(9.5, hub_w + 2, (21.5 * math.cos(a), -hub_w / 2 - 1, 21.5 * math.sin(a)), (0, 1, 0))
-    hub = hub.cut(hole)
-hub = hub.cut(cyl(2.55, hub_w + 2, (0, -hub_w / 2 - 1, 0), (0, 1, 0)))
-hub = soften(hub, 0.6)
-cap_w = cyl(9.0, 3.0, (0, hub_w / 2, 0), (0, 1, 0))
-coupler = cyl(6.0, 9.0, (0, -hub_w / 2 - 6.0, 0), (0, 1, 0))
-shaft = cyl(2.5, 10.0, (0, -hub_w / 2 - 12.0, 0), (0, 1, 0))
-WHEEL = [("tire", tire, C["tire"], None, "TPU"), ("hub", hub, C["ember"], None, "PLA"),
-         ("hubcap", cap_w, C["motor_cap"], 2.0, "PLA"), ("coupler", coupler, C["metal"], 6.0, "Al"),
-         ("shaft", shaft, C["metal"], 2.0, "steel")]
+if not TT:
+    hub_w = 18.0
+    hub = cyl(r_hub, hub_w, (0, -hub_w / 2, 0), (0, 1, 0))
+    hub = hub.cut(cyl(r_hub - 3.5, hub_w - 6.0, (0, -hub_w / 2 + 3.0, 0), (0, 1, 0)).cut(cyl(11, hub_w, (0, -hub_w / 2, 0), (0, 1, 0))))
+    for k in range(5):
+        a = 2 * math.pi * k / 5 + math.pi / 10
+        hole = cyl(9.5, hub_w + 2, (21.5 * math.cos(a), -hub_w / 2 - 1, 21.5 * math.sin(a)), (0, 1, 0))
+        hub = hub.cut(hole)
+    hub = hub.cut(cyl(2.55, hub_w + 2, (0, -hub_w / 2 - 1, 0), (0, 1, 0)))
+    hub = soften(hub, 0.6)
+    cap_w = cyl(9.0, 3.0, (0, hub_w / 2, 0), (0, 1, 0))
+    coupler = cyl(6.0, 9.0, (0, -hub_w / 2 - 6.0, 0), (0, 1, 0))
+    shaft = cyl(2.5, 10.0, (0, -hub_w / 2 - 12.0, 0), (0, 1, 0))
+    WHEEL = [("tire", tire, C["tire"], None, "TPU"), ("hub", hub, C["ember"], None, "PLA"),
+             ("hubcap", cap_w, C["motor_cap"], 2.0, "PLA"), ("coupler", coupler, C["metal"], 6.0, "Al"),
+             ("shaft", shaft, C["metal"], 2.0, "steel")]
+else:
+    # bought 65 mm TT wheel: rubber tyre on a plastic rim whose hub boss (double-D socket) stands 3.5 mm proud
+    # inboard and seats on the gearbox through the 14 mm hole in the plate.  Left wheel: inboard = -y.
+    hp = P["tt_hub_proud"]
+    rim = cyl(r_hub, W - 4.0, (0, -W / 2 + 2.0, 0), (0, 1, 0)).cut(cyl(r_hub - 3.0, W, (0, -W / 2, 0), (0, 1, 0)))
+    web = cyl(r_hub - 2.0, 3.0, (0, -1.5, 0), (0, 1, 0))
+    for k in range(4):
+        a = 2 * math.pi * k / 4 + math.pi / 4
+        web = web.cut(cyl(8.0, 6, (15.5 * math.cos(a), -3, 15.5 * math.sin(a)), (0, 1, 0)))
+    boss = cyl(6.0, W / 2 + hp + 3.0, (0, -W / 2 - hp, 0), (0, 1, 0))
+    dsock = cyl(P["tt_shaft_d"] / 2 + 0.05, P["tt_shaft_len"] + 0.5, (0, -W / 2 - hp - 0.1, 0), (0, 1, 0)).common(
+        box(-3.5, 3.5, -W / 2 - hp - 1, 5, -P["tt_shaft_flat"] / 2 - 0.05, P["tt_shaft_flat"] / 2 + 0.05))
+    hub = fuse([rim, web, boss]).cut(dsock)
+    gap = WY - W / 2 - hp - PLATE_IN                      # gearbox face -> hub boss face
+    shaft = cyl(P["tt_shaft_d"] / 2, P["tt_shaft_len"], (0, -(WY - PLATE_IN), 0), (0, 1, 0)).common(
+        box(-3.5, 3.5, -WY, WY, -P["tt_shaft_flat"] / 2, P["tt_shaft_flat"] / 2))
+    WHEEL = [("tire", tire, C["tire"], 21.0, "rubber"), ("hub", hub, C["tt_yellow"], 14.0, "ABS"),
+             ("shaft", shaft, C["tt_white"], 1.0, "POM")]
 for s, link in ((1, "left_wheel"), (-1, "right_wheel")):
     for nm, shp, col, m, mat in WHEEL:
         sh = shp.copy()
@@ -527,32 +942,10 @@ for s, link in ((1, "left_wheel"), (-1, "right_wheel")):
         add(f"{link}_{nm}", link, sh, col, mass=m, material=mat, explode=(0, s * 70, 0))
 
 # =========================================================================== mass properties
-def gprops(shape):
-    """(volume, com[3], inertia-about-com 3x3 for unit density, area) for solids or compounds."""
-    sols = shape.Solids if shape.Solids else [shape]
-    Vt = sum(x.Volume for x in sols)
-    com = [sum(x.Volume * getattr(x.CenterOfMass, a) for x in sols) / Vt for a in "xyz"]
-    I = [[0.0] * 3 for _ in range(3)]
-    for x in sols:
-        Mi = x.MatrixOfInertia
-        Ic = [[Mi.A11, Mi.A12, Mi.A13], [Mi.A21, Mi.A22, Mi.A23], [Mi.A31, Mi.A32, Mi.A33]]
-        c = x.CenterOfMass; d = [c.x - com[0], c.y - com[1], c.z - com[2]]; d2 = sum(v * v for v in d)
-        for i in range(3):
-            for j in range(3):
-                I[i][j] += Ic[i][j] + x.Volume * ((d2 if i == j else 0.0) - d[i] * d[j])
-    return Vt, com, I, shape.Area
-
-
-def printed_mass(shape, rho, shell_mm=None, infill=None):
-    Vv, _, _, A = gprops(shape)
-    shell = min(Vv, A * (P["shell"] if shell_mm is None else shell_mm))
-    return rho * (shell + (P["infill"] if infill is None else infill) * (Vv - shell))
-
-
 LINK_ORIGIN = {"base_link": (0.0, 0.0, 0.0), "left_wheel": (0.0, WY, 0.0), "right_wheel": (0.0, -WY, 0.0), "stand": STAND_P}
 for p in PARTS:
     if p["mass"] is None:
-        rho = {"TPU": P["tpu_density"], "PETG": P["petg_density"]}.get(p["material"], P["pla_density"])
+        rho = RHO.get(p["material"], P["pla_density"])
         p["mass"] = printed_mass(p["shape"], rho, *(p["print_"] or (None, None)))
     if p["render_only"]:
         p["mass"] = 0.0
@@ -671,8 +1064,50 @@ for p in PARTS:
         key = p["link"]
     breakdown[key] = round(breakdown.get(key, 0.0) + p["mass"], 2)
 
+# ---- neck: joint frames, moving masses and the gravity load on the tilt servo
+G = 9.81
+KGF_CM = 0.0980665
+tilt_arm = math.hypot(TILT_COM[0], TILT_COM[2])                 # CoM distance from the tilt axis
+tilt_tau = tilt_m / 1000.0 * G * tilt_arm / 1000.0              # worst case over the tilt range (N m)
+pan_arm = math.hypot(PAN_COM[0], PAN_COM[1])
+NECK = dict(
+    servo=dict(model="MG90S (metal gear micro servo)", count=2, mass_g=P["neck_servo_mass"], supply_v=[4.8, 6.0],
+               stall_torque_nm_4v8=1.8 * KGF_CM, stall_torque_nm_6v=2.2 * KGF_CM, speed_s_per_60deg_4v8=0.10,
+               stall_current_a=0.7, pwm_us=[500, 2500], travel_deg=180,
+               case_mm=[22.8, 12.2, 22.7], tab_span_mm=32.1, tab_hole_pitch_mm=27.8, shaft_from_end_mm=5.9),
+    pan_joint=dict(xyz_m=[NECK_X / 1000.0, 0.0, Z_PN / 1000.0], axis=[0, 0, 1],
+                   limit_rad=[-math.radians(P["pan_limit_deg"]), math.radians(P["pan_limit_deg"])],
+                   note="0 = facing forward, + = look left"),
+    tilt_joint=dict(xyz_m=[c / 1000.0 for c in TILT_AXIS], axis=[0, -1, 0],
+                    limit_rad=[-math.radians(P["tilt_down_deg"]), math.radians(P["tilt_up_deg"])],
+                    note="0 = screen vertical, + = look up; child of the pan link"),
+    roll=dict(positions_deg=[0, 90, 180, 270], note="manual: roll knob + 4 detents; 0 = portrait, 90 = landscape (clamp knob up)"),
+    pan_moving=dict(mass_kg=pan_m / 1000.0, com_in_pan_frame_m=[c / 1000.0 for c in PAN_COM], com_radius_m=pan_arm / 1000.0),
+    tilt_moving=dict(mass_kg=tilt_m / 1000.0, com_in_tilt_frame_m=[c / 1000.0 for c in TILT_COM], com_radius_m=tilt_arm / 1000.0,
+                     gravity_torque_nm=tilt_tau, share_of_stall_4v8=tilt_tau / (1.8 * KGF_CM), share_of_stall_6v=tilt_tau / (2.2 * KGF_CM)),
+    clamp=dict(width_range_mm=[P["clamp_min_w"], P["clamp_max_w"]], max_thickness_mm=P["clamp_max_t"],
+               jaw_opening_mm=round(G0 - YJ, 2), phone_centre_offset_mm=round(YC, 2), orientation=ORIENT,
+               screw="M4 x 70 + knob", roll_bolt="M5 x 25 + knob"),
+    max_phone_length_at_full_tilt_down_mm=round(2 * L_MAX_DOWN, 1),
+)
+# ---- drive: can the wheels hold the body up?  (static lean the stalled motors can still push back from)
+mgl = m_body * G * c_body[2]
+if TT:
+    tau_w = 2 * 0.8 * KGF_CM                                    # two TT motors at 6 V stall
+    DRIVE_INFO = dict(type="tt", motor="TT gear motor 1:48 (3-6 V)", stall_torque_nm_6v=0.8 * KGF_CM, no_load_rpm_6v=200,
+                      stall_current_a_6v=1.5, no_load_current_a=0.16, mass_g=P["motor_mass"], driver="DRV8833 (or TB6612FNG)",
+                      battery="2S Li-ion 7.4 V; cap the PWM duty at 6 V / Vbat", encoders=False,
+                      rotor_inertia_estimate_kg_m2=P["rotor_inertia"])
+else:
+    tau_w = 2 * 0.40                                            # two NEMA17 at pull-out (mjcf forcerange)
+    DRIVE_INFO = dict(type="stepper", motor="NEMA17 42x42x40 1.8 deg", pull_out_torque_nm=0.40, mass_g=P["motor_mass"],
+                      driver="A4988 / MP6500 / DRV8825", battery="3S Li-ion 11.1 V")
+DRIVE_INFO.update(wheel_torque_total_nm=tau_w, body_m_g_l_nm=mgl,
+                  max_static_lean_deg=math.degrees(math.asin(min(1.0, tau_w / mgl))))
+
 mp = dict(
     units="SI (kg, m, kg m^2); inertia about each link's CoM, axes = link axes",
+    variant=DRIVE,
     frame="base_link origin at the axle centre, x forward (screen), y left, z up; wheel links at (0, +-track/2, 0)",
     params={k: v for k, v in P.items()},
     links=links,
@@ -696,28 +1131,45 @@ mp = dict(
         rest_alpha_stowed_deg=stand_table[0]["alpha_deg"],
         rest_map_alpha_to_q_deg=stand_map,
         kinematics=stand_table,
-        guard=dict(centre_m=[gx / 1000.0, 0.0, gz / 1000.0], radius_m=gr / 1000.0, width_m=(pw - 2.0) / 1000.0),
+        guard=dict(centre_m=[c / 1000.0 for c in GUARD_C], radius_m=P["guard_r"] / 1000.0, width_m=(pw - 2.0) / 1000.0),
+        guard_rear=dict(centre_m=[c / 1000.0 for c in GUARD_REAR_C], radius_m=P["guard_r"] / 1000.0, width_m=(pw - 2.0) / 1000.0),
         bumper=dict(centre_m=[P["bumper_x"] / 1000.0, 0.0, P["bumper_z"] / 1000.0], radius_m=P["bumper_r"] / 1000.0,
                     width_m=P["bumper_w"] / 1000.0,
                     forward_rest_deg=round(math.degrees(math.atan2(P["bumper_x"], -P["bumper_z"]) - math.acos(
                         (P["wheel_d"] / 2.0 - P["bumper_r"]) / math.hypot(P["bumper_x"], P["bumper_z"]))), 2),
                     note="forward lean from vertical at which the nose + tires rest on the floor")),
     frames=dict(
-        imu_link=dict(xyz_m=[0.0, 0.0, 0.0], note="MPU-6050 die on the axle plane, x fwd z up"),
-        phone_link=dict(xyz_m=[px / 1000.0, 0.0, pz / 1000.0], note="phone geometric centre, screen faces +x"),
-        phone_rear_camera=dict(xyz_m=[(xb - 1.6) / 1000.0, (bump_c[1] + 6.8) / 1000.0, (bump_c[0] + 6.8) / 1000.0],
+        imu_link=dict(xyz_m=[0.0, 0.0, IMU_Z / 1000.0], note="MPU-6050 die, x fwd z up (on the axle plane on the stepper model)"),
+        phone_link=dict(xyz_m=[c / 1000.0 for c in PHONE_C], note="phone geometric centre at the neutral neck pose, screen faces +x"),
+        phone_rear_camera=dict(xyz_m=[c / 1000.0 for c in REAR_CAM],
                                note="iPhone 13 rear wide camera (approx +-3 mm); looks along -x when screen faces +x"),
-        phone_front_camera=dict(xyz_m=[xf / 1000.0, -8.0 / 1000.0, (pb + ph - 5.5) / 1000.0],
-                                note="TrueDepth front camera, looks along +x"),
+        phone_front_camera=dict(xyz_m=[c / 1000.0 for c in FRONT_CAM], note="TrueDepth front camera, looks along +x"),
     ),
+    neck=NECK,
+    drive=DRIVE_INFO,
     parts_g=breakdown,
 )
 
 # =========================================================================== outputs
-os.makedirs(os.path.join(HERE, "build", "parts"), exist_ok=True)
-os.makedirs(os.path.join(ROBOT, "meshes"), exist_ok=True)
-with open(os.path.join(HERE, "mass_properties.json"), "w") as f:
-    json.dump(mp, f, indent=2)
+SUF = TAG + ("_" + LABEL if PREVIEW else "")
+PARTS_DIR = os.path.join(HERE, "build", "parts" + SUF)
+# the TT model is its own robot on the platform: robots/flamy_dc/ ("Flamy 1"); the stepper model is robots/flamy/ ("Flamy 2")
+OUT_PKG = os.path.join(os.path.dirname(ROBOT), "flamy_dc") if TT else ROBOT
+CAD_OUT = os.path.join(OUT_PKG, "cad")
+MESH_DIR = os.path.join(OUT_PKG, "meshes")
+os.makedirs(PARTS_DIR, exist_ok=True)
+for fn_ in os.listdir(PARTS_DIR):
+    if fn_.endswith(".stl"):
+        os.remove(os.path.join(PARTS_DIR, fn_))
+if PREVIEW:
+    os.makedirs(os.path.join(HERE, "build", "preview"), exist_ok=True)
+    FCSTD = os.path.join(HERE, "build", "preview", "Flamy%s.FCStd" % SUF)
+else:
+    os.makedirs(MESH_DIR, exist_ok=True)
+    os.makedirs(CAD_OUT, exist_ok=True)
+    FCSTD = os.path.join(CAD_OUT, "Flamy%s.FCStd" % TAG.upper())
+    with open(os.path.join(CAD_OUT, "mass_properties.json"), "w") as f:
+        json.dump(mp, f, indent=2)
 
 doc = App.newDocument("Flamy")
 try:
@@ -728,37 +1180,39 @@ try:
 except Exception:
     pass
 groups = {}
-for l in LINK_ORIGIN:
+for l in list(LINK_ORIGIN) + ["neck_base", "neck_pan", "neck_tilt"]:
     groups[l] = doc.addObject("App::DocumentObjectGroup", l)
 objs = []
 for p in PARTS:
     o = doc.addObject("Part::Feature", p["name"])
     o.Shape = p["shape"]
-    for prop, val in (("Link", p["link"]), ("Colour", p["color"]), ("Material", p["material"]), ("Note", p["note"])):
+    for prop, val in (("Link", p["link"]), ("Assembly", p["sub"] or p["link"]), ("Colour", p["color"]), ("Material", p["material"]), ("Note", p["note"])):
         o.addProperty("App::PropertyString", prop, "Flamy"); setattr(o, prop, str(val))
     o.addProperty("App::PropertyFloat", "MassGrams", "Flamy"); o.MassGrams = float(p["mass"])
-    groups[p["link"]].addObject(o)
+    groups[p["sub"] or p["link"]].addObject(o)
     if not p["render_only"]:
         objs.append(o)
 doc.recompute()
-doc.saveAs(os.path.join(HERE, "Flamy.FCStd"))
-try:
-    import Import
-    Import.export(objs, os.path.join(HERE, "flamy.step"))
-except Exception as e:
-    print("Import.export failed, falling back:", e)
-    Part.makeCompound([o.Shape for o in objs]).exportStep(os.path.join(HERE, "flamy.step"))
+doc.saveAs(FCSTD)
+if not PREVIEW:
+    step = os.path.join(CAD_OUT, "flamy%s.step" % TAG)
+    try:
+        import Import
+        Import.export(objs, step)
+    except Exception as e:
+        print("Import.export failed, falling back:", e)
+        Part.makeCompound([o.Shape for o in objs]).exportStep(step)
 
 # per-part render meshes (mm, assembled pose) + manifest
 manifest = []
 for i, p in enumerate(PARTS):
-    fine = p["link"] != "base_link" or p["name"].startswith(("phone", "iphone", "face", "chassis", "deck"))
+    fine = p["link"] != "base_link" or p["sub"] or p["name"].startswith(("chassis", "deck"))
     msh = MeshPart.meshFromShape(Shape=p["shape"], LinearDeflection=0.25 if fine else 0.4, AngularDeflection=0.35)
     fn = f"{i:03d}_{p['name']}.stl"
-    msh.write(os.path.join(HERE, "build", "parts", fn))
-    manifest.append(dict(file=fn, name=p["name"], link=p["link"], color=p["color"], explode=p["explode"],
+    msh.write(os.path.join(PARTS_DIR, fn))
+    manifest.append(dict(file=fn, name=p["name"], link=p["link"], sub=p["sub"], color=p["color"], explode=p["explode"],
                          mass_g=round(p["mass"], 2), render_only=p["render_only"]))
-with open(os.path.join(HERE, "build", "parts.json"), "w") as f:
+with open(os.path.join(HERE, "build", "parts%s.json" % SUF), "w") as f:
     json.dump(manifest, f, indent=1)
 
 
@@ -774,15 +1228,25 @@ def link_mesh(link, out, lin=0.6, ang=0.5):
     return m.CountFacets
 
 
-nb = link_mesh("base_link", os.path.join(ROBOT, "meshes", "base_link.stl"))
-nw = link_mesh("left_wheel", os.path.join(ROBOT, "meshes", "wheel.stl"), 0.4, 0.4)
-ns = link_mesh("stand", os.path.join(ROBOT, "meshes", "stand.stl"), 0.4, 0.4)
+if not PREVIEW:
+    nb_ = link_mesh("base_link", os.path.join(MESH_DIR, "base_link.stl"))
+    nw = link_mesh("left_wheel", os.path.join(MESH_DIR, "wheel.stl"), 0.4, 0.4)
+    ns = link_mesh("stand", os.path.join(MESH_DIR, "stand.stl"), 0.4, 0.4)
 
-print("stand: %d g, leg %.0f mm, stowed rest %.2f deg, alpha 45 -> q %.1f deg, alpha 60 -> q %.1f, max static servo torque %.2f N m, bumper rest %.1f deg fwd, facets %d"
+print("VARIANT %s%s  ->  %s" % (DRIVE, "  PREVIEW " + LABEL if PREVIEW else "", FCSTD))
+print("stand: %d g, leg %.0f mm, stowed rest %.2f deg, alpha 45 -> q %.1f deg, alpha 60 -> q %.1f, max static servo torque %.2f N m, bumper rest %.1f deg fwd"
       % (st["mass_kg"] * 1000, mp["stand"]["leg_length_m"] * 1000, stand_table[0]["alpha_deg"],
          dict((a, q) for a, q in stand_map)[45], dict((a, q) for a, q in stand_map)[60],
-         max(r["servo_torque_nm"] for r in stand_table), mp["stand"]["bumper"]["forward_rest_deg"], ns))
-print("FLAMY mass %.1f g  CoM(axle) = (%.1f, %.1f, %.1f) mm  base CoM z = %.1f mm  facets base %d wheel %d"
-      % (M * 1000, com_tot[0] * 1000, com_tot[1] * 1000, com_tot[2] * 1000, b["com_m"][2] * 1000, nb, nw))
+         max(r["servo_torque_nm"] for r in stand_table), mp["stand"]["bumper"]["forward_rest_deg"]))
+print("FLAMY mass %.1f g  CoM(axle) = (%.1f, %.1f, %.1f) mm  base CoM z = %.1f mm  phone centre z %.1f x %.1f  top of phone %.0f mm above the floor"
+      % (M * 1000, com_tot[0] * 1000, com_tot[1] * 1000, com_tot[2] * 1000, b["com_m"][2] * 1000, PHONE_C[2], PHONE_C[0],
+         PHONE_C[2] + (pw if LANDSCAPE else ph) / 2 + P["wheel_d"] / 2))
+print("neck: pans %.0f g (CoM %.1f mm off the pan axis), tilts %.0f g, CoM %.1f mm from the tilt axis -> %.3f N m = %.0f %% of MG90S stall at 4.8 V (%.0f %% at 6 V); jaws open %.1f mm; portrait phones up to %.0f mm clear the mast at full tilt-down"
+      % (pan_m, pan_arm, tilt_m, tilt_arm, tilt_tau, 100 * NECK["tilt_moving"]["share_of_stall_4v8"],
+         100 * NECK["tilt_moving"]["share_of_stall_6v"], G0 - YJ, 2 * L_MAX_DOWN))
+print("drive: wheel torque %.3f N m vs body m g l %.3f N m -> stalled motors hold up to %.1f deg of lean"
+      % (tau_w, mgl, DRIVE_INFO["max_static_lean_deg"]))
 for l, v in links.items():
     print(l, round(v["mass_kg"] * 1000, 1), "g", [round(c * 1000, 2) for c in v["com_m"]], {k: "%.3e" % x for k, x in v["inertia_kg_m2"].items()})
+for k_ in sorted(breakdown, key=lambda k: -breakdown[k])[:60]:
+    print("   %-24s %7.1f g" % (k_, breakdown[k_]))

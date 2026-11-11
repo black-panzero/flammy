@@ -26,6 +26,8 @@ struct Telemetry {
   float thrust_l, thrust_r;  // m/s² wheel accel command
   float duty_l, duty_r;      // -1..1 (stepper: speed cmd / max speed)
   float stand_deg, stand_cmd_deg;
+  bool has_front;                       // front kickstand fitted (ACTUATORS 24 bytes, JOINTS 2)
+  float front_stand_deg, front_stand_cmd_deg;
   uint8_t phase, skill_id;
   uint32_t skill_t_ms;
 };

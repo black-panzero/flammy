@@ -37,7 +37,48 @@ const Def TABLE[COUNT] = {
     {29, "stand_speed_dps", 120.0f, 10.0f, 600.0f},
     {30, "getup_max_tries", 3.0f, 1.0f, 10.0f},
     {31, "stand_trim_deg", 0.0f, -20.0f, 20.0f},
+    {32, "front_stand_enable", 1.0f, 0.0f, 1.0f},
+    {33, "front_rest_deg", 50.0f, 30.0f, 60.0f},
+    {34, "front_stand_trim_deg", 0.0f, -20.0f, 20.0f},
+    {35, "neck_pan_deg", 0.0f, -90.0f, 90.0f},
+    {36, "neck_tilt_deg", 0.0f, -30.0f, 60.0f},
+    {37, "neck_speed_dps", 180.0f, 10.0f, 600.0f},
 };
+
+namespace {
+struct Override {
+  uint8_t id;
+  float value;
+};
+#if defined(FLAMY_ROBOT_DC)
+// Flamy 1 (TT DC gear motors, 66 mm wheels, 2S battery, no front kickstand). Gains: LQR on its MuJoCo model.
+// PROFILE-BEGIN (studio/tests/test_flamy_dc.py checks this block against flamy_dc_defaults.json)
+const Override PROFILE[] = {
+    {1, 1.62517f},   // kp_pitch
+    {3, 0.20559f},   // kd_pitch
+    {4, 0.02172f},   // kp_speed
+    {5, 0.00115f},   // ki_speed
+    {11, 500.0f},    // max_speed_mm_s
+    {12, 300.0f},    // max_accel_mm_s2
+    {15, 66.0f},     // wheel_diameter_mm
+    {16, 155.5f},    // track_mm
+    {19, 6600.0f},   // vbat_low_mv
+    {32, 0.0f},      // front_stand_enable
+};
+// PROFILE-END
+constexpr uint8_t N_PROFILE = sizeof(PROFILE) / sizeof(PROFILE[0]);
+#else
+const Override PROFILE[] = {{0, 0.0f}};
+constexpr uint8_t N_PROFILE = 0;
+#endif
+}  // namespace
+
+float default_of(const Def& d) {
+  for (uint8_t i = 0; i < N_PROFILE; ++i) {
+    if (PROFILE[i].id == d.id) return clamp(d, PROFILE[i].value);
+  }
+  return d.def;
+}
 
 const Def* find(uint8_t id) {
   if (id < 1 || id > COUNT) return nullptr;
@@ -52,7 +93,7 @@ float clamp(const Def& d, float v) {
 
 void Store::reset_defaults() {
   v_[0] = 0.0f;
-  for (uint8_t i = 0; i < COUNT; ++i) v_[TABLE[i].id] = TABLE[i].def;
+  for (uint8_t i = 0; i < COUNT; ++i) v_[TABLE[i].id] = default_of(TABLE[i]);
 }
 
 bool Store::set(uint8_t id, float v, float* applied) {

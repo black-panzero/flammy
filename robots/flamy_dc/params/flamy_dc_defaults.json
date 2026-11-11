@@ -1,0 +1,20 @@
+{
+ "format": "perceptx-params",
+ "version": 1,
+ "robot": "flamy_dc",
+ "name": "TT defaults",
+ "source": "import",
+ "note": "Flamy 1 defaults. Built into the DC firmware (robots/flamy/firmware/lib/params PROFILE), used by Studio's schema and by the simulator. Gains = LQR on mjcf/flat.xml (training job 'lqr').",
+ "params": {
+  "wheel_diameter_mm": 66,
+  "track_mm": 155.5,
+  "vbat_low_mv": 6600,
+  "max_speed_mm_s": 500,
+  "max_accel_mm_s2": 300,
+  "kp_pitch": 1.62517,
+  "kd_pitch": 0.20559,
+  "kp_speed": 0.02172,
+  "ki_speed": 0.00115,
+  "front_stand_enable": 0
+ }
+}

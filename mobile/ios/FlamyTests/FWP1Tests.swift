@@ -196,10 +196,12 @@ struct FWP1Tests {
             #expect((force ? 1.0 : 0.0) == (try v.number("value")))
         case .paramGet(let id):
             #expect(Double(id) == (try v.number("value")))
-        case .stand(let mode, let angle):
+        case .stand(let mode, let angle, let which):
             #expect(Double(mode) == (try v.number("mode")))
             #expect(Double(angle) == (try v.number("angle_cdeg")))
             #expect(FWP1.StandMode(rawValue: mode)?.wireName == v.decoded["mode_name"]?.string)
+            #expect(Double(which) == (try v.number("which")))
+            #expect(FWP1.StandWhich(rawValue: which)?.wireName == v.decoded["which_name"]?.string)
         case .skill(let id, let action, let arg):
             #expect(Double(id) == (try v.number("skill_id")))
             #expect(Double(action) == (try v.number("action")))
@@ -221,6 +223,12 @@ struct FWP1Tests {
             #expect(a.phaseName == v.decoded["phase_name"]?.string)
             #expect(a.skillName == v.decoded["skill"]?.string)
             #expect(Double(a.skillTMs) == (try v.number("skill_t_ms")))
+            if v.decoded["front_stand_deg"]?.double != nil {   // 24-byte payload (front kickstand)
+                #expect(abs((a.frontStandDeg ?? .nan) - (try v.number("front_stand_deg"))) < 1e-9)
+                #expect(abs((a.frontStandCmdDeg ?? .nan) - (try v.number("front_stand_cmd_deg"))) < 1e-9)
+            } else {                                            // 20-byte payload: no front stand
+                #expect(a.frontStandDeg == nil && a.frontStandCmdDeg == nil)
+            }
         case .estop, .paramSave, .wifiSet, .emoteLED:
             break   // the reference decodes no fields for these
         }
@@ -287,7 +295,8 @@ struct FWP1Tests {
         case .emoteLED: return .emoteLED(r: 255, g: 96, b: 32, pattern: 1)        // inputs from protocol.py _vectors()
         case .stand:
             return .standCommand(try #require(FWP1.StandMode(rawValue: UInt8(try v.number("mode")))),
-                                 restDeg: try v.number("angle_cdeg") / 100)
+                                 restDeg: try v.number("angle_cdeg") / 100,
+                                 which: try #require(FWP1.StandWhich(rawValue: UInt8(try v.number("which")))))
         case .skill:
             return .skillCommand(id: UInt8(try v.number("skill_id")), start: try v.number("action") != 0,
                                  arg: try v.number("arg"))
@@ -307,6 +316,8 @@ struct FWP1Tests {
             a.standDeg = try v.number("stand_deg"); a.standCmdDeg = try v.number("stand_cmd_deg")
             a.phase = UInt8(try v.number("phase")); a.skillID = UInt8(try v.number("skill_id"))
             a.skillTMs = Int(try v.number("skill_t_ms"))
+            a.frontStandDeg = v.decoded["front_stand_deg"]?.double
+            a.frontStandCmdDeg = v.decoded["front_stand_cmd_deg"]?.double
             return .actuators(a)
         case .state:
             var s = FWP1.State()

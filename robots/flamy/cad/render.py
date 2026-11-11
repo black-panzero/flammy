@@ -20,6 +20,14 @@ import matplotlib.image as mpimg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "renders")
+# FLAMY_BUILD picks the part set written by build_flamy.py: "" = stepper, "_tt" = TT model,
+# "_tt_<label>" / "_<label>" = a preview build (posed neck, landscape, another phone).
+BUILD = os.environ.get("FLAMY_BUILD", "")
+TT = BUILD.startswith("_tt")                       # the TT model lives in its own package, robots/flamy_dc/
+PKG_CAD = os.path.join(os.path.dirname(os.path.dirname(HERE)), "flamy_dc", "cad") if TT else HERE
+MP_FILE = os.path.join(PKG_CAD, "mass_properties.json")
+OUT = os.path.join(PKG_CAD, "renders")
+PREFIX = "flamy_dc" + BUILD[3:] if TT else "flamy" + BUILD
 W, H, SS = 1400, 1050, 2
 
 
@@ -127,7 +135,7 @@ def rot_y_back(pts, ang, centre):
 
 def stand_pose(alpha_deg):
     """(q_deg, lean_back_deg) for resting on the deployed stand at alpha_deg from the ground (CAD table)."""
-    mp = json.load(open(os.path.join(HERE, "mass_properties.json")))
+    mp = json.load(open(MP_FILE))
     tab = mp["stand"]["kinematics"]
     a = np.array([r["alpha_deg"] for r in tab]); q = np.array([r["q_deg"] for r in tab])
     return float(np.interp(alpha_deg, a, q)), 90.0 - alpha_deg
@@ -135,13 +143,13 @@ def stand_pose(alpha_deg):
 
 def load_scene(explode=0.0, pose=None):
     """pose = dict(q_deg=stand joint angle, back_deg=body lean back about the axle) or None (as built)."""
-    man = json.load(open(os.path.join(HERE, "build", "parts.json")))
-    mp = json.load(open(os.path.join(HERE, "mass_properties.json")))
+    man = json.load(open(os.path.join(HERE, "build", "parts%s.json" % BUILD)))
+    mp = json.load(open(MP_FILE))
     sp = mp.get("joints", {}).get("stand_joint")
     pivot = np.array(sp["xyz_m"]) * 1000.0 if sp else np.zeros(3)
     T, Cc, Sp = [], [], []
     for p in man:
-        t = read_stl(os.path.join(HERE, "build", "parts", p["file"]))
+        t = read_stl(os.path.join(HERE, "build", "parts" + BUILD, p["file"]))
         if pose:
             if p["link"] == "stand" and pose.get("q_deg"):
                 t = rot_y_back(t, np.radians(pose["q_deg"]), pivot)
@@ -166,7 +174,7 @@ def render(view, explode=0.0, fname=None):
         pose = dict(q_deg=view["q_deg"], back_deg=view.get("back_deg", 0.0))
     tris, cols, spec = load_scene(explode, pose)
     lo, hi = tris.reshape(-1, 3).min(0), tris.reshape(-1, 3).max(0)
-    floor_z = -45.0 + (-40.0 if explode else 0.0) * 0  # wheel contact plane
+    floor_z = -json.load(open(MP_FILE))["params"]["wheel_d"] / 2.0  # wheel contact plane
     ctr = (lo + hi) / 2
     # backdrop floor (large quad)
     g = np.linspace(-1500, 1500, 41)
@@ -279,7 +287,7 @@ def render(view, explode=0.0, fname=None):
     out = lin2srgb(img)
     out = out.reshape(H, SS, W, SS, 3).mean((1, 3))
     os.makedirs(OUT, exist_ok=True)
-    fn = os.path.join(OUT, fname or f"flamy_{view['name']}.png")
+    fn = os.path.join(OUT, fname or f"{PREFIX}_{view['name']}.png")
     mpimg.imsave(fn, out)
     return fn
 
