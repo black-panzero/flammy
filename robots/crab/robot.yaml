@@ -2,7 +2,7 @@
 id: crab
 name: Crab
 kind: radial_hexapod
-version: 0.1.0
+version: 0.2.0
 status: sim
 drive:
   interface: holonomic          # accepts DRIVE3 vx, vy (m/s), w (rad/s): walks sideways like a crab

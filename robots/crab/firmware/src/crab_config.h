@@ -2,7 +2,7 @@
 // and robots/crab/robot.yaml). Every #ifndef value can be overridden with -D in platformio.ini.
 #pragma once
 
-#define CRAB_FW_VERSION "crab-0.1.0"  // <= 16 chars (INFO)
+#define CRAB_FW_VERSION "crab-0.2.0"  // <= 16 chars (INFO)
 
 // --- control loop (core 1): 100 Hz, servo SYNC WRITE every 2nd tick (50 Hz), feedback 20 Hz
 #define CRAB_CONTROL_HZ 100

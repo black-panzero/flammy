@@ -52,7 +52,7 @@ MASS_PROPS = os.path.join(CRAB_DIR, "cad", "mass_properties.json")
 
 G = 9.80665
 CONTROL_HZ = 100                   # servo sync-write rate on the 1 Mbaud bus (18 servos)
-FW_VERSION = "sim-crab-0.1.0"
+FW_VERSION = "sim-crab-0.2.0"
 ROBOT_NAME = "Crab-SIM"
 MAX_TTL_MS = 1000
 PHONE_PRIORITY_MS = 1000
