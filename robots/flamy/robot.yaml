@@ -3,7 +3,7 @@
 id: flamy
 name: Flamy 2 · Stepper        # Flamy 1 = the TT DC model, robots/flamy_dc
 kind: two_wheel_balancer        # future: rocker_bogie_rover, hexapod_crab
-version: 0.3.0
+version: 0.4.0
 drive:
   interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot
   max_speed_m_s: 0.6
@@ -16,12 +16,12 @@ physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy
   track: 176                    # wheel centre to centre
   body_width: 126               # outside of the motor side plates
   body_depth: 76
-  height_to_phone_top: 376       # floor -> phone top
-  phone_mount_height: 258       # axle -> phone centre, neck at its neutral pose
-  phone_slide_x: 19.3              # phone centre ahead of the axle; neck base slots trim +-6
+  height_to_phone_top: 384       # floor -> phone top
+  phone_mount_height: 266       # axle -> phone centre, neck at its neutral pose
+  phone_slide_x: 24.3              # phone centre ahead of the axle; neck base slots trim +-6
   neck_pan_deg: [-90, 90]          # MG90S in the neck base, + = look left
   neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
-  phone_clamp_width: [58, 92]      # screw clamp jaw range; roll knob: portrait / landscape
+  phone_case_outer: [13.35, 75.9, 152.9]   # detachable case (depth, width, height mm); bayonet: portrait / landscape
   axle_height: 45                # = wheel radius
   ground_clearance: 21
   stand_pivot: [-33, 20]         # x, z from the axle: servo axis of the rear kickstand
@@ -32,14 +32,14 @@ physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy
 
 mass_properties:                # SI, generated from CAD by robots/flamy/cad/export_models.py
   source: robots/flamy/cad/mass_properties.json
-  total_mass_kg: 1.5829
-  com_from_axle_m: [0.0003, 0.0000, 0.0830]
-  base_link:   {mass_kg: 1.4408, com_m: [0.0013, -0.0001, 0.0888], ixx: 1.7933e-02, iyy: 1.7057e-02, izz: 2.2917e-03}
+  total_mass_kg: 1.5643
+  com_from_axle_m: [0.0009, 0.0002, 0.0803]
+  base_link:   {mass_kg: 1.4223, com_m: [0.0020, 0.0002, 0.0859], ixx: 1.6940e-02, iyy: 1.6097e-02, izz: 2.2513e-03}
   wheel:       {mass_kg: 0.0541, iyy_with_rotor: 6.2488e-05, ixx: 3.4226e-05}
   stand:       {mass_kg: 0.0338, com_m: [-0.0089, 0.0024, 0.0796], iyy: 1.3249e-04, pivot_m: [-0.0330, 0.0000, 0.0200]}
   stand_rest_map_deg: [[1, 0.0], [2, 0.0], [5, 2.81], [10, 8.56], [15, 14.39], [20, 20.3], [30, 32.3], [40, 44.52], [45, 50.69], [50, 56.9], [60, 69.35], [70, 81.83], [80, 94.25], [85, 100.42]]   # [alpha, q]: stand angle for a rest angle
-  pitch_inertia_about_axle_kg_m2: 2.8430e-02
-  equivalent_pendulum_length_m: 0.2221
+  pitch_inertia_about_axle_kg_m2: 2.6602e-02
+  equivalent_pendulum_length_m: 0.2177
   measured: null                # fill in from the knife-edge test (docs/ASSEMBLY.md)
 
 components:                     # mass in grams, used for inertia
@@ -51,7 +51,7 @@ components:                     # mass in grams, used for inertia
   battery:     {type: "3S Li-ion 18650 pack 11.1V 2600mAh", mass: 150}
   regulator:   {type: "LM2596/MP1584 buck 12V->5V 3A", mass: 12}
   phone:       {type: "iPhone 13", dims_mm: [146.7, 71.5, 7.65], mass: 174}
-  phone_clamp: {type: "screw clamp, jaws 58-92 mm, phones up to 12.5 mm thick; roll knob with 4 detents (portrait / landscape)", mass: 60}
+  phone_case:  {type: "detachable iPhone 13 case: PETG shell + end cap drawn together by 2 knurled aluminium knobs (M2), 1.2 mm screen lip; bayonet socket on a puck on the tilt block, 4 locked positions (portrait / landscape)", mass: 66}
   neck_servos: {type: "MG90S metal-gear micro servo (pan in the neck base, tilt on the fork)", count: 2, mass: 13.4, supply_v: 6.0,
                 stall_torque_nm: 0.216, pan_deg: [-90, 90], tilt_deg: [-30, 60], tilt_static_load_nm: 0.062,
                 pins: {esp32: {pan: 14, tilt: 4}, esp32s3: {pan: 16, tilt: 17}},
@@ -62,7 +62,7 @@ components:                     # mass in grams, used for inertia
                 note: "rear kickstand; static load <= 0.8 N m (lying flat), catch impacts saturate at stall"}
   servo_regulator: {type: "6.0 V >= 4 A step-down (XL4015 module / Pololu D24V50F6)", mass: 12, note: "stand + neck servos; common GND with the ESP32"}
   stand_leg:   {type: "PETG leg (2 arms + brace + foot bar) + TPU 85A foot pad + 25T Al horn", mass: 34}
-  bumper:      {type: "PETG struts + bar, TPU 95A nose sleeve; PETG phone guard (on the tilt block) + TPU sleeve", mass: 42}
+  bumper:      {type: "PETG struts + bar, TPU 95A nose sleeve", mass: 42}
   wheels:      {type: "90mm PLA hub + TPU tire / rubber o-ring", mass: 45}
 
 joints: [stand_joint]           # relayed as JOINTS (<= 20 Hz); 0 = stowed, + = leg swings back/down (rad)

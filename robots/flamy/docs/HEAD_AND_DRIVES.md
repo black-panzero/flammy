@@ -1,6 +1,6 @@
 # Flamy — universal phone head (Flamy 1 and Flamy 2)
 
-Flamy now carries its phone on a 2-DOF neck with a screw clamp, and the body exists as two models
+Flamy carries its phone in a detachable case on a 2-DOF neck, and the body exists as two models
 that share everything above the chassis:
 
 | | **Flamy 2 — stepper** (`robots/flamy`) | **Flamy 1 — TT DC** (`robots/flamy_dc`) |
@@ -32,26 +32,22 @@ From the top deck up:
    carries its weight.
 3. **Mast + fork**, two M3 up through the turntable. The **tilt servo** (MG90S) screws to the outside
    of the left fork arm; an M6 × 16 screw through the right arm is the idler pivot.
-4. **Tilt block** between the arms. Its front face is the roll seat: four detents 90° apart.
-5. **Clamp** on the roll seat, held by the **roll knob** (M5 × 25) from behind.
-6. **Guard**: a spine on the tilt block, over the phone's top, to a TPU-sleeved bar 36 mm ahead of
-   the screen, and a second bar 22 mm behind the tilt axis for backward tumbles. It pans and tilts
-   with the phone.
-7. **Jaw noses**: a prong on each clamp jaw with a TPU cap 40 mm ahead of the screen, level with the
-   tilt axis. In a forward tumble the guard bar lands first and pushes the head back on its tilt
-   servo (no hobby servo holds that); the noses then land too and the head settles on bar and noses
-   with the screen clear of the floor.
+4. **Tilt block** between the arms. Its front face carries the **bayonet puck** (M5 × 16 countersunk
+   into a captive nut, two 3 mm pins so it cannot turn).
+5. **Phone case** (detachable). It encases the iPhone 13 like a phone cover: a PETG **shell** with a
+   1.2 mm lip around the screen and a window for the camera, and an **end cap** at the bottom with the
+   Lightning and speaker openings. Two **knurled aluminium knobs**, flush in the bottom face either side
+   of the port, turn M2 screws that draw the end cap onto the phone. A round **bayonet socket** in the
+   back takes the puck. Nothing sticks out of the case outline: no jaws, guard bars or noses.
 
-### Fitting a phone
+### Fitting the phone
 
-- Open the jaws with the **clamp knob**, put the phone in screen-forward, turn the knob until the
-  jaws are firm. The jaw faces lean in 15°, so any thickness up to 12.5 mm is pressed back onto the
-  pads.
-- Jaws take phones **58–92 mm wide** (case on). The fixed jaw is placed so an iPhone 13 (71.5 mm)
-  sits exactly on the roll axis; other widths sit up to 10 mm off-centre.
-- **Portrait ↔ landscape:** loosen the roll knob two turns, pull the clamp 2 mm forward, turn it 90°
-  to the next detent, tighten. In landscape the clamp knob points up.
-- Slide the guard on its two screws (±6 mm) until the bar is ~22 mm above the phone's top.
+- **Case:** undo the two knobs a few turns, slide the end cap off, slide the phone into the shell screen
+  first against the lip, refit the end cap and turn the knobs until the phone is snug (finger tight).
+- **On the robot:** hold the case 45° turned, push it onto the puck (the four lugs go through the four
+  notches), turn it 45° until the ball clicks. Turn it back and lift to take the phone off with the case.
+- **Portrait ↔ landscape:** the bayonet locks every 90°: take the case off and put it back on turned.
+- The case is sized from the phone in `build_flamy.py` (`FLAMY_PHONE`): print one per phone model.
 
 ### Motion
 
@@ -59,28 +55,27 @@ From the top deck up:
 |---|---|---|---|
 | Pan (sideways) | ±90° | MG90S in the neck base | + = look left |
 | Tilt (up/down) | −30° … +60° | MG90S on the fork | + = look up |
-| Roll | 0 / 90 / 180 / 270° | by hand | portrait / landscape |
+| Roll | 0 / 90 / 180 / 270° | by hand, on the bayonet | portrait / landscape |
 
-The tilt axis passes 25 mm behind the centre of mass of everything that tilts (271 g with an
-iPhone 13), which loads the tilt servo with **0.066 N·m — 38 % of the MG90S stall torque at 4.8 V,
-31 % at 6 V** — at any tilt angle and in either orientation. A 240 g phone raises that to about
-45 % at 4.8 V; run the neck servos from the 6 V servo regulator.
-
-Portrait phones up to **158 mm** long clear the mast at full tilt-down. Longer phones: stop the
-tilt at −20° or use landscape.
+The tilt axis passes 29 mm behind the centre of mass of everything that tilts (252 g with an
+iPhone 13 in its 66 g case), which loads the tilt servo with **0.072 N·m — 41 % of the MG90S stall torque at
+4.8 V, 33 % at 6 V** — at any tilt angle and in either orientation. The bayonet axis sits 8 mm above the
+tilt axis so the case's bottom clears the mast at full tilt-down (10.5 mm to spare) and Flamy 2's stowed
+stand foot with the head turned right and down. Run the neck servos from the 6 V servo regulator.
 
 ### Parts to buy for the head
 
 | Part | Qty | Note |
 |---|---|---|
 | MG90S metal-gear micro servo | 2 | 22.8 × 12.2 × 22.7 mm case, 32.1 mm across the tabs, 13.4 g; use the single-arm horn and the screws from its bag |
-| M4 × 70 screw + M4 nut + M4 lock nut | 1 | clamp screw (press the head into the printed knob) |
-| M5 × 25 hex bolt + M5 nut | 1 | roll knob |
+| M5 × 16 countersunk + M5 nut | 1 | bayonet puck → tilt block |
+| 3 mm × 8 steel dowel pin | 2 | puck anti-rotation |
+| 3 mm steel ball + small spring | 1 | bayonet detent (in the puck) |
+| M2 × 35 screw + M2 heat-set insert | 2 | case knobs (insert in the shell) |
+| 6.4 mm knurled aluminium thumb knob, M2 | 2 | case knobs (or print them) |
 | M6 × 16 screw | 1 | tilt idler |
 | M3 × 8 countersunk | 6 | retainer (4), turntable → mast (2) |
 | M3 × 10 + nut | 4 | neck base → top deck |
-| M3 × 10 | 2 | guard → tilt block |
-| 1 mm self-adhesive rubber (or printed TPU) | — | clamp pads |
 
 ### Printed parts of the head
 
@@ -90,10 +85,10 @@ tilt at −20° or use landscape.
 | `neck_retainer` | PETG | 7 g | flat |
 | `pan_turntable` | PETG | 19 g | top face down |
 | `neck_mast` | PETG | 19 g | on its back (rear face down), 3 perimeters |
-| `tilt_block` | PETG | 14 g | roll seat up, 4 perimeters |
-| `clamp_body`, `clamp_jaw` (each with a nose prong) | PETG ember | 22 + 12 g | rear face down, 4 perimeters, 60 % infill |
-| `phone_guard` | PETG ember | 18 g | on its side |
-| `phone_guard_pad` (4 sleeves), `clamp_noses` (2 caps), `clamp_pads` | TPU 95A | 7 + 2 + 2 g | |
+| `tilt_block` | PETG | 12 g | front face up, 4 perimeters |
+| `case_mount` (bayonet puck) | PETG graphite | 5 g | lugs up, 100 % infill |
+| `case_shell` | PETG (or PC) starlight | 48 g | screen side down on a smooth sheet, 3 perimeters, 0.12 mm layers for the rounded edges |
+| `case_endcap` | PETG starlight | 10 g | bottom face down |
 
 ## 2. The TT model = Flamy 1
 
@@ -117,7 +112,7 @@ have no neck). Servo centre (1500 µs) = head straight: fit the horns with the s
 mounted the other way round: build with `-DNECK_PAN_SIGN=-1.0f` / `-DNECK_TILT_SIGN=-1.0f`.
 
 While the robot is fallen, e-stopped, getting up or lowering itself the head goes straight at full
-speed, so the guard bars are where the fall simulations had them.
+speed, so the case is where the fall simulations had it.
 
 ## 3b. Studio and simulator
 
@@ -137,8 +132,11 @@ speed, so the guard bars are where the fall simulations had them.
 
 - **Tumbles with the head turned** were not simulated: the firmware straightens the head when it
   detects a fall, and the fall tests start with it straight.
-- **Bumper and guard were tuned on Flamy 2**; Flamy 1 was then checked with the same positions
-  (`robots/flamy_dc/docs/BRINGUP.md`).
+- **Hard falls land on the case.** Without the guard bar and jaw noses, a hard forward shove tips
+  either Flamy over its bumper onto the case, screen side down: the 1.2 mm lip lands, the glass does
+  not. Simulated touchdown 0.5–2.3 m/s (like dropping a cased phone from 1–27 cm). Slow topples still stop
+  on the bumper with the case off the floor (`python3 robots/flamy/cad/stand_feasibility.py --only fwdfall`).
+- **Bumper was tuned on Flamy 2**; Flamy 1 was checked with the same position (`robots/flamy_dc/docs/BRINGUP.md`).
 
 ## 4. Other phones, poses, previews
 

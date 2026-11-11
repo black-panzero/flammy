@@ -19,7 +19,8 @@
 
   Rear kickstand: stand_joint (revolute, axis -y, 0 = stowed flat against the back, + = leg swings back and
   down, 0 .. stand_max) driven by a DS3218MG servo; limits from the servo datasheet (6 V).
-  Front bumper nose + phone guard hoop are part of base_link (collision cylinders below).
+  Front bumper nose is part of base_link (collision cylinder below). The phone sits in a detachable case
+  (bayonet mount on the tilt block); the case box is the head's collision.
 
   Regenerate the flat URDF:
     xacro flamy.urdf.xacro > flamy.urdf && check_urdf flamy.urdf
@@ -57,10 +58,6 @@
     <collision name="bumper">
       <origin xyz="${bumper_xyz}" rpy="${pi/2} 0 0"/>
       <geometry><cylinder radius="${bumper_r}" length="${bumper_w}"/></geometry>
-    </collision>
-    <collision name="phone_guard">
-      <origin xyz="${guard_xyz}" rpy="${pi/2} 0 0"/>
-      <geometry><cylinder radius="${guard_r}" length="${guard_w}"/></geometry>
     </collision>
   </link>
 
@@ -128,7 +125,7 @@
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 
-  <!-- the head: neck_pan (turntable, mast, fork) turns about z; neck_tilt (tilt block, clamp, phone, guard) nods
+  <!-- the head: neck_pan (turntable, mast, fork) turns about z; neck_tilt (tilt block, bayonet puck, phone case, phone) nods
        about -y, + = look up. MG90S servos. 0 / 0 = facing forward, screen vertical. -->
   <link name="neck_pan">
     <inertial>
@@ -160,9 +157,9 @@
       <geometry><mesh filename="${mesh_prefix}/neck_tilt.stl" scale="1 1 1"/></geometry>
       <material name="ember"/>
     </visual>
-    <collision name="phone">
-      <origin xyz="${phone_xyz}" rpy="0 0 0"/>
-      <geometry><box size="0.0137 0.0775 0.1467"/></geometry>
+    <collision name="phone_case">
+      <origin xyz="${case_xyz}" rpy="0 0 0"/>
+      <geometry><box size="${case_size}"/></geometry>
     </collision>
   </link>
   <joint name="neck_tilt_joint" type="revolute">

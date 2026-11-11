@@ -303,6 +303,9 @@ VIEWS = {
     "stand_front34": dict(name="stand_front34", az=40, el=16, dist=1250, rest_alpha=45.0),
     "stand_resting": dict(name="stand_resting", az=225, el=20, dist=1250, rest_alpha=20.0),
     "stand_getup": dict(name="stand_getup", az=120, el=10, dist=1250, rest_alpha=84.0),
+    # the phone case close up (target in the axle frame, mm)
+    "head_front34": dict(name="head_front34", az=28, el=12, dist=560, target=[20.0, 0.0, 250.0]),
+    "head_rear34": dict(name="head_rear34", az=208, el=16, dist=560, target=[10.0, 0.0, 245.0]),
 }
 
 if __name__ == "__main__":

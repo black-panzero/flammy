@@ -6,8 +6,8 @@
      Rear kickstand: stand_joint (0 = stowed, + = leg swings back/down) driven by stand_servo, a DS3218MG
      position servo at 6 V: kp 22 N m/rad, force limit = stall torque 1.96 N m, joint damping 0.281 N m s/rad
      (= stall / no-load speed, so the leg tops out at 6.98 rad/s), armature 0.002, friction 0.03 N m.
-     Contacts: TPU foot pad (stand_foot), TPU front bumper nose (col_bumper), phone guard hoop (col_guard),
-     servo housing (col_servo). -->
+     Contacts: TPU foot pad (stand_foot), TPU front bumper nose (col_bumper), the phone case (col_case; its lip
+     keeps the glass off the floor), servo housing (col_servo). col_phone is the bare phone, measurement only. -->
 <mujoco model="flamy">
   <compiler angle="radian" meshdir="../meshes" autolimits="true"/>
   <option timestep="0.001" integrator="implicitfast"/>
@@ -36,7 +36,7 @@
       <site name="bumper" type="capsule" fromto="0.11 -0.046 0.06 0.11 0.046 0.06" size="0.008" rgba="0 0 0 0" group="4"/>
       <geom name="col_stack" class="flamy_col" type="box" pos="0 0 0.0675" size="0.038 0.059 0.0275"/>
       <site name="imu" pos="0 0 0" size="0.006" rgba="0.1 0.6 1 1"/>
-      <site name="com" pos="0.00154541 7.94326e-05 0.103168" size="0.004" rgba="1 0 0 1"/>
+      <site name="com" pos="0.00288862 0.00051661 0.0996453" size="0.004" rgba="1 0 0 1"/>
       <camera name="chase" pos="-0.9 -0.5 0.45" xyaxes="0.5 -0.866 0 0.2 0.12 0.97" mode="trackcom"/>
       <body name="left_wheel" pos="0 0.07775 0">
         <joint name="left_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="0.00016" frictionloss="0.004"/>
@@ -64,7 +64,7 @@
         <geom name="stand_arm_r2" class="flamy_col" type="capsule" fromto="-0.01 -0.028 0.014 -0.029 -0.028 0.127" size="0.0035"/>
         <site name="stand_foot" type="capsule" fromto="-0.029 -0.028 0.127 -0.029 0.028 0.127" size="0.008" rgba="0 0 0 0" group="4"/>
       </body>
-      <!-- the head: turntable + mast + fork pan about z; tilt block + clamp + phone + guard nod about -y (+ = look up).
+      <!-- the head: turntable + mast + fork pan about z; tilt block + bayonet puck + phone case + phone nod about -y (+ = look up).
            Two MG90S position servos (stall 0.216 N m at 6 V, 13.1 rad/s no-load). Declared after the wheels and
            the stand so their joint indices do not move. -->
       <body name="neck_pan" pos="-0.01 0 0.1175">
@@ -73,16 +73,13 @@
         <geom name="neck_pan_visual" class="flamy_visual" type="mesh" mesh="flamy_neck_pan" material="flamy_body"/>
         <body name="neck_tilt" pos="0 0 0.09">
           <joint name="neck_tilt_joint" type="hinge" axis="0 -1 0" range="-0.523599 1.0472" damping="0.0164818" armature="0.0005" frictionloss="0.004"/>
-          <inertial pos="0.0232362 -0.00158145 0.0089963" mass="0.270894" fullinertia="0.000646066 0.000559458 0.000202716 -2.84077e-06 6.81479e-06 5.11496e-06"/>
+          <inertial pos="0.0285686 -0.000247993 0.00560393" mass="0.252331" fullinertia="0.000552975 0.000456835 0.00012053 -3.12895e-07 -3.39051e-06 3.4258e-06"/>
           <geom name="neck_tilt_visual" class="flamy_visual" type="mesh" mesh="flamy_neck_tilt" material="flamy_ember"/>
-          <geom name="col_phone" class="flamy_col" type="box" pos="0.026325 0 0" size="0.006825 0.03875 0.07335"/>
-          <geom name="col_guard" class="flamy_col" type="capsule" fromto="0.06615 -0.03475 0.09535 0.06615 0.03475 0.09535" size="0.005" friction="0.6 0.005 0.0001"/>
-          <geom name="col_guard_rear" class="flamy_col" type="capsule" fromto="-0.022 -0.03475 0.09535 -0.022 0.03475 0.09535" size="0.005" friction="0.6 0.005 0.0001"/>
-          <geom name="col_nose_l" class="flamy_col" type="sphere" pos="0.07 0.0412998 0" size="0.006" friction="0.6 0.005 0.0001"/>
-          <geom name="col_nose_r" class="flamy_col" type="sphere" pos="0.07 -0.0412998 0" size="0.006" friction="0.6 0.005 0.0001"/>
-          <site name="phone" pos="0.026325 0 0" size="0.004" rgba="1 1 0 1"/>
-          <camera name="phone_rear" pos="0.0209 0.02655 0.06415" xyaxes="0 -1 0 0 0 1" fovy="60"/>
-          <camera name="phone_front" pos="0.03015 -0.008 0.06785" xyaxes="0 1 0 0 0 1" fovy="70"/>
+          <geom name="col_case" class="flamy_col" type="box" pos="0.029675 0 0.0071" size="0.006675 0.03795 0.07645" friction="0.6 0.005 0.0001"/>
+          <geom name="col_phone" type="box" pos="0.031325 0 0.008" size="0.003825 0.03575 0.07335" contype="0" conaffinity="0" group="4" density="0" rgba="0 0 0 0"/>
+          <site name="phone" pos="0.031325 0 0.008" size="0.004" rgba="1 1 0 1"/>
+          <camera name="phone_rear" pos="0.0259 0.02655 0.07215" xyaxes="0 -1 0 0 0 1" fovy="60"/>
+          <camera name="phone_front" pos="0.03515 -0.008 0.07585" xyaxes="0 1 0 0 0 1" fovy="70"/>
         </body>
       </body>
     </body>

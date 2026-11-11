@@ -23,7 +23,8 @@
 
   Rear kickstand: stand_joint (revolute, axis -y, 0 = stowed flat against the back, + = leg swings back and
   down, 0 .. stand_max) driven by a DS3218MG servo; limits from the servo datasheet (6 V).
-  Front bumper nose + phone guard hoop are part of base_link (collision cylinders below).
+  Front bumper nose is part of base_link (collision cylinder below). The phone sits in a detachable case
+  (bayonet mount on the tilt block); the case box is the head's collision.
 
   Regenerate the flat URDF:
     xacro flamy.urdf.xacro > flamy.urdf && check_urdf flamy.urdf
@@ -67,12 +68,6 @@
       <origin rpy="1.5707963267948966 0 0" xyz="0.11 0 0.06"/>
       <geometry>
         <cylinder length="0.104" radius="0.006"/>
-      </geometry>
-    </collision>
-    <collision name="phone_guard">
-      <origin rpy="1.5707963267948966 0 0" xyz="0.05615 0 0.30285"/>
-      <geometry>
-        <cylinder length="0.0695" radius="0.005"/>
       </geometry>
     </collision>
   </link>
@@ -170,7 +165,7 @@
     <child link="imu_link"/>
     <origin rpy="0 0 0" xyz="0 0 0"/>
   </joint>
-  <!-- the head: neck_pan (turntable, mast, fork) turns about z; neck_tilt (tilt block, clamp, phone, guard) nods
+  <!-- the head: neck_pan (turntable, mast, fork) turns about z; neck_tilt (tilt block, bayonet puck, phone case, phone) nods
        about -y, + = look up. MG90S servos. 0 / 0 = facing forward, screen vertical. -->
   <link name="neck_pan">
     <inertial>
@@ -195,9 +190,9 @@
   </joint>
   <link name="neck_tilt">
     <inertial>
-      <origin rpy="0 0 0" xyz="0.0232362 -0.00158145 0.0089963"/>
-      <mass value="0.270894"/>
-      <inertia ixx="0.000646066" ixy="-2.84077e-06" ixz="6.81479e-06" iyy="0.000559458" iyz="5.11496e-06" izz="0.000202716"/>
+      <origin rpy="0 0 0" xyz="0.0285686 -0.000247993 0.00560393"/>
+      <mass value="0.252331"/>
+      <inertia ixx="0.000552975" ixy="-3.12895e-07" ixz="-3.39051e-06" iyy="0.000456835" iyz="3.4258e-06" izz="0.00012053"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -206,10 +201,10 @@
       </geometry>
       <material name="ember"/>
     </visual>
-    <collision name="phone">
-      <origin rpy="0 0 0" xyz="0.026325 0 0"/>
+    <collision name="phone_case">
+      <origin rpy="0 0 0" xyz="0.029675 0 0.0071"/>
       <geometry>
-        <box size="0.0137 0.0775 0.1467"/>
+        <box size="0.01335 0.0759 0.1529"/>
       </geometry>
     </collision>
   </link>
@@ -225,7 +220,7 @@
   <joint name="phone_joint" type="fixed">
     <parent link="neck_tilt"/>
     <child link="phone_link"/>
-    <origin rpy="0 0 0" xyz="0.026325 0 0"/>
+    <origin rpy="0 0 0" xyz="0.031325 0 0.008"/>
   </joint>
   <!-- iPhone 13 rear wide camera (approx. +-3 mm): x of the camera link points out of the lens (-x of phone) -->
   <link name="phone_camera_link"/>

@@ -7,7 +7,7 @@ The mechanical source of truth is the parametric FreeCAD script
 `physical` / `mass_properties` sections of `robots/flamy/robot.yaml`. Electrical wiring is covered in
 `WIRING.md` (this folder).
 
-This robot is **Flamy 2**, the stepper Flamy. The phone head (screw clamp, portrait / landscape, pan and
+This robot is **Flamy 2**, the stepper Flamy. The phone head (detachable phone case on a bayonet, portrait / landscape, pan and
 tilt) is described in `HEAD_AND_DRIVES.md`. **Flamy 1**, the TT DC gear-motor Flamy, is its own robot:
 `robots/flamy_dc` (`docs/ASSEMBLY.md` there).
 
@@ -26,10 +26,9 @@ Frame used everywhere: origin at the **axle centre**, x forward (screen side), y
 | 104 mm | battery deck: 3S 18650 pack (strap), LM2596 buck (right), rocker kill switch (left, between the standoffs, faces left) | the pack is mid-high, which raises the CoM and slows the fall |
 | 142 mm | top deck: neck base on four slotted M3 screws (±6 mm fore-aft), 6 V servo regulator on the left strip | the slots trim the CoM over the axle |
 | 145–258 mm | neck: MG90S pan servo through the deck, turntable, mast + fork with the MG90S tilt servo | pan ±90°, tilt −30° … +60° |
-| 184–331 mm | screw clamp + iPhone 13 (portrait or landscape, screen forward) on the tilt block | the tilt axis passes 24 mm behind the head's CoM, so the tilt servo holds it at 34 % of stall |
+| 189–342 mm | detachable case + iPhone 13 (portrait or landscape, screen forward) on the bayonet puck of the tilt block | the tilt axis passes 29 mm behind the head's CoM, so the tilt servo holds it at 41 % of stall (4.8 V) |
 | −13 … 27 mm, behind the motors | **rear kickstand**: DS3218MG servo (axis along y at x −33, z +20) in a PETG bracket; PETG leg stowed flat against the back of the stack, TPU foot pad behind the top deck | catches backward falls, holds the body leaning back at `stand_rest_deg`, pushes it back up |
 | +54 … +66 mm, 72 mm ahead of the chassis | **front bumper**: PETG struts on the motor plates, TPU nose bar at x 110, z 60 | a slow forward topple stops on nose + tires at 47°, phone 145 mm off the floor (the old nose at x 90, z 40 let the heavier head roll over it) |
-| 353 mm | **phone guard**: spine on the tilt block, front bar 36 mm ahead of the screen and 22 mm above the phone, rear bar behind the tilt axis | a shoved forward tumble ends on nose + guard at 80° with the phone 20–30 mm off the floor |
 
 CAD result: **1583 g** total with an iPhone 13, body CoM **87 mm** above the axle and 0.2 mm ahead of it
 with the neck at −7 mm and the leg stowed, pitch inertia about the axle 0.0285 kg·m² (body + stowed
@@ -52,7 +51,7 @@ layers, 20 % gyroid**. The mass model assumes exactly these settings. Accent par
 | `deck_electronics` | 1 | PLA grey | 20.3 | 3 mm, cable slots |
 | `deck_battery` | 1 | PLA grey | 20.7 | strap slots |
 | `deck_top` | 1 | PLA grey | 20.4 | window for the pan servo, 4 × M3 for the neck base |
-| head (`neck_base` … `phone_guard`, with servos and screws) | | PETG / TPU | 207 | see `HEAD_AND_DRIVES.md` |
+| head (`neck_base` … `case_knobs`, with servos and screws; phone not included) | | PETG | 188 | see `HEAD_AND_DRIVES.md` |
 | `switch_housing` | 1 | PLA grey | 3.1 | KCD1 21 × 15 mm cut-out |
 | wheel `hub` | 2 | **PLA ember** | ≈ 20 each | 5 mm D-bore, set screw onto the coupler |
 | wheel `tire` | 2 | TPU 95A dark grey | ≈ 23 each | press over the hub |
@@ -104,11 +103,12 @@ layers, 20 % gyroid**. The mass model assumes exactly these settings. Accent par
    Divider 30 k / 10 k from the switched bus to GPIO34.
 6. **Third standoffs** (35 mm) and the **top deck**; build the head on it (`HEAD_AND_DRIVES.md`):
    pan servo through the window, neck base on its four slotted screws, turntable, retainer, mast,
-   tilt servo, tilt block, clamp, guard.
+   tilt servo, tilt block, bayonet puck.
 7. **Wheels.** Couplers onto the motor shafts (flat), hubs onto the couplers, tires on, caps on. Check
    the track is 176 mm wheel centre to centre.
-8. **Phone.** Open the jaws, put the phone in screen-forward and tighten the clamp knob. The jaws grip
-   the long edges at mid-height, so the cameras, the port and the buttons stay free.
+8. **Phone.** Slide it into the case shell (screen against the lip), refit the end cap and turn the two
+   knobs finger tight. Push the case onto the puck 45° turned and twist it until it clicks. Camera, port,
+   buttons and speakers stay open.
 9. **Kickstand** (see below) and **front bumper** (two struts into the motor plates, TPU nose on the bar).
 10. Run `BRINGUP.md`: `WHEELS_TEST` on a stand first, then `CALIBRATE_IMU`, then balance.
 
@@ -162,7 +162,7 @@ CoM / servo and stepper torque / latency), re-run with the 2-DOF head jointed an
 | get-up from resting at 2.5 / 20 / 45 / 60° | 32 / 32 |
 | controlled rest-down | 24 / 24 |
 | slow forward topple | 16 / 16, stops on the nose at 47°, phone 145 mm up |
-| forward shove 15–30 N | 16 / 16, ends on nose + guard bar + jaw noses at about 79°, phone 21–34 mm up (head free to tilt in the model) |
+| forward shove 15–30 N | tips over the bumper onto the case, screen side down: the lip lands at 1.3–2.3 m/s (a 9–27 cm drop of a cased phone), the glass does not touch (16 / 16). Before the case, a guard bar + jaw noses held the phone 21–34 mm up |
 | get-up from face-down by wheel thrust | 25–75 % depending on the throw: **not reliable**, expect to lift it by hand |
 
 Margins are thinner than with the lighter fixed cradle: an intermediate build whose CoM sat 0.7 mm

@@ -50,21 +50,27 @@
     "bumper_z": 60.0,
     "bumper_r": 6.0,
     "bumper_w": 104.0,
-    "guard_dx": 36.0,
-    "guard_dz": 22.0,
-    "guard_r": 5.0,
-    "guard_nose_x": 70.0,
-    "guard_nose_r": 6.0,
-    "guard_rear_x": -22.0,
-    "clamp_min_w": 58.0,
-    "clamp_max_w": 92.0,
-    "clamp_max_t": 12.5,
-    "clamp_default_w": 71.5,
-    "clamp_default_t": 7.65,
-    "jaw_lean_deg": 15.0,
-    "jaw_depth": 14.0,
-    "pad_t": 1.0,
-    "clamp_body_t": 8.5,
+    "case_wall": 2.2,
+    "case_back": 4.5,
+    "case_end": 4.0,
+    "case_lip": 1.2,
+    "case_lip_in": 1.6,
+    "case_split": 14.0,
+    "case_z": 8.0,
+    "case_back_x": 23.0,
+    "case_soft_back": 2.6,
+    "case_soft_front": 1.0,
+    "mount_r": 17.6,
+    "mount_core_r": 11.8,
+    "mount_neck_r": 10.0,
+    "socket_r": 18.2,
+    "socket_lip_r": 12.2,
+    "socket_depth": 2.5,
+    "socket_lip_t": 1.0,
+    "knob_y": 26.0,
+    "knob_r": 3.2,
+    "knob_h": 2.6,
+    "knob_screw_r": 1.1,
     "roll_face_r": 13.0,
     "mast_h": 90.0,
     "mast_front": -22.0,
@@ -78,24 +84,24 @@
     "neck_servo_mass": 13.4,
     "neck_pan_deg": 0.0,
     "neck_tilt_deg": 0.0,
-    "phone_z": 257.5,
-    "phone_x": 19.325
+    "phone_z": 265.5,
+    "phone_x": 24.325
   },
   "links": {
     "base_link": {
-      "mass_kg": 1.4408154410575544,
+      "mass_kg": 1.42225324131214,
       "com_m": [
-        0.0012860644610845258,
-        -5.5490457208295806e-05,
-        0.0888367903659519
+        0.002036996808853006,
+        0.00020100181358222247,
+        0.0859162477965851
       ],
       "inertia_kg_m2": {
-        "ixx": 0.017932578776024284,
-        "iyy": 0.017056580585512984,
-        "izz": 0.0022917447303992026,
-        "ixy": 7.751252809151759e-06,
-        "ixz": -0.0007133823517598933,
-        "iyz": 6.444524858418648e-06
+        "ixx": 0.01693951584338629,
+        "iyy": 0.01609715584489366,
+        "izz": 0.0022512990283027933,
+        "ixy": 5.358311104758631e-06,
+        "ixz": -0.0008990881958099909,
+        "iyz": -6.12844706496428e-05
       }
     },
     "left_wheel": {
@@ -150,25 +156,25 @@
     }
   },
   "total": {
-    "mass_kg": 1.5828782553747263,
+    "mass_kg": 1.5643160556293116,
     "com_m_from_axle": [
-      0.00027609129220826486,
-      9.650078349880823e-07,
-      0.08299055891217587
+      0.0009468436239674332,
+      0.00023483392441719545,
+      0.0802658729151634
     ],
-    "base_com_height_m": 0.0888367903659519,
-    "base_pitch_inertia_about_axle_kg_m2": 0.02842984354434843,
+    "base_com_height_m": 0.0859162477965851,
+    "base_pitch_inertia_about_axle_kg_m2": 0.026601564131998517,
     "body_with_stowed_stand": {
-      "mass_kg": 1.474605677619147,
+      "mass_kg": 1.4560434778737323,
       "com_m": [
-        0.0002963632292162794,
-        1.0358633100714258e-06,
-        0.0890841213379677
+        0.001017251684551718,
+        0.00025229636611449874,
+        0.08623450854012372
       ],
-      "pitch_inertia_about_axle_kg_m2": 0.02895707494314763,
-      "pendulum_length_m": 0.22043395237670615
+      "pitch_inertia_about_axle_kg_m2": 0.027128795530797715,
+      "pendulum_length_m": 0.21606035053852302
     },
-    "pendulum_length_m": 0.22211263087431832
+    "pendulum_length_m": 0.21769825061242107
   },
   "joints": {
     "left_wheel": {
@@ -234,11 +240,11 @@
     ],
     "foot_radius_m": 0.006,
     "leg_length_m": 0.16061133210331083,
-    "body_mass_kg": 1.474605677619147,
+    "body_mass_kg": 1.4560434778737323,
     "body_com_m": [
-      0.0002963632292162794,
-      1.0358633100714258e-06,
-      0.0890841213379677
+      0.001017251684551718,
+      0.00025229636611449874,
+      0.08623450854012372
     ],
     "rest_alpha_stowed_deg": 2.533,
     "rest_map_alpha_to_q_deg": [
@@ -500,784 +506,765 @@
         "q_deg": 0,
         "alpha_deg": 2.533,
         "foot_x_mm": -181.9,
-        "com_x_mm": -89.0,
-        "servo_torque_nm": 1.136
+        "com_x_mm": -86.1,
+        "servo_torque_nm": 1.085
       },
       {
         "q_deg": 1,
         "alpha_deg": 3.414,
         "foot_x_mm": -182.4,
-        "com_x_mm": -88.9,
-        "servo_torque_nm": 1.131
+        "com_x_mm": -86.0,
+        "servo_torque_nm": 1.081
       },
       {
         "q_deg": 2,
         "alpha_deg": 4.292,
         "foot_x_mm": -182.8,
-        "com_x_mm": -88.8,
-        "servo_torque_nm": 1.127
+        "com_x_mm": -85.9,
+        "servo_torque_nm": 1.077
       },
       {
         "q_deg": 3,
         "alpha_deg": 5.168,
         "foot_x_mm": -183.3,
-        "com_x_mm": -88.7,
-        "servo_torque_nm": 1.123
+        "com_x_mm": -85.8,
+        "servo_torque_nm": 1.072
       },
       {
         "q_deg": 4,
         "alpha_deg": 6.042,
         "foot_x_mm": -183.8,
-        "com_x_mm": -88.6,
-        "servo_torque_nm": 1.118
+        "com_x_mm": -85.6,
+        "servo_torque_nm": 1.068
       },
       {
         "q_deg": 5,
         "alpha_deg": 6.914,
         "foot_x_mm": -184.2,
-        "com_x_mm": -88.4,
-        "servo_torque_nm": 1.113
+        "com_x_mm": -85.5,
+        "servo_torque_nm": 1.063
       },
       {
         "q_deg": 6,
         "alpha_deg": 7.784,
         "foot_x_mm": -184.6,
-        "com_x_mm": -88.2,
-        "servo_torque_nm": 1.108
+        "com_x_mm": -85.3,
+        "servo_torque_nm": 1.058
       },
       {
         "q_deg": 7,
         "alpha_deg": 8.651,
         "foot_x_mm": -185.1,
-        "com_x_mm": -88.0,
-        "servo_torque_nm": 1.103
+        "com_x_mm": -85.1,
+        "servo_torque_nm": 1.053
       },
       {
         "q_deg": 8,
         "alpha_deg": 9.516,
         "foot_x_mm": -185.5,
-        "com_x_mm": -87.8,
-        "servo_torque_nm": 1.098
+        "com_x_mm": -84.9,
+        "servo_torque_nm": 1.048
       },
       {
         "q_deg": 9,
         "alpha_deg": 10.38,
         "foot_x_mm": -185.9,
-        "com_x_mm": -87.6,
-        "servo_torque_nm": 1.092
+        "com_x_mm": -84.6,
+        "servo_torque_nm": 1.042
       },
       {
         "q_deg": 10,
         "alpha_deg": 11.241,
         "foot_x_mm": -186.3,
-        "com_x_mm": -87.3,
-        "servo_torque_nm": 1.087
+        "com_x_mm": -84.4,
+        "servo_torque_nm": 1.037
       },
       {
         "q_deg": 11,
         "alpha_deg": 12.1,
         "foot_x_mm": -186.7,
-        "com_x_mm": -87.0,
-        "servo_torque_nm": 1.081
+        "com_x_mm": -84.1,
+        "servo_torque_nm": 1.031
       },
       {
         "q_deg": 12,
         "alpha_deg": 12.957,
         "foot_x_mm": -187.1,
-        "com_x_mm": -86.7,
-        "servo_torque_nm": 1.075
+        "com_x_mm": -83.8,
+        "servo_torque_nm": 1.025
       },
       {
         "q_deg": 13,
         "alpha_deg": 13.813,
         "foot_x_mm": -187.5,
-        "com_x_mm": -86.4,
-        "servo_torque_nm": 1.068
+        "com_x_mm": -83.5,
+        "servo_torque_nm": 1.019
       },
       {
         "q_deg": 14,
         "alpha_deg": 14.666,
         "foot_x_mm": -187.9,
-        "com_x_mm": -86.1,
-        "servo_torque_nm": 1.062
+        "com_x_mm": -83.2,
+        "servo_torque_nm": 1.013
       },
       {
         "q_deg": 15,
         "alpha_deg": 15.518,
         "foot_x_mm": -188.2,
-        "com_x_mm": -85.8,
-        "servo_torque_nm": 1.055
+        "com_x_mm": -82.8,
+        "servo_torque_nm": 1.006
       },
       {
         "q_deg": 16,
         "alpha_deg": 16.368,
         "foot_x_mm": -188.6,
-        "com_x_mm": -85.4,
-        "servo_torque_nm": 1.049
+        "com_x_mm": -82.5,
+        "servo_torque_nm": 1.0
       },
       {
         "q_deg": 17,
         "alpha_deg": 17.216,
         "foot_x_mm": -188.9,
-        "com_x_mm": -85.0,
-        "servo_torque_nm": 1.042
+        "com_x_mm": -82.1,
+        "servo_torque_nm": 0.993
       },
       {
         "q_deg": 18,
         "alpha_deg": 18.062,
         "foot_x_mm": -189.3,
-        "com_x_mm": -84.6,
-        "servo_torque_nm": 1.035
+        "com_x_mm": -81.7,
+        "servo_torque_nm": 0.986
       },
       {
         "q_deg": 19,
         "alpha_deg": 18.907,
         "foot_x_mm": -189.6,
-        "com_x_mm": -84.2,
-        "servo_torque_nm": 1.028
+        "com_x_mm": -81.3,
+        "servo_torque_nm": 0.979
       },
       {
         "q_deg": 20,
         "alpha_deg": 19.75,
         "foot_x_mm": -189.9,
-        "com_x_mm": -83.7,
-        "servo_torque_nm": 1.02
+        "com_x_mm": -80.8,
+        "servo_torque_nm": 0.972
       },
       {
         "q_deg": 21,
         "alpha_deg": 20.591,
         "foot_x_mm": -190.2,
-        "com_x_mm": -83.3,
-        "servo_torque_nm": 1.013
+        "com_x_mm": -80.4,
+        "servo_torque_nm": 0.965
       },
       {
         "q_deg": 22,
         "alpha_deg": 21.431,
         "foot_x_mm": -190.5,
-        "com_x_mm": -82.8,
-        "servo_torque_nm": 1.005
+        "com_x_mm": -79.9,
+        "servo_torque_nm": 0.958
       },
       {
         "q_deg": 23,
         "alpha_deg": 22.269,
         "foot_x_mm": -190.8,
-        "com_x_mm": -82.3,
-        "servo_torque_nm": 0.997
+        "com_x_mm": -79.4,
+        "servo_torque_nm": 0.95
       },
       {
         "q_deg": 24,
         "alpha_deg": 23.106,
         "foot_x_mm": -191.1,
-        "com_x_mm": -81.8,
-        "servo_torque_nm": 0.989
+        "com_x_mm": -78.9,
+        "servo_torque_nm": 0.942
       },
       {
         "q_deg": 25,
         "alpha_deg": 23.941,
         "foot_x_mm": -191.4,
-        "com_x_mm": -81.3,
-        "servo_torque_nm": 0.981
+        "com_x_mm": -78.4,
+        "servo_torque_nm": 0.935
       },
       {
         "q_deg": 26,
         "alpha_deg": 24.775,
         "foot_x_mm": -191.7,
-        "com_x_mm": -80.8,
-        "servo_torque_nm": 0.973
+        "com_x_mm": -77.9,
+        "servo_torque_nm": 0.927
       },
       {
         "q_deg": 27,
         "alpha_deg": 25.607,
         "foot_x_mm": -191.9,
-        "com_x_mm": -80.2,
-        "servo_torque_nm": 0.965
+        "com_x_mm": -77.3,
+        "servo_torque_nm": 0.919
       },
       {
         "q_deg": 28,
         "alpha_deg": 26.438,
         "foot_x_mm": -192.2,
-        "com_x_mm": -79.6,
-        "servo_torque_nm": 0.957
+        "com_x_mm": -76.8,
+        "servo_torque_nm": 0.91
       },
       {
         "q_deg": 29,
         "alpha_deg": 27.268,
         "foot_x_mm": -192.4,
-        "com_x_mm": -79.0,
-        "servo_torque_nm": 0.948
+        "com_x_mm": -76.2,
+        "servo_torque_nm": 0.902
       },
       {
         "q_deg": 30,
         "alpha_deg": 28.096,
         "foot_x_mm": -192.6,
-        "com_x_mm": -78.4,
-        "servo_torque_nm": 0.939
+        "com_x_mm": -75.6,
+        "servo_torque_nm": 0.894
       },
       {
         "q_deg": 31,
         "alpha_deg": 28.923,
         "foot_x_mm": -192.9,
-        "com_x_mm": -77.8,
-        "servo_torque_nm": 0.93
+        "com_x_mm": -75.0,
+        "servo_torque_nm": 0.885
       },
       {
         "q_deg": 32,
         "alpha_deg": 29.749,
         "foot_x_mm": -193.1,
-        "com_x_mm": -77.2,
-        "servo_torque_nm": 0.922
+        "com_x_mm": -74.4,
+        "servo_torque_nm": 0.877
       },
       {
         "q_deg": 33,
         "alpha_deg": 30.574,
         "foot_x_mm": -193.3,
-        "com_x_mm": -76.5,
-        "servo_torque_nm": 0.913
+        "com_x_mm": -73.7,
+        "servo_torque_nm": 0.868
       },
       {
         "q_deg": 34,
         "alpha_deg": 31.397,
         "foot_x_mm": -193.5,
-        "com_x_mm": -75.9,
-        "servo_torque_nm": 0.903
+        "com_x_mm": -73.1,
+        "servo_torque_nm": 0.859
       },
       {
         "q_deg": 35,
         "alpha_deg": 32.22,
         "foot_x_mm": -193.6,
-        "com_x_mm": -75.2,
-        "servo_torque_nm": 0.894
+        "com_x_mm": -72.4,
+        "servo_torque_nm": 0.85
       },
       {
         "q_deg": 36,
         "alpha_deg": 33.041,
         "foot_x_mm": -193.8,
-        "com_x_mm": -74.5,
-        "servo_torque_nm": 0.885
+        "com_x_mm": -71.7,
+        "servo_torque_nm": 0.841
       },
       {
         "q_deg": 37,
         "alpha_deg": 33.861,
         "foot_x_mm": -194.0,
-        "com_x_mm": -73.8,
-        "servo_torque_nm": 0.875
+        "com_x_mm": -71.0,
+        "servo_torque_nm": 0.832
       },
       {
         "q_deg": 38,
         "alpha_deg": 34.68,
         "foot_x_mm": -194.1,
-        "com_x_mm": -73.1,
-        "servo_torque_nm": 0.865
+        "com_x_mm": -70.3,
+        "servo_torque_nm": 0.822
       },
       {
         "q_deg": 39,
         "alpha_deg": 35.498,
         "foot_x_mm": -194.3,
-        "com_x_mm": -72.4,
-        "servo_torque_nm": 0.856
+        "com_x_mm": -69.6,
+        "servo_torque_nm": 0.813
       },
       {
         "q_deg": 40,
         "alpha_deg": 36.315,
         "foot_x_mm": -194.4,
-        "com_x_mm": -71.6,
-        "servo_torque_nm": 0.846
+        "com_x_mm": -68.9,
+        "servo_torque_nm": 0.803
       },
       {
         "q_deg": 41,
         "alpha_deg": 37.131,
         "foot_x_mm": -194.6,
-        "com_x_mm": -70.8,
-        "servo_torque_nm": 0.836
+        "com_x_mm": -68.1,
+        "servo_torque_nm": 0.794
       },
       {
         "q_deg": 42,
         "alpha_deg": 37.946,
         "foot_x_mm": -194.7,
-        "com_x_mm": -70.1,
-        "servo_torque_nm": 0.826
+        "com_x_mm": -67.4,
+        "servo_torque_nm": 0.784
       },
       {
         "q_deg": 43,
         "alpha_deg": 38.761,
         "foot_x_mm": -194.8,
-        "com_x_mm": -69.3,
-        "servo_torque_nm": 0.816
+        "com_x_mm": -66.6,
+        "servo_torque_nm": 0.774
       },
       {
         "q_deg": 44,
         "alpha_deg": 39.574,
         "foot_x_mm": -194.9,
-        "com_x_mm": -68.5,
-        "servo_torque_nm": 0.805
+        "com_x_mm": -65.8,
+        "servo_torque_nm": 0.764
       },
       {
         "q_deg": 45,
         "alpha_deg": 40.387,
         "foot_x_mm": -195.0,
-        "com_x_mm": -67.7,
-        "servo_torque_nm": 0.795
+        "com_x_mm": -65.0,
+        "servo_torque_nm": 0.754
       },
       {
         "q_deg": 46,
         "alpha_deg": 41.199,
         "foot_x_mm": -195.1,
-        "com_x_mm": -66.8,
-        "servo_torque_nm": 0.784
+        "com_x_mm": -64.2,
+        "servo_torque_nm": 0.744
       },
       {
         "q_deg": 47,
         "alpha_deg": 42.01,
         "foot_x_mm": -195.1,
-        "com_x_mm": -66.0,
-        "servo_torque_nm": 0.774
+        "com_x_mm": -63.4,
+        "servo_torque_nm": 0.734
       },
       {
         "q_deg": 48,
         "alpha_deg": 42.82,
         "foot_x_mm": -195.2,
-        "com_x_mm": -65.1,
-        "servo_torque_nm": 0.763
+        "com_x_mm": -62.6,
+        "servo_torque_nm": 0.724
       },
       {
         "q_deg": 49,
         "alpha_deg": 43.629,
         "foot_x_mm": -195.2,
-        "com_x_mm": -64.3,
-        "servo_torque_nm": 0.752
+        "com_x_mm": -61.7,
+        "servo_torque_nm": 0.713
       },
       {
         "q_deg": 50,
         "alpha_deg": 44.438,
         "foot_x_mm": -195.3,
-        "com_x_mm": -63.4,
-        "servo_torque_nm": 0.742
+        "com_x_mm": -60.9,
+        "servo_torque_nm": 0.703
       },
       {
         "q_deg": 51,
         "alpha_deg": 45.247,
         "foot_x_mm": -195.3,
-        "com_x_mm": -62.5,
-        "servo_torque_nm": 0.731
+        "com_x_mm": -60.0,
+        "servo_torque_nm": 0.692
       },
       {
         "q_deg": 52,
         "alpha_deg": 46.054,
         "foot_x_mm": -195.3,
-        "com_x_mm": -61.6,
-        "servo_torque_nm": 0.719
+        "com_x_mm": -59.1,
+        "servo_torque_nm": 0.682
       },
       {
         "q_deg": 53,
         "alpha_deg": 46.861,
         "foot_x_mm": -195.3,
-        "com_x_mm": -60.7,
-        "servo_torque_nm": 0.708
+        "com_x_mm": -58.2,
+        "servo_torque_nm": 0.671
       },
       {
         "q_deg": 54,
         "alpha_deg": 47.668,
         "foot_x_mm": -195.3,
-        "com_x_mm": -59.8,
-        "servo_torque_nm": 0.697
+        "com_x_mm": -57.3,
+        "servo_torque_nm": 0.66
       },
       {
         "q_deg": 55,
         "alpha_deg": 48.474,
         "foot_x_mm": -195.3,
-        "com_x_mm": -58.8,
-        "servo_torque_nm": 0.686
+        "com_x_mm": -56.4,
+        "servo_torque_nm": 0.649
       },
       {
         "q_deg": 56,
         "alpha_deg": 49.279,
         "foot_x_mm": -195.3,
-        "com_x_mm": -57.9,
-        "servo_torque_nm": 0.674
+        "com_x_mm": -55.5,
+        "servo_torque_nm": 0.638
       },
       {
         "q_deg": 57,
         "alpha_deg": 50.084,
         "foot_x_mm": -195.3,
-        "com_x_mm": -56.9,
-        "servo_torque_nm": 0.663
+        "com_x_mm": -54.6,
+        "servo_torque_nm": 0.627
       },
       {
         "q_deg": 58,
         "alpha_deg": 50.888,
         "foot_x_mm": -195.3,
-        "com_x_mm": -56.0,
-        "servo_torque_nm": 0.651
+        "com_x_mm": -53.6,
+        "servo_torque_nm": 0.616
       },
       {
         "q_deg": 59,
         "alpha_deg": 51.692,
         "foot_x_mm": -195.2,
-        "com_x_mm": -55.0,
-        "servo_torque_nm": 0.639
+        "com_x_mm": -52.7,
+        "servo_torque_nm": 0.605
       },
       {
         "q_deg": 60,
         "alpha_deg": 52.496,
         "foot_x_mm": -195.2,
-        "com_x_mm": -54.0,
-        "servo_torque_nm": 0.628
+        "com_x_mm": -51.7,
+        "servo_torque_nm": 0.593
       },
       {
         "q_deg": 61,
         "alpha_deg": 53.299,
         "foot_x_mm": -195.1,
-        "com_x_mm": -53.0,
-        "servo_torque_nm": 0.616
+        "com_x_mm": -50.7,
+        "servo_torque_nm": 0.582
       },
       {
         "q_deg": 62,
         "alpha_deg": 54.102,
         "foot_x_mm": -195.0,
-        "com_x_mm": -52.0,
-        "servo_torque_nm": 0.604
+        "com_x_mm": -49.7,
+        "servo_torque_nm": 0.57
       },
       {
         "q_deg": 63,
         "alpha_deg": 54.905,
         "foot_x_mm": -194.9,
-        "com_x_mm": -51.0,
-        "servo_torque_nm": 0.592
+        "com_x_mm": -48.7,
+        "servo_torque_nm": 0.559
       },
       {
         "q_deg": 64,
         "alpha_deg": 55.707,
         "foot_x_mm": -194.8,
-        "com_x_mm": -49.9,
-        "servo_torque_nm": 0.58
+        "com_x_mm": -47.7,
+        "servo_torque_nm": 0.547
       },
       {
         "q_deg": 65,
         "alpha_deg": 56.509,
         "foot_x_mm": -194.7,
-        "com_x_mm": -48.9,
-        "servo_torque_nm": 0.567
+        "com_x_mm": -46.7,
+        "servo_torque_nm": 0.535
       },
       {
         "q_deg": 66,
         "alpha_deg": 57.311,
         "foot_x_mm": -194.6,
-        "com_x_mm": -47.9,
-        "servo_torque_nm": 0.555
+        "com_x_mm": -45.7,
+        "servo_torque_nm": 0.524
       },
       {
         "q_deg": 67,
         "alpha_deg": 58.113,
         "foot_x_mm": -194.5,
-        "com_x_mm": -46.8,
-        "servo_torque_nm": 0.543
+        "com_x_mm": -44.7,
+        "servo_torque_nm": 0.512
       },
       {
         "q_deg": 68,
         "alpha_deg": 58.915,
         "foot_x_mm": -194.4,
-        "com_x_mm": -45.7,
-        "servo_torque_nm": 0.53
+        "com_x_mm": -43.7,
+        "servo_torque_nm": 0.5
       },
       {
         "q_deg": 69,
         "alpha_deg": 59.716,
         "foot_x_mm": -194.2,
-        "com_x_mm": -44.7,
-        "servo_torque_nm": 0.518
+        "com_x_mm": -42.6,
+        "servo_torque_nm": 0.488
       },
       {
         "q_deg": 70,
         "alpha_deg": 60.517,
         "foot_x_mm": -194.1,
-        "com_x_mm": -43.6,
-        "servo_torque_nm": 0.505
+        "com_x_mm": -41.6,
+        "servo_torque_nm": 0.476
       },
       {
         "q_deg": 71,
         "alpha_deg": 61.318,
         "foot_x_mm": -193.9,
-        "com_x_mm": -42.5,
-        "servo_torque_nm": 0.493
+        "com_x_mm": -40.5,
+        "servo_torque_nm": 0.463
       },
       {
         "q_deg": 72,
         "alpha_deg": 62.12,
         "foot_x_mm": -193.7,
-        "com_x_mm": -41.4,
-        "servo_torque_nm": 0.48
+        "com_x_mm": -39.4,
+        "servo_torque_nm": 0.451
       },
       {
         "q_deg": 73,
         "alpha_deg": 62.921,
         "foot_x_mm": -193.6,
-        "com_x_mm": -40.3,
-        "servo_torque_nm": 0.467
+        "com_x_mm": -38.4,
+        "servo_torque_nm": 0.439
       },
       {
         "q_deg": 74,
         "alpha_deg": 63.722,
         "foot_x_mm": -193.4,
-        "com_x_mm": -39.2,
-        "servo_torque_nm": 0.454
+        "com_x_mm": -37.3,
+        "servo_torque_nm": 0.426
       },
       {
         "q_deg": 75,
         "alpha_deg": 64.523,
         "foot_x_mm": -193.2,
-        "com_x_mm": -38.1,
-        "servo_torque_nm": 0.441
+        "com_x_mm": -36.2,
+        "servo_torque_nm": 0.414
       },
       {
         "q_deg": 76,
         "alpha_deg": 65.325,
         "foot_x_mm": -193.0,
-        "com_x_mm": -36.9,
-        "servo_torque_nm": 0.428
+        "com_x_mm": -35.1,
+        "servo_torque_nm": 0.401
       },
       {
         "q_deg": 77,
         "alpha_deg": 66.126,
         "foot_x_mm": -192.8,
-        "com_x_mm": -35.8,
-        "servo_torque_nm": 0.415
+        "com_x_mm": -34.0,
+        "servo_torque_nm": 0.389
       },
       {
         "q_deg": 78,
         "alpha_deg": 66.927,
         "foot_x_mm": -192.5,
-        "com_x_mm": -34.6,
-        "servo_torque_nm": 0.402
+        "com_x_mm": -32.9,
+        "servo_torque_nm": 0.376
       },
       {
         "q_deg": 79,
         "alpha_deg": 67.729,
         "foot_x_mm": -192.3,
-        "com_x_mm": -33.5,
-        "servo_torque_nm": 0.388
+        "com_x_mm": -31.7,
+        "servo_torque_nm": 0.364
       },
       {
         "q_deg": 80,
         "alpha_deg": 68.531,
         "foot_x_mm": -192.1,
-        "com_x_mm": -32.3,
-        "servo_torque_nm": 0.375
+        "com_x_mm": -30.6,
+        "servo_torque_nm": 0.351
       },
       {
         "q_deg": 81,
         "alpha_deg": 69.333,
         "foot_x_mm": -191.8,
-        "com_x_mm": -31.2,
-        "servo_torque_nm": 0.362
+        "com_x_mm": -29.5,
+        "servo_torque_nm": 0.338
       },
       {
         "q_deg": 82,
         "alpha_deg": 70.135,
         "foot_x_mm": -191.5,
-        "com_x_mm": -30.0,
-        "servo_torque_nm": 0.348
+        "com_x_mm": -28.3,
+        "servo_torque_nm": 0.325
       },
       {
         "q_deg": 83,
         "alpha_deg": 70.938,
         "foot_x_mm": -191.3,
-        "com_x_mm": -28.8,
-        "servo_torque_nm": 0.335
+        "com_x_mm": -27.2,
+        "servo_torque_nm": 0.312
       },
       {
         "q_deg": 84,
         "alpha_deg": 71.741,
         "foot_x_mm": -191.0,
-        "com_x_mm": -27.6,
-        "servo_torque_nm": 0.321
+        "com_x_mm": -26.1,
+        "servo_torque_nm": 0.299
       },
       {
         "q_deg": 85,
         "alpha_deg": 72.544,
         "foot_x_mm": -190.7,
-        "com_x_mm": -26.4,
-        "servo_torque_nm": 0.307
+        "com_x_mm": -24.9,
+        "servo_torque_nm": 0.286
       },
       {
         "q_deg": 86,
         "alpha_deg": 73.348,
         "foot_x_mm": -190.4,
-        "com_x_mm": -25.2,
-        "servo_torque_nm": 0.294
+        "com_x_mm": -23.7,
+        "servo_torque_nm": 0.273
       },
       {
         "q_deg": 87,
         "alpha_deg": 74.152,
         "foot_x_mm": -190.1,
-        "com_x_mm": -24.0,
-        "servo_torque_nm": 0.28
+        "com_x_mm": -22.6,
+        "servo_torque_nm": 0.259
       },
       {
         "q_deg": 88,
         "alpha_deg": 74.956,
         "foot_x_mm": -189.8,
-        "com_x_mm": -22.8,
-        "servo_torque_nm": 0.266
+        "com_x_mm": -21.4,
+        "servo_torque_nm": 0.246
       },
       {
         "q_deg": 89,
         "alpha_deg": 75.761,
         "foot_x_mm": -189.4,
-        "com_x_mm": -21.6,
-        "servo_torque_nm": 0.252
+        "com_x_mm": -20.2,
+        "servo_torque_nm": 0.233
       },
       {
         "q_deg": 90,
         "alpha_deg": 76.567,
         "foot_x_mm": -189.1,
-        "com_x_mm": -20.4,
-        "servo_torque_nm": 0.238
+        "com_x_mm": -19.0,
+        "servo_torque_nm": 0.219
       },
       {
         "q_deg": 91,
         "alpha_deg": 77.373,
         "foot_x_mm": -188.8,
-        "com_x_mm": -19.2,
-        "servo_torque_nm": 0.224
+        "com_x_mm": -17.9,
+        "servo_torque_nm": 0.206
       },
       {
         "q_deg": 92,
         "alpha_deg": 78.179,
         "foot_x_mm": -188.4,
-        "com_x_mm": -18.0,
-        "servo_torque_nm": 0.21
+        "com_x_mm": -16.7,
+        "servo_torque_nm": 0.192
       },
       {
         "q_deg": 93,
         "alpha_deg": 78.987,
         "foot_x_mm": -188.1,
-        "com_x_mm": -16.7,
-        "servo_torque_nm": 0.195
+        "com_x_mm": -15.5,
+        "servo_torque_nm": 0.178
       },
       {
         "q_deg": 94,
         "alpha_deg": 79.794,
         "foot_x_mm": -187.7,
-        "com_x_mm": -15.5,
-        "servo_torque_nm": 0.181
+        "com_x_mm": -14.3,
+        "servo_torque_nm": 0.165
       },
       {
         "q_deg": 95,
         "alpha_deg": 80.603,
         "foot_x_mm": -187.3,
-        "com_x_mm": -14.3,
-        "servo_torque_nm": 0.167
+        "com_x_mm": -13.1,
+        "servo_torque_nm": 0.151
       },
       {
         "q_deg": 96,
         "alpha_deg": 81.412,
         "foot_x_mm": -186.9,
-        "com_x_mm": -13.0,
-        "servo_torque_nm": 0.152
+        "com_x_mm": -11.9,
+        "servo_torque_nm": 0.137
       },
       {
         "q_deg": 97,
         "alpha_deg": 82.222,
         "foot_x_mm": -186.5,
-        "com_x_mm": -11.8,
-        "servo_torque_nm": 0.138
+        "com_x_mm": -10.7,
+        "servo_torque_nm": 0.123
       },
       {
         "q_deg": 98,
         "alpha_deg": 83.032,
         "foot_x_mm": -186.1,
-        "com_x_mm": -10.5,
-        "servo_torque_nm": 0.123
+        "com_x_mm": -9.5,
+        "servo_torque_nm": 0.109
       },
       {
         "q_deg": 99,
         "alpha_deg": 83.844,
         "foot_x_mm": -185.7,
-        "com_x_mm": -9.3,
-        "servo_torque_nm": 0.109
+        "com_x_mm": -8.2,
+        "servo_torque_nm": 0.096
       },
       {
         "q_deg": 100,
         "alpha_deg": 84.656,
         "foot_x_mm": -185.3,
-        "com_x_mm": -8.0,
-        "servo_torque_nm": 0.094
+        "com_x_mm": -7.0,
+        "servo_torque_nm": 0.081
       },
       {
         "q_deg": 101,
         "alpha_deg": 85.469,
         "foot_x_mm": -184.9,
-        "com_x_mm": -6.7,
-        "servo_torque_nm": 0.079
+        "com_x_mm": -5.8,
+        "servo_torque_nm": 0.067
       },
       {
         "q_deg": 102,
         "alpha_deg": 86.283,
         "foot_x_mm": -184.5,
-        "com_x_mm": -5.5,
-        "servo_torque_nm": 0.065
+        "com_x_mm": -4.6,
+        "servo_torque_nm": 0.053
       },
       {
         "q_deg": 103,
         "alpha_deg": 87.098,
         "foot_x_mm": -184.0,
-        "com_x_mm": -4.2,
-        "servo_torque_nm": 0.05
+        "com_x_mm": -3.4,
+        "servo_torque_nm": 0.039
       },
       {
         "q_deg": 104,
         "alpha_deg": 87.914,
         "foot_x_mm": -183.6,
-        "com_x_mm": -2.9,
-        "servo_torque_nm": 0.035
+        "com_x_mm": -2.1,
+        "servo_torque_nm": 0.025
       },
       {
         "q_deg": 105,
         "alpha_deg": 88.731,
         "foot_x_mm": -183.1,
-        "com_x_mm": -1.7,
-        "servo_torque_nm": 0.02
+        "com_x_mm": -0.9,
+        "servo_torque_nm": 0.01
       },
       {
         "q_deg": 106,
         "alpha_deg": 89.549,
         "foot_x_mm": -182.6,
-        "com_x_mm": -0.4,
-        "servo_torque_nm": 0.005
+        "com_x_mm": 0.3,
+        "servo_torque_nm": -0.004
       }
     ],
-    "guard": {
+    "case": {
       "centre_m": [
-        0.05915000000000001,
+        0.022675,
         0.0,
-        0.35285
+        0.2646
       ],
-      "radius_m": 0.005,
-      "width_m": 0.0695
-    },
-    "guard_noses": {
-      "centres_m": [
-        [
-          0.063,
-          0.04129981132209809,
-          0.2575
-        ],
-        [
-          0.063,
-          -0.04129981132209809,
-          0.2575
-        ]
+      "half_m": [
+        0.006675,
+        0.037950000000000005,
+        0.07644999999999999
       ],
-      "radius_m": 0.006
-    },
-    "guard_rear": {
-      "centre_m": [
-        -0.029,
-        0.0,
-        0.35285
-      ],
-      "radius_m": 0.005,
-      "width_m": 0.0695
+      "lip_m": 0.0012,
+      "note": "phone case envelope (box in the neck_tilt frame, portrait); the lip keeps the glass off the floor"
     },
     "bumper": {
       "centre_m": [
@@ -1302,25 +1289,25 @@
     },
     "phone_link": {
       "xyz_m": [
-        0.019325,
+        0.024325,
         0.0,
-        0.2575
+        0.2655
       ],
       "note": "phone geometric centre at the neutral neck pose, screen faces +x"
     },
     "phone_rear_camera": {
       "xyz_m": [
-        0.0139,
+        0.0189,
         0.02655,
-        0.32165
+        0.32965
       ],
       "note": "iPhone 13 rear wide camera (approx +-3 mm); looks along -x when screen faces +x"
     },
     "phone_front_camera": {
       "xyz_m": [
-        0.023149999999999997,
+        0.028149999999999998,
         -0.008,
-        0.32535000000000003
+        0.33335000000000004
       ],
       "note": "TrueDepth front camera, looks along +x"
     }
@@ -1394,28 +1381,28 @@
         180,
         270
       ],
-      "note": "manual: roll knob + 4 detents; 0 = portrait, 90 = landscape (clamp knob up)"
+      "note": "manual: bayonet, 4 locked positions; 0 = portrait, 90 = landscape"
     },
     "pan_moving": {
-      "mass_kg": 0.32627306468300876,
+      "mass_kg": 0.3077108649375947,
       "com_in_pan_frame_m": [
-        0.01775581124136441,
-        -0.0006088625500635648,
-        0.0900531511961289
+        0.02179790217353268,
+        0.000543274733922517,
+        0.08673183738476846
       ],
-      "com_radius_m": 0.01776624739340958
+      "com_radius_m": 0.021804671210624096
     },
     "tilt_moving": {
-      "mass_kg": 0.2708935619869917,
+      "mass_kg": 0.2523313622415777,
       "com_in_tilt_frame_m": [
-        0.02323620870673246,
-        -0.0015814458182758528,
-        0.008996295340676969
+        0.028568576104020735,
+        -0.0002479933599703646,
+        0.005603930990659084
       ],
-      "com_radius_m": 0.024916956574178868,
-      "gravity_torque_nm": 0.0662159610096967,
-      "share_of_stall_4v8": 0.3751193833305671,
-      "share_of_stall_6v": 0.30691585908864577
+      "com_radius_m": 0.02911301398274136,
+      "gravity_torque_nm": 0.07206550074155987,
+      "share_of_stall_4v8": 0.4082575527918973,
+      "share_of_stall_6v": 0.33402890682973413
     },
     "links": {
       "base_only": {
@@ -1451,35 +1438,39 @@
         }
       },
       "neck_tilt": {
-        "mass_kg": 0.2708935619869917,
+        "mass_kg": 0.25233136224157765,
         "com_m": [
-          0.02323620870673246,
-          -0.001581445818275853,
-          0.008996295340676965
+          0.028568576104020728,
+          -0.0002479933599703648,
+          0.00560393099065908
         ],
         "inertia_kg_m2": {
-          "ixx": 0.0006460655329183091,
-          "iyy": 0.0005594583468049853,
-          "izz": 0.0002027158841060654,
-          "ixy": -2.8407653933107037e-06,
-          "ixz": 6.814786221156282e-06,
-          "iyz": 5.11496342160174e-06
+          "ixx": 0.0005529748391682403,
+          "iyy": 0.0004568352601215462,
+          "izz": 0.00012052960365041076,
+          "ixy": -3.1289489834785814e-07,
+          "ixz": -3.3905122757455056e-06,
+          "iyz": 3.4258033958247344e-06
         }
       }
     },
-    "clamp": {
-      "width_range_mm": [
-        58.0,
-        92.0
+    "case": {
+      "phone": "146.7x71.5x7.65 mm",
+      "outer_mm": [
+        13.35,
+        75.9,
+        152.9
       ],
-      "max_thickness_mm": 12.5,
-      "jaw_opening_mm": 77.6,
-      "phone_centre_offset_mm": 0.0,
+      "wall_mm": 2.2,
+      "back_mm": 4.5,
+      "lip_mm": 1.2,
       "orientation": "portrait",
-      "screw": "M4 x 70 + knob",
-      "roll_bolt": "M5 x 25 + knob"
+      "mount": "bayonet puck, 4 locked positions (portrait / landscape), lifts off with the phone",
+      "knobs": "2 x knurled aluminium knobs on M2 x 35 screws in the bottom face",
+      "tilt_axis_to_case_back_mm": 23.0,
+      "mass_g": 66.2
     },
-    "max_phone_length_at_full_tilt_down_mm": 157.9
+    "max_case_drop_below_tilt_axis_at_full_tilt_down_mm": 79.8
   },
   "drive": {
     "type": "stepper",
@@ -1489,8 +1480,8 @@
     "driver": "A4988 / MP6500 / DRV8825",
     "battery": "3S Li-ion 11.1 V",
     "wheel_torque_total_nm": 0.8,
-    "body_m_g_l_nm": 1.2886803603957724,
-    "max_static_lean_deg": 38.37385418875593
+    "body_m_g_l_nm": 1.2317553104667145,
+    "max_static_lean_deg": 40.502380709457356
   },
   "parts_g": {
     "chassis": 44.67,
@@ -1534,16 +1525,12 @@
     "tilt_servo_spline": 0.8,
     "tilt_idler_screw": 4.5,
     "pan_horn": 0.5,
-    "tilt_block": 13.56,
+    "tilt_block": 11.64,
     "tilt_horn": 0.5,
-    "roll_knob": 8.0,
-    "clamp_body": 22.11,
-    "clamp_jaw": 12.55,
-    "clamp_screw": 11.0,
-    "clamp_pads": 2.08,
-    "clamp_noses": 1.67,
-    "phone_guard": 18.45,
-    "phone_guard_pad": 6.96,
+    "case_mount": 5.17,
+    "case_shell": 47.94,
+    "case_endcap": 10.08,
+    "case_knobs": 3.0,
     "iphone13": 168.0,
     "iphone13_screen": 4.0,
     "iphone13_cam_bump": 2.0,

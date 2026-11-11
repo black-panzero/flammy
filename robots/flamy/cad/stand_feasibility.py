@@ -18,7 +18,8 @@ servo torque 85-105 %, stepper torque 0.3-0.45 N m, control latency 0-10 ms, pus
              toward upright, LQR takes over at pitch > -10 deg, stand stows -> balancing 4 s
   restdown   balancing -> stand to the near-upright contact angle -> wheels off, body settles on the foot ->
              servo lowers to alpha 45 / 20 at 40 deg/s -> resting
-  fwdfall    balancing, shoved forward -> wheels off at 40 deg -> lands on the TPU nose bar (phone clearance)
+  fwdfall    balancing, shoved forward -> wheels off at 40 deg -> lands on the TPU nose bar; ok = the phone case
+             never touched the floor, else its touchdown speed / drop-height equivalent and whether it landed screen down
   fwdgetup   face-down on the nose (~45 deg) -> wheel thrust (bang-bang throw, swept over accel levels,
              with and without a back-swing pump) -> LQR at pitch < 15 deg
 Prints a table and writes cad/build/stand_feasibility.json (scratch, git-ignored build dir).
@@ -133,6 +134,16 @@ class Plant:
                 g = c.geom2 if c.geom1 == floor else c.geom1
                 out.add(self.m.geom(g).name)
         return out
+
+    def case_hit(self):
+        """(speed m/s, screen-down) of the phone case at the instant it touches the floor, else None."""
+        if "col_case" not in self.contacts():
+            return None
+        g = self.m.geom("col_case").id
+        v = np.zeros(6)
+        mujoco.mj_objectVelocity(self.m, self.d, mujoco.mjtObj.mjOBJ_GEOM, g, v, 0)
+        R = self.d.geom_xmat[g].reshape(3, 3)
+        return float(np.linalg.norm(v[3:])), bool(R[2, 0] < -0.5)
 
     def phone_clearance(self):
         """Lowest point of the phone collision box above the floor (m)."""
@@ -326,11 +337,18 @@ def sc_fwdfall(rng, push_lo, push_hi, wheel_catch=False):
     rate = math.degrees(abs(p.pitch_rate()))
     min_phone = 1.0
     recovered = False
+    hit = [None]
+
+    def note_hit():
+        h = p.case_hit() if hit[0] is None else None
+        if h:
+            hit[0] = h
     if wheel_catch:
         t0 = p.t
         while p.t - t0 < 1.0 and math.degrees(p.pitch()) > 15.0:
             p.step(10.0)
             min_phone = min(min_phone, p.phone_clearance())
+            note_hit()
         if math.degrees(p.pitch()) <= 15.0:
             p.z_w = 0.0
             recovered = run_balance(p, rng, 3.0)
@@ -339,12 +357,19 @@ def sc_fwdfall(rng, push_lo, push_hi, wheel_catch=False):
         for _ in range(int(2.0 / DT)):
             p.step()
             min_phone = min(min_phone, p.phone_clearance())
+            note_hit()
     c = p.contacts()
     psi = math.degrees(p.pitch())
     on_nose = "col_bumper" in c and c <= {"left_tire", "right_tire", "col_bumper"}
-    ok = min_phone > 0.0                                # phone (box incl. 3 mm case margin) never touched the floor
+    # The phone sits in a case (col_case) whose lip keeps the glass off the floor: the head may land on the case.
+    # ok = the case never touched the floor; otherwise case_hit_mps = its speed at touchdown (a phone-drop
+    # equivalent: h = v^2 / 2g) and screen_down = it landed on the lip side.  min_phone_mm is the bare phone box
+    # (negative values while the case sinks into MuJoCo's soft contact on a hard hit).
+    v_hit, screen_down = hit[0] if hit[0] else (0.0, False)
+    ok = hit[0] is None
     return dict(ok=ok, recovered=float(recovered), on_nose=float(on_nose), rest_deg=psi, rate_detect_dps=rate,
-                min_phone_mm=1000 * min_phone, contacts=sorted(c))
+                min_phone_mm=1000 * min_phone, case_hit_mps=v_hit, drop_equiv_cm=100 * v_hit ** 2 / (2 * 9.81),
+                screen_down=float(screen_down), contacts=sorted(c))
 
 
 def fwd_getup_try(rng, a_throw, pump, cfg_rng, start=-48.5):
@@ -421,7 +446,7 @@ def main():
                 out[f"fwdfall_{tag}_{wc}"] = summarize(
                     f"(d) fwd fall {tag}, {'wheel catch' if wc else 'motors off'}",
                     [sc_fwdfall(rng, lo, hi, wc) for _ in range(n)],
-                    ["recovered", "on_nose", "rest_deg", "rate_detect_dps", "min_phone_mm"])
+                    ["recovered", "on_nose", "rest_deg", "case_hit_mps", "drop_equiv_cm", "screen_down"])
     if only in (None, "fwdgetup"):
         rows = sc_fwdgetup(rng, max(2, n // 2))
         print("  (d) get-up from face-down with wheel thrust only (a_throw = wheel accel command until pitch < 15 deg):")
