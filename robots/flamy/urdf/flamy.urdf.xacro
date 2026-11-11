@@ -54,10 +54,6 @@
       <origin xyz="0 0 0.105" rpy="0 0 0"/>
       <geometry><box size="0.076 0.118 0.13"/></geometry>
     </collision>
-    <collision name="phone">
-      <origin xyz="${phone_xyz}" rpy="0 0 0"/>
-      <geometry><box size="0.0137 0.0775 0.1467"/></geometry>
-    </collision>
     <collision name="bumper">
       <origin xyz="${bumper_xyz}" rpy="${pi/2} 0 0"/>
       <geometry><cylinder radius="${bumper_r}" length="${bumper_w}"/></geometry>
@@ -132,10 +128,55 @@
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 
+  <!-- the head: neck_pan (turntable, mast, fork) turns about z; neck_tilt (tilt block, clamp, phone, guard) nods
+       about -y, + = look up. MG90S servos. 0 / 0 = facing forward, screen vertical. -->
+  <link name="neck_pan">
+    <inertial>
+      <origin xyz="${neck_pan_com}" rpy="0 0 0"/>
+      <mass value="${neck_pan_mass}"/>
+      <xacro:neck_pan_inertia/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="${mesh_prefix}/neck_pan.stl" scale="1 1 1"/></geometry>
+      <material name="warm_grey"/>
+    </visual>
+  </link>
+  <joint name="neck_pan_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="neck_pan"/>
+    <origin xyz="${neck_pan_xyz}" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="${neck_pan_min}" upper="${neck_pan_max}" effort="${neck_effort}" velocity="${neck_velocity}"/>
+  </joint>
+  <link name="neck_tilt">
+    <inertial>
+      <origin xyz="${neck_tilt_com}" rpy="0 0 0"/>
+      <mass value="${neck_tilt_mass}"/>
+      <xacro:neck_tilt_inertia/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="${mesh_prefix}/neck_tilt.stl" scale="1 1 1"/></geometry>
+      <material name="ember"/>
+    </visual>
+    <collision name="phone">
+      <origin xyz="${phone_xyz}" rpy="0 0 0"/>
+      <geometry><box size="0.0137 0.0775 0.1467"/></geometry>
+    </collision>
+  </link>
+  <joint name="neck_tilt_joint" type="revolute">
+    <parent link="neck_pan"/>
+    <child link="neck_tilt"/>
+    <origin xyz="${neck_tilt_xyz}" rpy="0 0 0"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="${neck_tilt_min}" upper="${neck_tilt_max}" effort="${neck_effort}" velocity="${neck_velocity}"/>
+  </joint>
+
   <!-- phone geometric centre; yaw pi when the phone is flipped in the cradle -->
   <link name="phone_link"/>
   <joint name="phone_joint" type="fixed">
-    <parent link="base_link"/>
+    <parent link="neck_tilt"/>
     <child link="phone_link"/>
     <xacro:if value="$(arg screen_forward)"><origin xyz="${phone_xyz}" rpy="0 0 0"/></xacro:if>
     <xacro:unless value="$(arg screen_forward)"><origin xyz="${phone_xyz}" rpy="0 0 ${pi}"/></xacro:unless>

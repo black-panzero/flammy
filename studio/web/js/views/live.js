@@ -12,6 +12,7 @@ import { joystick } from '../components/joystick.js';
 import { PRESETS, setPreset, setJoy, presetFor } from '../drive.js';
 import { human } from './common.js';
 import { imuTile, driveBars, recoveryPanel } from '../components/recovery.js';
+import { headPad } from '../components/head_pad.js';
 import { imu } from '../model.js';
 
 const GAITS = [['tripod', 'Tripod'], ['ripple', 'Ripple'], ['wave', 'Wave']];
@@ -206,15 +207,30 @@ export function liveView(ws) {
   const rec = recoveryPanel();
   const recPanel = h('div.card-body.rec-body.scroll-y', rec.el);
   const telePanel = h('div.card-body.rec-tele');
+  // head (robots whose parameter table has the neck: Flamy 1 and 2) is a third tab of the same card. The server's
+  // schema can arrive after this view is built, so the tab is created hidden and filled when the neck shows up.
+  let head = null;
+  const headPanel = h('div.card-body.rec-head', { hidden: true });
   const recSeg = h('div.seg.inst-seg', { role: 'tablist', 'aria-label': 'Side panel' },
-    [['rec', 'Stand & skills'], ['tele', 'Telemetry']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setSide(k) }, l)));
+    [['rec', 'Stand & skills'], ['head', 'Head'], ['tele', 'Telemetry']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setSide(k) }, l)));
+  const headTab = recSeg.querySelector('[data-k="head"]');
+  headTab.hidden = true;
+  const ensureHead = () => {
+    if (head) return;
+    head = headPad(ws);
+    if (!head) return;
+    headPanel.append(head.el);
+    headTab.hidden = false;
+  };
+  ws.on('descRev', ensureHead); ws.on('robotInfo', ensureHead);
   const recRx = h('span.sub.num');
-  const recCard = h('section.card.recovery-card', { 'aria-label': 'Stand, skills and telemetry' }, h('div.card-head', recSeg, recRx), recPanel, telePanel);
+  const recCard = h('section.card.recovery-card', { 'aria-label': 'Stand, skills, head and telemetry' }, h('div.card-head', recSeg, recRx), recPanel, headPanel, telePanel);
   function setSide(k) {
     recSeg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
-    recPanel.hidden = k !== 'rec'; telePanel.hidden = k !== 'tele';
+    recPanel.hidden = k !== 'rec'; headPanel.hidden = k !== 'head'; telePanel.hidden = k !== 'tele';
   }
   setSide('rec');
+  ensureHead();
 
   let lastV = -1;
   onFrame(() => {
@@ -278,5 +294,5 @@ export function liveView(ws) {
     renderMode();
   }, { now: true });
 
-  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); } };
+  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); head?.destroy(); } };
 }

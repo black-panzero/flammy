@@ -39,6 +39,10 @@ export const PARAMS = [
   [32, 'front_stand_enable', 1, 0, 1, '', 'stand', 'Front stand fitted', 1],
   [33, 'front_rest_deg', 50, 30, 60, '°', 'stand', 'Front rest angle (from ground)', 1],
   [34, 'front_stand_trim_deg', 0, -20, 20, '°', 'stand', 'Front stand trim', 0.1],
+  // neck: the phone head (PROTOCOL.md params 35-37). Targets, not tunings: the Live page's Head tab sets them
+  [35, 'neck_pan_deg', 0, -90, 90, '°', 'neck', 'Head pan (+ left)', 1],
+  [36, 'neck_tilt_deg', 0, -30, 60, '°', 'neck', 'Head tilt (+ up)', 1],
+  [37, 'neck_speed_dps', 180, 10, 600, '°/s', 'neck', 'Head speed', 5],
 ].map(([id, name, def, min, max, unit, group, label, step]) => ({ id, name, default: def, min, max, unit, group, label, step }));
 
 export const PARAM_BY_NAME = Object.fromEntries(PARAMS.map(p => [p.name, p]));
@@ -52,6 +56,7 @@ export const GROUPS = [
   { id: 'hardware', name: 'Hardware', note: 'Geometry and drive configuration.' },
   { id: 'filters', name: 'Filters', note: 'IMU fusion and telemetry.' },
   { id: 'stand', name: 'Stand & get-up', note: 'Rear kickstand servo: catches falls, holds the rest angle, pushes Flamy back up.' },
+  { id: 'neck', name: 'Neck', note: 'Phone head: pan and tilt targets and how fast the servos move. The head goes straight while the robot is down.' },
 ];
 
 export const STATES = ['boot', 'idle', 'armed_wait', 'balancing', 'fallen', 'estop', 'wheels_test', 'calibrating', 'active', 'getting_up', 'resting', 'lowering'];

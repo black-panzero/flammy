@@ -782,7 +782,18 @@ class FlamySim:
         self._ipos0 = m.body_ipos[self._bid].copy()
         self._I0 = self._full_inertia(m.body_inertia[self._bid], m.body_iquat[self._bid])
         names = [m.site(i).name for i in range(m.nsite)]
-        self._phone_pos = m.site_pos[m.site("phone").id].copy() if "phone" in names else np.array([0.004, 0, 0.26])
+        self._phone_pos = np.array([0.004, 0, 0.26])
+        if "phone" in names:       # in the base_link frame (the phone rides the neck_tilt body when the model has a neck)
+            d0 = mujoco.MjData(m)
+            mujoco.mj_forward(m, d0)
+            Rb = d0.xmat[self._bid].reshape(3, 3)
+            self._phone_pos = Rb.T @ (d0.site_xpos[m.site("phone").id] - d0.xpos[self._bid])
+        # a shove acts at the CoM of the whole upper body (base + head), as it did when the head was part of base_link
+        self._push_point = self._upper_body_com()
+        # neck (phone head): two position servos that follow self.neck_deg (the slewed params 35-36)
+        self.has_neck = "neck_pan_servo" in anames and "neck_tilt_servo" in anames
+        if self.has_neck:
+            self._npa, self._nta = m.actuator("neck_pan_servo").id, m.actuator("neck_tilt_servo").id
         self.phone_mass_g = NOMINAL_PHONE_G
         self.viewer = None
         if realtime_render:
@@ -880,6 +891,17 @@ class FlamySim:
 
     def _cfg(self) -> dict:
         return {name: self.params[pid] for name, pid in P.PARAM_IDS.items()}
+
+    def _upper_body_com(self):
+        """CoM of base_link plus the head bodies (neck_pan, neck_tilt) at the home pose, in the base_link frame."""
+        m = self.m
+        d0 = mujoco.MjData(m)
+        mujoco.mj_forward(m, d0)
+        ids = [self._bid] + [m.body(n).id for n in ("neck_pan", "neck_tilt")
+                             if n in [m.body(i).name for i in range(m.nbody)]]
+        M = sum(float(m.body_mass[i]) for i in ids)
+        c = sum(float(m.body_mass[i]) * d0.xipos[i] for i in ids) / M
+        return d0.xmat[self._bid].reshape(3, 3).T @ (c - d0.xpos[self._bid])
 
     @staticmethod
     def _full_inertia(diag, quat):
@@ -1148,6 +1170,8 @@ class FlamySim:
         while self._lat and self._lat[0][0] <= self.time + 1e-9:
             self._gen_target = self._lat.popleft()[1]
         self._wheel_motors(h)
+        if self.has_neck:
+            d.ctrl[self._npa], d.ctrl[self._nta] = math.radians(self.neck_deg[0]), math.radians(self.neck_deg[1])
         if self.has_stand:   # hobby servo: tracks (command + horn trim) at its own speed
             tgt = clampf(self.stand_cmd + self.p("stand_trim_deg"), 0.0, self._stand_max)
             self._servo_pos = approach(self._servo_pos, tgt, self.sim_cfg["servo_speed_dps"] * h)
@@ -1162,7 +1186,9 @@ class FlamySim:
             R = d.xmat[self._bid].reshape(3, 3)
             fwd = np.array([R[0, 0], R[1, 0], 0.0])
             fwd /= np.linalg.norm(fwd) + 1e-9
-            d.xfrc_applied[self._bid, :3] = self._push_f * fwd
+            F = self._push_f * fwd
+            d.xfrc_applied[self._bid, :3] = F
+            d.xfrc_applied[self._bid, 3:] = np.cross(d.xpos[self._bid] + R @ self._push_point - d.xipos[self._bid], F)
         if self._held:
             d.qpos[:7] = self._hold_pose
             d.qvel[:6] = 0

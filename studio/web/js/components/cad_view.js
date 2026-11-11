@@ -378,6 +378,18 @@ export function cadView(ws) {
     }
     const J = live ? tele.joints : null, byName = {};
     if (J?.names) J.names.forEach((n, i) => { byName[n] = J.angles_rad?.[i]; });
+    // The head is not in JOINTS: the neck servos have no feedback, so the pose shown is the commanded one (params
+    // neck_pan_deg / neck_tilt_deg slewed at neck_speed_dps), straight while the robot is down, like the firmware.
+    if (live && S.joints.has('neck_pan_joint')) {
+      const ps = store.get('params') || {}, st = store.get('robot')?.state_name;
+      const tuck = st === 'fallen' || st === 'estop' || st === 'getting_up' || st === 'lowering';
+      const rate = (tuck ? 600 : (Number(ps.neck_speed_dps) || 180)) * D2R * Math.min(dt, 0.1);
+      const N = (S.neck ||= { pan: 0, tilt: 0 });
+      const toward = (v, t) => (Math.abs(t - v) <= rate ? t : v + Math.sign(t - v) * rate);
+      N.pan = toward(N.pan, tuck ? 0 : (Number(ps.neck_pan_deg) || 0) * D2R);
+      N.tilt = toward(N.tilt, tuck ? 0 : (Number(ps.neck_tilt_deg) || 0) * D2R);
+      byName.neck_pan_joint = N.pan; byName.neck_tilt_joint = N.tilt;
+    }
     let moving = false, poseChanged = false;
     for (const q of S.joints.values()) {
       if (q.j.type === 'fixed' || q.j.mimic) continue;

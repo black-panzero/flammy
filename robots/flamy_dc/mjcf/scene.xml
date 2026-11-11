@@ -44,6 +44,6 @@
   </sensor>
   <keyframe>
     <!-- Flamy standing upright at the origin (stand stowed), door ajar 0.4 rad -->
-    <key name="home" qpos="0 0 0.033 1 0 0 0 0 0 0 0.4"/>
+    <key name="home" qpos="0 0 0.033 1 0 0 0 0 0 0 0 0 0.4"/>
   </keyframe>
 </mujoco>

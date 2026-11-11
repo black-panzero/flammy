@@ -27,7 +27,7 @@ OK = [("pan_servo_spline", "pan_horn"), ("tilt_servo_spline", "tilt_horn"), ("ti
       ("battery", "battery"), ("power_switch", "switch_housing"), ("imu", "imu"), ("wiring_harness", ""),
       ("fasteners_misc", ""), ("stand_servo_lead", ""), ("neck_servo_leads", ""), ("standoff", "deck"), ("standoff", "chassis"),
       ("left_wheel_shaft", "chassis"), ("right_wheel_shaft", "chassis"), ("left_wheel_hub", "chassis"), ("right_wheel_hub", "chassis"),
-      ("tilt_horn", "tilt_block"), ("pan_horn", "pan_turntable")]
+      ("tilt_horn", "tilt_block"), ("pan_horn", "pan_turntable"), ("clamp_noses", "clamp_body"), ("clamp_noses", "clamp_jaw")]
 
 
 def ok(a, b):

@@ -14,7 +14,7 @@ FLAMY_DOC=robots/flamy_dc/cad/Flamy_TT.FCStd freecadcmd robots/flamy/cad/check_i
 
 ![front](../cad/renders/flamy_dc_front34.png)
 
-CAD result: **955 g** with an iPhone 13, centre of mass 95 mm above the axle and 0.5 mm behind it, 314 mm
+CAD result: **961 g** with an iPhone 13, centre of mass 95 mm above the axle and 0.5 mm behind it, 314 mm
 tall to the top of the phone, wheels 66 mm on a 155.5 mm track.
 
 ## Layout

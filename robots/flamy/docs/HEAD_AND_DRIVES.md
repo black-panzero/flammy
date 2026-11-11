@@ -37,6 +37,10 @@ From the top deck up:
 6. **Guard**: a spine on the tilt block, over the phone's top, to a TPU-sleeved bar 36 mm ahead of
    the screen, and a second bar 22 mm behind the tilt axis for backward tumbles. It pans and tilts
    with the phone.
+7. **Jaw noses**: a prong on each clamp jaw with a TPU cap 40 mm ahead of the screen, level with the
+   tilt axis. In a forward tumble the guard bar lands first and pushes the head back on its tilt
+   servo (no hobby servo holds that); the noses then land too and the head settles on bar and noses
+   with the screen clear of the floor.
 
 ### Fitting a phone
 
@@ -57,9 +61,9 @@ From the top deck up:
 | Tilt (up/down) | −30° … +60° | MG90S on the fork | + = look up |
 | Roll | 0 / 90 / 180 / 270° | by hand | portrait / landscape |
 
-The tilt axis passes 24 mm behind the centre of mass of everything that tilts (264 g with an
-iPhone 13), which loads the tilt servo with **0.063 N·m — 36 % of the MG90S stall torque at 4.8 V,
-29 % at 6 V** — at any tilt angle and in either orientation. A 240 g phone raises that to about
+The tilt axis passes 25 mm behind the centre of mass of everything that tilts (271 g with an
+iPhone 13), which loads the tilt servo with **0.066 N·m — 38 % of the MG90S stall torque at 4.8 V,
+31 % at 6 V** — at any tilt angle and in either orientation. A 240 g phone raises that to about
 45 % at 4.8 V; run the neck servos from the 6 V servo regulator.
 
 Portrait phones up to **158 mm** long clear the mast at full tilt-down. Longer phones: stop the
@@ -87,9 +91,9 @@ tilt at −20° or use landscape.
 | `pan_turntable` | PETG | 19 g | top face down |
 | `neck_mast` | PETG | 19 g | on its back (rear face down), 3 perimeters |
 | `tilt_block` | PETG | 14 g | roll seat up, 4 perimeters |
-| `clamp_body`, `clamp_jaw` | PETG ember | 20 + 10 g | rear face down, 4 perimeters, 60 % infill |
+| `clamp_body`, `clamp_jaw` (each with a nose prong) | PETG ember | 22 + 12 g | rear face down, 4 perimeters, 60 % infill |
 | `phone_guard` | PETG ember | 18 g | on its side |
-| `phone_guard_pad` (4 sleeves), `clamp_pads` | TPU 95A | 7 + 2 g | |
+| `phone_guard_pad` (4 sleeves), `clamp_noses` (2 caps), `clamp_pads` | TPU 95A | 7 + 2 + 2 g | |
 
 ## 2. The TT model = Flamy 1
 
@@ -115,13 +119,24 @@ mounted the other way round: build with `-DNECK_PAN_SIGN=-1.0f` / `-DNECK_TILT_S
 While the robot is fallen, e-stopped, getting up or lowering itself the head goes straight at full
 speed, so the guard bars are where the fall simulations had them.
 
-## 3b. Not done yet
+## 3b. Studio and simulator
 
-- **Simulation:** the head is rigid at its neutral pose inside `base_link`; the sim only tracks the
-  commanded angles. Joint frames, limits and moving masses are in `mass_properties.json` under `neck`.
-- **Studio has no dedicated head control** (a pad or "look at" action); the Tune page sliders are it.
-- **Tumble protection** was simulated with the head straight. A fall while the servos are still
-  turning the head back is not covered, and the guard hangs on the tilt servo's gears.
+- **Live page → Head tab** (beside Stand & skills): a pad where the dot is the target. Left on the pad
+  = the head looks left, up = up. Keys with the pad focused: J L pan, I K tilt, 0 centres. Slow /
+  Normal / Fast set `neck_speed_dps`.
+- **3D view**: the head follows the commanded angles (the servos have no feedback, so the commanded
+  pose is all the firmware knows too).
+- **Simulator**: the head is two jointed bodies (`neck_pan_joint`, `neck_tilt_joint`) with MG90S-class
+  position servos (0.216 N·m limit), so head motion disturbs the balance and a fall can push the
+  head back, as on the robot. Both Flamies keep balancing while the head swings limit to limit at
+  400 °/s (body pitch stays within 8°).
+- **URDF**: `neck_pan` and `neck_tilt` links with their own meshes and inertias; `phone_link` hangs
+  off `neck_tilt`. The `JOINTS` telemetry message is unchanged (kickstand only).
+
+## 3c. Not done yet
+
+- **Tumbles with the head turned** were not simulated: the firmware straightens the head when it
+  detects a fall, and the fall tests start with it straight.
 - **Bumper and guard were tuned on Flamy 2**; Flamy 1 was then checked with the same positions
   (`robots/flamy_dc/docs/BRINGUP.md`).
 

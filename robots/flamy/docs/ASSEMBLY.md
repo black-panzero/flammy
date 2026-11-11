@@ -31,7 +31,7 @@ Frame used everywhere: origin at the **axle centre**, x forward (screen side), y
 | +54 … +66 mm, 72 mm ahead of the chassis | **front bumper**: PETG struts on the motor plates, TPU nose bar at x 110, z 60 | a slow forward topple stops on nose + tires at 47°, phone 145 mm off the floor (the old nose at x 90, z 40 let the heavier head roll over it) |
 | 353 mm | **phone guard**: spine on the tilt block, front bar 36 mm ahead of the screen and 22 mm above the phone, rear bar behind the tilt axis | a shoved forward tumble ends on nose + guard at 80° with the phone 20–30 mm off the floor |
 
-CAD result: **1576 g** total with an iPhone 13, body CoM **87 mm** above the axle and 0.2 mm ahead of it
+CAD result: **1583 g** total with an iPhone 13, body CoM **87 mm** above the axle and 0.2 mm ahead of it
 with the neck at −7 mm and the leg stowed, pitch inertia about the axle 0.0285 kg·m² (body + stowed
 leg), equivalent pendulum length 220 mm. The battery sits 5 mm behind centre (`bat_x`) to balance the
 phone, which now rides 19 mm ahead of the axle.
@@ -154,7 +154,7 @@ Assembly:
    floor; pushing the body down by hand on a deployed stand must not skip gear teeth.
 
 Feasibility in MuJoCo (`python3 robots/flamy/cad/stand_feasibility.py --n 8`, randomized friction / mass /
-CoM / servo and stepper torque / latency), re-run with the 2-DOF head (neck rigid at its neutral pose):
+CoM / servo and stepper torque / latency), re-run with the 2-DOF head jointed and servo-held at its neutral pose:
 
 | scenario | result |
 |---|---|
@@ -162,7 +162,7 @@ CoM / servo and stepper torque / latency), re-run with the 2-DOF head (neck rigi
 | get-up from resting at 2.5 / 20 / 45 / 60° | 32 / 32 |
 | controlled rest-down | 24 / 24 |
 | slow forward topple | 16 / 16, stops on the nose at 47°, phone 145 mm up |
-| forward shove 15–30 N | 16 / 16, ends on nose + guard at 80°, phone 20–30 mm up |
+| forward shove 15–30 N | 16 / 16, ends on nose + guard bar + jaw noses at about 79°, phone 21–34 mm up (head free to tilt in the model) |
 | get-up from face-down by wheel thrust | 25–75 % depending on the throw: **not reliable**, expect to lift it by hand |
 
 Margins are thinner than with the lighter fixed cradle: an intermediate build whose CoM sat 0.7 mm

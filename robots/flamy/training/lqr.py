@@ -51,7 +51,9 @@ def set_phone(m, delta_g):
         return
     b = m.body("base_link").id
     dm = delta_g / 1000.0
-    pp = m.site_pos[m.site("phone").id].copy()
+    d0 = mujoco.MjData(m)            # phone site in the base_link frame (it rides the neck_tilt body)
+    mujoco.mj_forward(m, d0)
+    pp = d0.xmat[b].reshape(3, 3).T @ (d0.site_xpos[m.site("phone").id] - d0.xpos[b])
     m0, c0 = float(m.body_mass[b]), m.body_ipos[b].copy()
     R = np.zeros(9); mujoco.mju_quat2Mat(R, m.body_iquat[b]); R = R.reshape(3, 3)
     I0 = R @ np.diag(m.body_inertia[b]) @ R.T

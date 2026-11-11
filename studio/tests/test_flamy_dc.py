@@ -113,6 +113,34 @@ class NeckTest(unittest.TestCase):
                 sim.step(0.01)
             self.assertEqual(sim.neck_deg, [0.0, 0.0], rid)
 
+    def test_model_has_moving_neck(self):
+        """The head is two jointed bodies with servos in the sim model and two revolute joints in the URDF."""
+        import math
+        import xml.etree.ElementTree as ET
+        from perceptx_studio import protocol as P
+        for rid in ("flamy", "flamy_dc"):
+            sim = load_sim(rid, REPO_ROOT)()
+            self.assertTrue(sim.has_neck, rid)
+            sim.start_balancing(P.SRC_STUDIO)
+            sim.handle(P.PARAM_SET, P.param_set(35, -60.0), P.SRC_STUDIO)
+            sim.handle(P.PARAM_SET, P.param_set(36, 30.0), P.SRC_STUDIO)
+            for i in range(150):
+                if i % 10 == 0:
+                    sim.handle(P.HEARTBEAT, P.heartbeat(int(sim.time * 1000)), P.SRC_STUDIO)
+                sim.step(0.01)
+            q = [math.degrees(float(sim.d.qpos[sim.m.joint(n).qposadr[0]])) for n in ("neck_pan_joint", "neck_tilt_joint")]
+            self.assertAlmostEqual(q[0], -60.0, delta=1.5, msg=rid)
+            self.assertAlmostEqual(q[1], 30.0, delta=1.5, msg=rid)
+            self.assertEqual(sim.sup.state, 3, f"{rid} fell while the head moved")
+            self.assertEqual(len(sim.joints()), 1, "JOINTS still carries the stand only")
+            urdf = ET.parse(REPO_ROOT / "robots" / rid / "urdf" / f"{rid}.urdf").getroot()
+            joints = {j.get("name"): j for j in urdf.findall("joint")}
+            self.assertEqual(joints["neck_pan_joint"].get("type"), "revolute")
+            self.assertEqual(joints["neck_tilt_joint"].find("parent").get("link"), "neck_pan")
+            self.assertEqual(joints["phone_joint"].find("parent").get("link"), "neck_tilt")
+            for mesh in ("neck_pan.stl", "neck_tilt.stl"):
+                self.assertTrue((REPO_ROOT / "robots" / rid / "meshes" / mesh).is_file(), mesh)
+
 
 class FlamyDcSimTest(unittest.TestCase):
     def test_balances_without_encoders_and_with_its_own_gains(self):

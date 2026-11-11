@@ -40,9 +40,9 @@
   </material>
   <link name="base_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="0.00106727 -5.85888e-05 0.0880787"/>
-      <mass value="1.43437"/>
-      <inertia ixx="0.0177371" ixy="8.07305e-06" ixz="-0.000660212" iyy="0.0168563" iyz="7.20578e-06" izz="0.00226461"/>
+      <origin rpy="0 0 0" xyz="-0.00131556 0.000107081 0.0385315"/>
+      <mass value="1.10854"/>
+      <inertia ixx="0.00485461" ixy="4.81913e-07" ixz="-4.33659e-06" iyy="0.00397873" iyz="-4.20018e-05" izz="0.0019716"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -61,12 +61,6 @@
       <origin rpy="0 0 0" xyz="0 0 0.105"/>
       <geometry>
         <box size="0.076 0.118 0.13"/>
-      </geometry>
-    </collision>
-    <collision name="phone">
-      <origin rpy="0 0 0" xyz="0.019325 0 0.2575"/>
-      <geometry>
-        <box size="0.0137 0.0775 0.1467"/>
       </geometry>
     </collision>
     <collision name="bumper">
@@ -176,12 +170,62 @@
     <child link="imu_link"/>
     <origin rpy="0 0 0" xyz="0 0 0"/>
   </joint>
+  <!-- the head: neck_pan (turntable, mast, fork) turns about z; neck_tilt (tilt block, clamp, phone, guard) nods
+       about -y, + = look up. MG90S servos. 0 / 0 = facing forward, screen vertical. -->
+  <link name="neck_pan">
+    <inertial>
+      <origin rpy="0 0 0" xyz="-0.0107087 0.00374307 0.0457882"/>
+      <mass value="0.0613795"/>
+      <inertia ixx="0.000124212" ixy="-9.67428e-07" ixz="3.6264e-06" iyy="0.000122045" iyz="-1.01576e-05" izz="2.56851e-05"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://flamy_description/meshes/neck_pan.stl" scale="1 1 1"/>
+      </geometry>
+      <material name="warm_grey"/>
+    </visual>
+  </link>
+  <joint name="neck_pan_joint" type="revolute">
+    <parent link="base_link"/>
+    <child link="neck_pan"/>
+    <origin rpy="0 0 0" xyz="-0.007 0 0.1675"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="0.215746" lower="-1.5708" upper="1.5708" velocity="13.09"/>
+  </joint>
+  <link name="neck_tilt">
+    <inertial>
+      <origin rpy="0 0 0" xyz="0.0232362 -0.00158145 0.0089963"/>
+      <mass value="0.270894"/>
+      <inertia ixx="0.000646066" ixy="-2.84077e-06" ixz="6.81479e-06" iyy="0.000559458" iyz="5.11496e-06" izz="0.000202716"/>
+    </inertial>
+    <visual>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+      <geometry>
+        <mesh filename="package://flamy_description/meshes/neck_tilt.stl" scale="1 1 1"/>
+      </geometry>
+      <material name="ember"/>
+    </visual>
+    <collision name="phone">
+      <origin rpy="0 0 0" xyz="0.026325 0 0"/>
+      <geometry>
+        <box size="0.0137 0.0775 0.1467"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="neck_tilt_joint" type="revolute">
+    <parent link="neck_pan"/>
+    <child link="neck_tilt"/>
+    <origin rpy="0 0 0" xyz="0 0 0.09"/>
+    <axis xyz="0 -1 0"/>
+    <limit effort="0.215746" lower="-0.523599" upper="1.0472" velocity="13.09"/>
+  </joint>
   <!-- phone geometric centre; yaw pi when the phone is flipped in the cradle -->
   <link name="phone_link"/>
   <joint name="phone_joint" type="fixed">
-    <parent link="base_link"/>
+    <parent link="neck_tilt"/>
     <child link="phone_link"/>
-    <origin rpy="0 0 0" xyz="0.019325 0 0.2575"/>
+    <origin rpy="0 0 0" xyz="0.026325 0 0"/>
   </joint>
   <!-- iPhone 13 rear wide camera (approx. +-3 mm): x of the camera link points out of the lens (-x of phone) -->
   <link name="phone_camera_link"/>

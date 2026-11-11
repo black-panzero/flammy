@@ -21,7 +21,7 @@
    set `invert_left` / `invert_right`. If a wheel does not start at low speed raise `deadband_dc`
    (0.06 → 0.10–0.15 is typical for TT gearboxes).
 5. **First balance**, hand ready.
-6. **Neck**: on the Tune page, group Neck, move `neck_pan_deg` (±90) and `neck_tilt_deg` (−30 … +60). If a
+6. **Neck**: Live page → Head tab, drag the dot (or Tune page, group Neck: `neck_pan_deg` ±90, `neck_tilt_deg` −30 … +60). If a
    servo turns the wrong way, rebuild with `-DNECK_PAN_SIGN=-1.0f` or `-DNECK_TILT_SIGN=-1.0f`.
 7. **Phone**: clamp it, tighten, pair.
 
@@ -44,13 +44,13 @@ Kickstand and falls (simulator):
 | scenario | result |
 |---|---|
 | get-up from resting on the stand | 4 / 4, balancing 1.4–1.5 s after arming |
-| backward shove up to 4 N × 0.3 s | caught, rests at 46° on tyres + stand foot, phone 80 mm up |
-| harder backward shove | tumbles over the stand onto the **rear guard bar**, phone 47 mm up; lift it by hand |
+| backward shove up to 4 N × 0.3 s | caught, rests at 46° on tyres + stand foot, phone 67 mm up |
+| harder backward shove | tumbles over the stand onto the **rear guard bar**, phone 42 mm up; lift it by hand |
 | forward shove 3 N × 0.3 s or more | tumbles onto bumper + front guard bar, phone 29 mm up; lift it by hand |
 
 Limits: two TT motors can hold only about 10° of lean, so anything beyond a 2 N tap tips it, and it does
 not get up from face-down by itself. The simulator has no wheel slip model beyond friction and assumes a
-rigid neck facing forward.
+head that starts facing forward.
 
-Not available yet: learned skills (its `skills/` folder is empty; the built-in controllers run), and
-moving neck joints in the simulator (the commanded angles are tracked, the model stays rigid).
+Not available yet: learned skills (its `skills/` folder is empty; the built-in controllers run).
+The simulated head is jointed and servo-driven, so these results include it being pushed around.

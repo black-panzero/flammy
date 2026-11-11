@@ -105,6 +105,7 @@ P = dict(
     bumper_x=110.0, bumper_z=60.0, bumper_r=6.0, bumper_w=104.0,   # re-tuned in MuJoCo for the heavier, more forward head
     # --- phone guard: a bar ahead of / above the phone top, on a spine bolted to the tilt block
     guard_dx=36.0, guard_dz=22.0, guard_r=5.0,
+    guard_nose_x=70.0, guard_nose_r=6.0,                      # jaw noses: TPU tips at tilt-axis height, 40 mm ahead of the screen
     guard_rear_x=-22.0,                                      # rear bar (backward tumbles over the stand): x in the tilt frame, behind the roll knob                # bar centre relative to (screen plane, phone top)
     # --- head: universal screw clamp + roll detents + tilt + pan (two MG90S)
     clamp_min_w=58.0, clamp_max_w=92.0,                      # phone widths the jaws accept (with the case on)
@@ -675,11 +676,19 @@ cbody = cut(cbody, [box(14.5, 20.0, -21.0, G0 - 2.0, -14.75, -5.25),            
                     cyl(2.25, G0 + 19.0, (17.25, -21.0, 8.5), (0, 1, 0)),                       # M4 clamp screw
                     box(13.65, 20.85, -12.4, -9.0, 8.5 - 4.1, ZB1 + 1.0),                       # captive M4 nut, dropped in from the top
                     cyl(2.65, 10, (R_CL - 2, 0, 0), (1, 0, 0)), hexprism_x(8.2, 4.4, (XBF - 4.2, 0, 0))])   # roll bolt + captive M5 nut
+# Jaw noses: a prong on each jaw to a TPU tip ahead of the screen, at the height of the tilt axis.  The guard bar above
+# the phone meets the floor first in a forward tumble and pushes the head back on its tilt servo (no hobby servo holds
+# that); the noses then land too and the head settles with bar and noses on the floor and the phone clear of it.
+# Their reaction passes through the tilt axis, so they do not lever the head themselves.
+NX_, NR_ = P["guard_nose_x"], P["guard_nose_r"]
+NOSE_Y = (G0 + 2.5, YJ - 2.5)                       # fixed jaw, moving jaw
+prongs = [box(XB + JD - 0.5, NX_ - NR_ + 2.0, y - 3.5, y + 3.5, -5.0, 5.0) for y in NOSE_Y]
+cbody = cbody.fuse(prongs[0])
 hadd("clamp_body", "neck_tilt", cbody, C["ember"], roll=True, material="PETG", print_=(1.6, 0.6), explode=(25, 0, 150),
      note="PETG; fixed jaw, tunnel for the moving jaw's tongue, captive M4 nut (clamp screw) and M5 nut (roll knob)")
 jaw_m = prism_xy([(R_CL, YJ), (XB, YJ), (XB + JD, YJ + JD * TL), (XB + JD, YJ - 8.0), (R_CL, YJ - 8.0)], ZB0, ZB1)
 jaw_m = fuse([jaw_m, box(14.75, 19.75, YJ - 0.1, YJ + 58.0, -14.5, -5.5)])
-jaw_m = jaw_m.cut(cyl(2.25, 10, (17.25, YJ - 9.0, 8.5), (0, 1, 0)))
+jaw_m = jaw_m.cut(cyl(2.25, 10, (17.25, YJ - 9.0, 8.5), (0, 1, 0))).fuse(prongs[1])
 hadd("clamp_jaw", "neck_tilt", jaw_m, C["ember"], roll=True, material="PETG", print_=(1.6, 0.6), explode=(25, -30, 150),
      note="PETG moving jaw; its 58 mm tongue slides in the body, the clamp screw pulls it in")
 cs = fuse([cyl(2.0, 70.0, (17.25, YJ - 8.0, 8.5), (0, 1, 0)), cyl(9.0, 9.0, (17.25, YJ - 17.0, 8.5), (0, 1, 0)),
@@ -691,6 +700,10 @@ pads = fuse([box(XBF, XB, G0 - 24.0, G0 - 4.0, ZB0 + 1, ZB1 - 1), box(XBF, XB, -
              prism_xy([(XB, YJ), (XB + JD, YJ + JD * TL), (XB + JD, YJ + JD * TL + 1.0), (XB, YJ + 1.0)], ZB0 + 1, ZB1 - 1)])
 hadd("clamp_pads", "neck_tilt", pads, C["rubber"], roll=True, material="TPU", print_=(1.0, 1.0), explode=(40, 0, 150),
      note="1 mm TPU pads (or self-adhesive rubber) on the body and both jaw faces")
+
+noses = fuse([Part.makeSphere(NR_, V(NX_, y, 0.0)).cut(prongs[k]) for k, y in enumerate(NOSE_Y)])
+hadd("clamp_noses", "neck_tilt", noses, C["rubber"], roll=True, material="TPU", print_=(1.2, 0.5), explode=(55, 0, 150),
+     note="TPU 95A caps pushed onto the jaw prongs; with the guard bar they keep the screen off the floor in a forward tumble")
 
 # guard: spine on the tilt-block lug -> boom over the phone top -> TPU-sleeved bar ahead of the screen
 ZT = ph / 2.0                                         # the bar clears a portrait phone; landscape sits lower
@@ -766,6 +779,7 @@ REAR_CAM = place_pt((XB - 1.6, bump_c[1] + 6.8, bump_c[0] + 6.8), "neck_tilt", T
 FRONT_CAM = place_pt((XB + pt, YC - 8.0, ph / 2 - 5.5), "neck_tilt", True)
 GUARD_C = place_pt((XG, 0.0, ZG), "neck_tilt")
 GUARD_REAR_C = place_pt((XR, 0.0, ZG), "neck_tilt")
+NOSE_C = [place_pt((NX_, y, 0.0), "neck_tilt", True) for y in NOSE_Y]
 TILT_AXIS = (NECK_X, 0.0, Z_PN + MAST_H)
 P["phone_z"] = Z_PN + MAST_H                          # axle -> phone centre at the neutral pose
 P["phone_x"] = NECK_X + XB + pt / 2.0
@@ -952,7 +966,11 @@ for p in PARTS:
 
 
 def link_props(link):
-    ps = [p for p in PARTS if p["link"] == link and p["mass"] > 0]
+    return props_of([p for p in PARTS if p["link"] == link and p["mass"] > 0], LINK_ORIGIN[link])
+
+
+def props_of(ps, o):
+    """Mass (kg), CoM (m, relative to origin o in mm) and inertia about the CoM (kg m^2) of a set of parts."""
     m = sum(p["mass"] for p in ps)
     G = {p["name"]: gprops(p["shape"]) for p in ps}
     com = [sum(p["mass"] * G[p["name"]][1][i] for p in ps) / m for i in range(3)]
@@ -964,7 +982,6 @@ def link_props(link):
         for i in range(3):
             for j in range(3):
                 I[i][j] += k * Ic[i][j] + p["mass"] * ((d2 if i == j else 0.0) - d[i] * d[j])
-    o = LINK_ORIGIN[link]
     com_link = [com[i] - o[i] for i in range(3)]
     # SI: kg, m, kg m^2
     I_si = [[I[i][j] * 1e-9 for j in range(3)] for i in range(3)]
@@ -986,6 +1003,16 @@ for p in PARTS:
         p["shape_link"] = p["shape"]
 
 links = {l: link_props(l) for l in LINK_ORIGIN}
+# The head as two moving bodies for the simulator and the URDF (valid at the neutral pose = every canonical build):
+# base_only = base_link without the parts that pan / tilt; neck_pan turns about z at PAN_O; neck_tilt (child of
+# neck_pan) nods about -y at TILT_AXIS.  links["base_link"] above stays the whole upper body with the head rigid.
+PAN_O = (NECK_X, 0.0, Z_PN)
+_body = [p for p in PARTS if p["link"] == "base_link" and p["mass"] > 0]
+NECK_LINKS = dict(
+    base_only=props_of([p for p in _body if p["sub"] not in ("neck_pan", "neck_tilt")], (0.0, 0.0, 0.0)),
+    neck_pan=props_of([p for p in _body if p["sub"] == "neck_pan"], PAN_O),
+    neck_tilt=props_of([p for p in _body if p["sub"] == "neck_tilt"], TILT_AXIS),
+)
 for wl in ("left_wheel", "right_wheel"):   # stepper rotor spins with the wheel
     links[wl]["inertia_kg_m2"]["iyy"] += P["rotor_inertia"]
     links[wl]["rotor_inertia_included_kg_m2"] = P["rotor_inertia"]
@@ -1071,7 +1098,7 @@ tilt_arm = math.hypot(TILT_COM[0], TILT_COM[2])                 # CoM distance f
 tilt_tau = tilt_m / 1000.0 * G * tilt_arm / 1000.0              # worst case over the tilt range (N m)
 pan_arm = math.hypot(PAN_COM[0], PAN_COM[1])
 NECK = dict(
-    servo=dict(model="MG90S (metal gear micro servo)", count=2, mass_g=P["neck_servo_mass"], supply_v=[4.8, 6.0],
+    servo=dict(model="MG90S (metal gear micro servo)", count=2, no_load_speed_rad_s_6v=math.radians(60.0) / 0.08, mass_g=P["neck_servo_mass"], supply_v=[4.8, 6.0],
                stall_torque_nm_4v8=1.8 * KGF_CM, stall_torque_nm_6v=2.2 * KGF_CM, speed_s_per_60deg_4v8=0.10,
                stall_current_a=0.7, pwm_us=[500, 2500], travel_deg=180,
                case_mm=[22.8, 12.2, 22.7], tab_span_mm=32.1, tab_hole_pitch_mm=27.8, shaft_from_end_mm=5.9),
@@ -1085,6 +1112,7 @@ NECK = dict(
     pan_moving=dict(mass_kg=pan_m / 1000.0, com_in_pan_frame_m=[c / 1000.0 for c in PAN_COM], com_radius_m=pan_arm / 1000.0),
     tilt_moving=dict(mass_kg=tilt_m / 1000.0, com_in_tilt_frame_m=[c / 1000.0 for c in TILT_COM], com_radius_m=tilt_arm / 1000.0,
                      gravity_torque_nm=tilt_tau, share_of_stall_4v8=tilt_tau / (1.8 * KGF_CM), share_of_stall_6v=tilt_tau / (2.2 * KGF_CM)),
+    links=NECK_LINKS,
     clamp=dict(width_range_mm=[P["clamp_min_w"], P["clamp_max_w"]], max_thickness_mm=P["clamp_max_t"],
                jaw_opening_mm=round(G0 - YJ, 2), phone_centre_offset_mm=round(YC, 2), orientation=ORIENT,
                screw="M4 x 70 + knob", roll_bolt="M5 x 25 + knob"),
@@ -1132,6 +1160,7 @@ mp = dict(
         rest_map_alpha_to_q_deg=stand_map,
         kinematics=stand_table,
         guard=dict(centre_m=[c / 1000.0 for c in GUARD_C], radius_m=P["guard_r"] / 1000.0, width_m=(pw - 2.0) / 1000.0),
+        guard_noses=dict(centres_m=[[c / 1000.0 for c in pt] for pt in NOSE_C], radius_m=P["guard_nose_r"] / 1000.0),
         guard_rear=dict(centre_m=[c / 1000.0 for c in GUARD_REAR_C], radius_m=P["guard_r"] / 1000.0, width_m=(pw - 2.0) / 1000.0),
         bumper=dict(centre_m=[P["bumper_x"] / 1000.0, 0.0, P["bumper_z"] / 1000.0], radius_m=P["bumper_r"] / 1000.0,
                     width_m=P["bumper_w"] / 1000.0,
@@ -1217,11 +1246,20 @@ with open(os.path.join(HERE, "build", "parts%s.json" % SUF), "w") as f:
 
 
 # link meshes in METRES, link frame
-def link_mesh(link, out, lin=0.6, ang=0.5):
+def link_mesh(link, out, lin=0.6, ang=0.5, sub=None, origin=None):
+    """sub: None = every part of the link; "" = the link without its neck parts; "neck_pan" / "neck_tilt" = only
+    those parts, in the frame at `origin` (mm)."""
     m = Mesh.Mesh()
     for p in PARTS:
-        if p["link"] == link and not p["render_only"]:
-            m.addMesh(MeshPart.meshFromShape(Shape=p["shape_link"], LinearDeflection=lin, AngularDeflection=ang))
+        if p["link"] != link or p["render_only"]:
+            continue
+        neck = p["sub"] in ("neck_pan", "neck_tilt")
+        if sub is not None and (neck if sub == "" else p["sub"] != sub):
+            continue
+        shp = p["shape_link"]
+        if origin is not None:
+            shp = shp.copy(); shp.translate(V(*[-c for c in origin]))
+        m.addMesh(MeshPart.meshFromShape(Shape=shp, LinearDeflection=lin, AngularDeflection=ang))
     mat = App.Matrix(); mat.scale(0.001, 0.001, 0.001)
     m.transform(mat)
     m.write(out)
@@ -1229,7 +1267,9 @@ def link_mesh(link, out, lin=0.6, ang=0.5):
 
 
 if not PREVIEW:
-    nb_ = link_mesh("base_link", os.path.join(MESH_DIR, "base_link.stl"))
+    nb_ = link_mesh("base_link", os.path.join(MESH_DIR, "base_link.stl"), sub="")      # body without the moving head
+    link_mesh("base_link", os.path.join(MESH_DIR, "neck_pan.stl"), 0.4, 0.4, sub="neck_pan", origin=PAN_O)
+    link_mesh("base_link", os.path.join(MESH_DIR, "neck_tilt.stl"), 0.4, 0.4, sub="neck_tilt", origin=TILT_AXIS)
     nw = link_mesh("left_wheel", os.path.join(MESH_DIR, "wheel.stl"), 0.4, 0.4)
     ns = link_mesh("stand", os.path.join(MESH_DIR, "stand.stl"), 0.4, 0.4)
 

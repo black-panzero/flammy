@@ -3,7 +3,7 @@
 id: flamy
 name: Flamy 2 · Stepper        # Flamy 1 = the TT DC model, robots/flamy_dc
 kind: two_wheel_balancer        # future: rocker_bogie_rover, hexapod_crab
-version: 0.2.0
+version: 0.3.0
 drive:
   interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot
   max_speed_m_s: 0.6
@@ -32,14 +32,14 @@ physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy
 
 mass_properties:                # SI, generated from CAD by robots/flamy/cad/export_models.py
   source: robots/flamy/cad/mass_properties.json
-  total_mass_kg: 1.5764
-  com_from_axle_m: [0.0001, -0.0000, 0.0823]
-  base_link:   {mass_kg: 1.4344, com_m: [0.0011, -0.0001, 0.0881], ixx: 1.7737e-02, iyy: 1.6856e-02, izz: 2.2646e-03}
+  total_mass_kg: 1.5829
+  com_from_axle_m: [0.0003, 0.0000, 0.0830]
+  base_link:   {mass_kg: 1.4408, com_m: [0.0013, -0.0001, 0.0888], ixx: 1.7933e-02, iyy: 1.7057e-02, izz: 2.2917e-03}
   wheel:       {mass_kg: 0.0541, iyy_with_rotor: 6.2488e-05, ixx: 3.4226e-05}
   stand:       {mass_kg: 0.0338, com_m: [-0.0089, 0.0024, 0.0796], iyy: 1.3249e-04, pivot_m: [-0.0330, 0.0000, 0.0200]}
   stand_rest_map_deg: [[1, 0.0], [2, 0.0], [5, 2.81], [10, 8.56], [15, 14.39], [20, 20.3], [30, 32.3], [40, 44.52], [45, 50.69], [50, 56.9], [60, 69.35], [70, 81.83], [80, 94.25], [85, 100.42]]   # [alpha, q]: stand angle for a rest angle
-  pitch_inertia_about_axle_kg_m2: 2.7986e-02
-  equivalent_pendulum_length_m: 0.2215
+  pitch_inertia_about_axle_kg_m2: 2.8430e-02
+  equivalent_pendulum_length_m: 0.2221
   measured: null                # fill in from the knife-edge test (docs/ASSEMBLY.md)
 
 components:                     # mass in grams, used for inertia
@@ -55,7 +55,7 @@ components:                     # mass in grams, used for inertia
   neck_servos: {type: "MG90S metal-gear micro servo (pan in the neck base, tilt on the fork)", count: 2, mass: 13.4, supply_v: 6.0,
                 stall_torque_nm: 0.216, pan_deg: [-90, 90], tilt_deg: [-30, 60], tilt_static_load_nm: 0.062,
                 pins: {esp32: {pan: 14, tilt: 4}, esp32s3: {pan: 16, tilt: 17}},
-                note: "commanded by params neck_pan_deg / neck_tilt_deg / neck_speed_dps (Tune page, phone); head goes straight when the robot is down. The sim model is rigid"}
+                note: "commanded by params neck_pan_deg / neck_tilt_deg / neck_speed_dps (Tune page, phone); head goes straight when the robot is down. Jointed and servo-driven in the sim"}
   stand_servo: {type: "DS3218MG 20 kg.cm metal-gear servo, 180 deg (PWM 500-2500 us)", mass: 60, supply_v: 6.0,
                 stall_torque_nm: 1.96, no_load_speed_dps: 400, horn_offset_deg: 20,   # servo angle = stand q + 20
                 pins: {esp32: {pwm: 13, fb_adc: 35}, esp32s3: {pwm: 14, fb_adc: 2}},  # fb_adc optional: pot wiper tap

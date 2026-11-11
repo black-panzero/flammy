@@ -45,3 +45,42 @@ class ProtocolVectors(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ParamTableMirrors(unittest.TestCase):
+    """The parameter table exists in four places; protocol.py is the reference. These parse the others as text,
+    so drift is caught here even where their own toolchain (Swift, the ESP32 compiler) is not installed."""
+
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def test_ios_param_table(self) -> None:
+        import re
+        src = (self.ROOT / "mobile/ios/Flamy/Link/ParamTable.swift").read_text()
+        rows = re.findall(r'\.init\(id: (\d+), name: "(\w+)", defaultValue: ([-\d.]+), min: ([-\d.]+), max: ([-\d.]+), '
+                          r'unit: "[^"]*", group: \.(\w+)\)', src)
+        self.assertEqual(len(rows), len(P.PARAMS))
+        groups = set(re.findall(r'case (\w+) = "', src))
+        for pid, name, default, lo, hi, group in rows:
+            ref = P.PARAMS[int(pid)]
+            self.assertEqual(name, ref[0])
+            self.assertAlmostEqual(float(default), ref[1], places=3, msg=name)
+            self.assertEqual((float(lo), float(hi)), (float(ref[2]), float(ref[3])), name)
+            self.assertIn(group, groups, f"{name}: group .{group} is not a ParamSpec.Group case")
+
+    def test_firmware_param_table(self) -> None:
+        import re
+        src = (self.ROOT / "robots/flamy/firmware/lib/params/src/param_table.cpp").read_text()
+        table = src[src.index("const Def TABLE[COUNT]"):src.index("};", src.index("const Def TABLE[COUNT]"))]
+        rows = re.findall(r'\{(\d+), "(\w+)", ([-\d.]+)f, ([-\d.]+)f, ([-\d.]+)f\}', table)
+        self.assertEqual(len(rows), len(P.PARAMS))
+        for pid, name, default, lo, hi in rows:
+            ref = P.PARAMS[int(pid)]
+            self.assertEqual(name, ref[0])
+            self.assertAlmostEqual(float(default), ref[1], places=3, msg=name)
+            self.assertEqual((float(lo), float(hi)), (float(ref[2]), float(ref[3])), name)
+
+    def test_web_param_mirror_has_every_param(self) -> None:
+        import re
+        src = (self.ROOT / "studio/web/js/data/flamy.js").read_text()
+        rows = {int(i): n for i, n in re.findall(r"^\s*\[(\d+), '(\w+)',", src, flags=re.M)}
+        self.assertEqual(rows, {pid: v[0] for pid, v in P.PARAMS.items()})

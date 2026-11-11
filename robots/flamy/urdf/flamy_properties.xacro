@@ -4,13 +4,28 @@
   <xacro:property name="wheel_radius" value="0.045"/>
   <xacro:property name="wheel_width" value="0.022"/>
   <xacro:property name="wheel_y" value="0.088"/>
-  <xacro:property name="base_mass" value="1.43437"/>
-  <xacro:property name="base_com" value="0.00106727 -5.85888e-05 0.0880787"/>
-  <xacro:macro name="base_inertia"><inertia ixx="0.0177371" ixy="8.07305e-06" ixz="-0.000660212" iyy="0.0168563" iyz="7.20578e-06" izz="0.00226461"/></xacro:macro>
+  <!-- base_link = the body without the moving head; the head is neck_pan + neck_tilt -->
+  <xacro:property name="base_mass" value="1.10854"/>
+  <xacro:property name="base_com" value="-0.00131556 0.000107081 0.0385315"/>
+  <xacro:macro name="base_inertia"><inertia ixx="0.00485461" ixy="4.81913e-07" ixz="-4.33659e-06" iyy="0.00397873" iyz="-4.20018e-05" izz="0.0019716"/></xacro:macro>
+  <xacro:property name="neck_pan_xyz" value="-0.007 0 0.1675"/>
+  <xacro:property name="neck_tilt_xyz" value="0 0 0.09"/>
+  <xacro:property name="neck_pan_min" value="-1.5708"/>
+  <xacro:property name="neck_pan_max" value="1.5708"/>
+  <xacro:property name="neck_tilt_min" value="-0.523599"/>
+  <xacro:property name="neck_tilt_max" value="1.0472"/>
+  <xacro:property name="neck_effort" value="0.215746"/>
+  <xacro:property name="neck_velocity" value="13.09"/>
+  <xacro:property name="neck_pan_mass" value="0.0613795"/>
+  <xacro:property name="neck_pan_com" value="-0.0107087 0.00374307 0.0457882"/>
+  <xacro:macro name="neck_pan_inertia"><inertia ixx="0.000124212" ixy="-9.67428e-07" ixz="3.6264e-06" iyy="0.000122045" iyz="-1.01576e-05" izz="2.56851e-05"/></xacro:macro>
+  <xacro:property name="neck_tilt_mass" value="0.270894"/>
+  <xacro:property name="neck_tilt_com" value="0.0232362 -0.00158145 0.0089963"/>
+  <xacro:macro name="neck_tilt_inertia"><inertia ixx="0.000646066" ixy="-2.84077e-06" ixz="6.81479e-06" iyy="0.000559458" iyz="5.11496e-06" izz="0.000202716"/></xacro:macro>
   <xacro:property name="wheel_mass" value="0.0541363"/>
   <xacro:property name="wheel_com_abs_y" value="0.00136692"/>
   <xacro:macro name="wheel_inertia"><inertia ixx="3.4226e-05" ixy="-1.70517e-15" ixz="-2.26955e-14" iyy="6.24877e-05" iyz="4.92215e-15" izz="3.4226e-05"/></xacro:macro>
-  <xacro:property name="phone_xyz" value="0.019325 0 0.2575"/>
+  <xacro:property name="phone_xyz" value="0.026325 0 0"/>  <!-- in the neck_tilt frame -->
   <xacro:property name="rear_cam_xyz" value="-0.005425 0.02655 0.06415"/>
   <xacro:property name="front_cam_xyz" value="0.003825 -0.008 0.06785"/>
   <!-- rear kickstand: stand link frame = servo axis (pivot); 0 = stowed, + = leg swings back/down (axis -y) -->

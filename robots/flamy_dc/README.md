@@ -9,7 +9,7 @@ The TT DC gear-motor Flamy. Flamy 2 (`robots/flamy`) is the stepper one.
 | wheel speed | estimated from the command (no encoders) | step count |
 | battery | 2S 18650, 7.4 V | 3S 18650, 11.1 V |
 | firmware | `firmware/` → `flamy_dc_esp32s3`, `flamy_dc_esp32dev` | `robots/flamy/firmware` → `esp32s3`, `esp32dev`, … |
-| mass / wheel | 955 g / 66 mm | 1576 g / 90 mm |
+| mass / wheel | 961 g / 66 mm | 1583 g / 90 mm |
 | kickstand leg | 130 mm, servo under the electronics deck | 161 mm, servo on the bottom deck |
 
 Shared with Flamy 2, not copied: the CAD script (`robots/flamy/cad`, `FLAMY_DRIVE=tt`), the firmware

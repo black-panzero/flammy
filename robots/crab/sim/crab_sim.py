@@ -7,6 +7,7 @@ written here first, as plain Python with no MuJoCo calls, so it can be ported li
   GaitEngine       tripod / ripple / wave gaits: body-frame foot trajectories for a body twist
                    (vx, vy, w), swing with step_height, stride-limited cycle adaptation, smooth stop,
                    attitude levelling from the IMU
+  MoveRunner       crab_moves.py: 20 expressive moves ("emotes", SKILL 32-51) played while standing
   Supervisor       IDLE -> ARMED_WAIT (stand-up) -> ACTIVE; DISARM sits down; ESTOP latches (limp);
                    FALLEN on tip-over (auto re-stand when upright while armed); owner / TTL / cmd timeout
   CrabSim.handle   FWP1 dispatch (HELLO -> INFO + PARAMs, PARAM_SET/GET/SAVE with the crab's own table)
@@ -40,6 +41,10 @@ except ImportError:  # plain script / training: find studio/ from the repo
     from perceptx_studio import protocol  # type: ignore
 
 P = protocol
+if _HERE not in sys.path:                                       # sibling module (Studio imports this file by path)
+    sys.path.insert(0, _HERE)
+import crab_moves as moves  # noqa: E402
+
 _ROOT = _REPO
 CRAB_DIR = _PKG
 DEFAULT_MJCF = os.path.join(CRAB_DIR, "mjcf", "scene.xml")
@@ -705,6 +710,7 @@ class CrabSim:
         self._skill_q: Optional[np.ndarray] = None  # joint targets while a skill owns the motion layer
         self._gyro_dps = np.zeros(3)
         self._release_at = 0.0
+        self.moves = moves.MoveRunner(self.gait)    # crab moves (SKILL 32-51), played while ACTIVE
         for _ in range(int(0.3 / m.opt.timestep)):   # settle onto the belly
             mj.mj_step(m, d)
         mj.mj_forward(m, d)
@@ -835,6 +841,8 @@ class CrabSim:
         sid, act, arg = struct.unpack("<BBh", payload)
         if act > 1:
             return ACK_BAD_PAYLOAD
+        if moves.MOVE_FIRST <= sid <= 63:
+            return self._on_move(sid, act, arg, src)
         if sid not in SETUP_SKILLS:
             return P.ACK_UNKNOWN_SKILL
         if self.sup.owner not in (0, src):
@@ -856,6 +864,24 @@ class CrabSim:
         self.sup.owner = self.sup.owner or src
         self._skill = [sid, name, getattr(self, "_sk_" + name)(arg)]
         self._log(1, f"skill {name} start")
+        return ACK_OK
+
+    def _on_move(self, sid: int, act: int, arg: int, src: int) -> int:
+        """Crab moves (PROTOCOL.md "Crab moves"): owner only, while standing (ACTIVE); a new move replaces the
+        running one (it blends back to the stance first); SKILL stop ends it; a DRIVE that moves cancels it."""
+        if sid not in moves.MOVES:
+            return P.ACK_UNKNOWN_SKILL
+        if self.sup.owner == 0 or src != self.sup.owner:
+            return ACK_NOT_OWNER
+        if act == 0:
+            if self.moves.busy and sid == self.moves.mid:
+                self.moves.stop("stopped")
+            return ACK_OK
+        name = moves.MOVES[sid][0]
+        if self.sup.state != S_ACTIVE or self.motion != "active":
+            self._log(2, f"move {name} refused: stand up first (state {P.STATES[self.sup.state]})")
+            return ACK_REFUSED
+        self.moves.start(sid, arg)
         return ACK_OK
 
     def _skill_end(self, ok: bool, summary: str, limp: bool = True) -> None:
@@ -1066,6 +1092,12 @@ class CrabSim:
         # 2. supervisor
         self.sup.tick(now, dt, math.degrees(self.roll), math.degrees(self.pitch), self.vbat)
         req, self.sup.request = self.sup.request, None
+        if req in ("limp", "stand"):
+            self.moves.abort()
+        elif req == "sit" and self.moves.busy:
+            self.moves.stop("disarmed")
+        elif self.moves.busy and self.sup.drive_active and any(abs(v) > 1e-6 for v in self.sup.target):
+            self.moves.stop("drive command")
         if req == "limp":
             self.motion = "limp"
         elif req == "stand":
@@ -1115,9 +1147,12 @@ class CrabSim:
                 else:
                     vx = vy = w = 0.0
                 lg = self.sim_cfg["level_gain"] if self.motion == "active" else 0.0
-                feet = self.gait.update(dt, vx, vy, w, cfg, attitude=(self.pitch, self.roll), level_gain=lg)
-                q, self.reachable = self.kin.ik_all(feet)
-                if self.motion == "stopping" and self.gait.frozen:
+                feet = self.moves.update(dt, cfg, attitude=(self.pitch, self.roll), level_gain=lg) \
+                    if self.moves.busy else None
+                if feet is None:
+                    feet = self.gait.update(dt, vx, vy, w, cfg, attitude=(self.pitch, self.roll), level_gain=lg)
+                q, self.reachable = self.kin.ik_all(np.asarray(feet))
+                if self.motion == "stopping" and self.gait.frozen and not self.moves.busy:
                     self.motion, self._mt, self._H = "sitdown", 0.0, self.gait.height
             elif self.motion == "skill":
                 q = self._skill_q
@@ -1127,6 +1162,11 @@ class CrabSim:
                 q, self.reachable = self.kin.ik_all(self.kin.neutral(self.gait.R, Hh))
                 if self._mt >= SITDOWN_S + 0.2:
                     self.motion = "limp"
+        if self.motion not in ("active", "stopping") and self.moves.busy:
+            self.moves.abort()
+        for ev in self.moves.events:
+            self._log(1, ev)
+        self.moves.events.clear()
         if q is not None:
             q = np.clip(q, self._jrange[:, 0], self._jrange[:, 1])
             step = SERVO_MAX_SPEED * dt                    # goal-position speed limit (servo register)

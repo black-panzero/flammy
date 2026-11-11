@@ -11,6 +11,7 @@ Pure file + dict logic; the server sends the PARAM_SET / PARAM_SAVE frames.
 from __future__ import annotations
 
 import math
+import os
 import re
 import time
 from pathlib import Path
@@ -70,7 +71,7 @@ class TuneStore:
     def _files(self) -> List[Path]:
         if not self.dir.is_dir():
             return []
-        return sorted((f for f in self.dir.glob("*.json") if f.is_file()), key=lambda f: f.stat().st_mtime,
+        return sorted((f for f in self.dir.glob("*.json") if f.is_file()), key=lambda f: f.stat().st_mtime_ns,
                       reverse=True)[:MAX_SNAPSHOTS]
 
     def _read(self, f: Path) -> Optional[Dict[str, Any]]:
@@ -112,7 +113,14 @@ class TuneStore:
                 "source": source, "params": clean}
         if note:
             data["note"] = str(note)[:500]
-        write_json(self.dir / f"{sid}.json", data)
+        newest = max((f.stat().st_mtime_ns for f in self._files()[:1]), default=0)
+        path = self.dir / f"{sid}.json"
+        write_json(path, data)
+        # The list is newest first by file time. The kernel stamps files with a coarse clock (a few ms), so two saves
+        # in a row can get the same time and swap places: make this one strictly newer than everything before it.
+        st = path.stat()
+        if st.st_mtime_ns <= newest:
+            os.utime(path, ns=(st.st_atime_ns, newest + 1))
         return {"id": sid, "name": name, "t": data["t"], "source": source, "note": data.get("note"),
                 "count": len(clean)}
 

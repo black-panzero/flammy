@@ -160,8 +160,11 @@ class Plant:
                 T = self.cfg["stall"] * max(0.3, 1.0 - om / 70.0)
                 m.actuator_forcerange[act] = (-T, T)
             d.xfrc_applied[self.bid] = 0
-            if push:
+            if push:   # at the CoM of the whole upper body (base + head bodies), like sim/flamy_sim.py
                 d.xfrc_applied[self.bid, 0] = push
+                ids = [self.bid] + [m.body(n).id for n in ("neck_pan", "neck_tilt")]
+                c = sum(m.body_mass[i] * d.xipos[i] for i in ids) / sum(m.body_mass[i] for i in ids)
+                d.xfrc_applied[self.bid, 3:] = np.cross(c - d.xipos[self.bid], d.xfrc_applied[self.bid, :3])
             mujoco.mj_step(m, d)
             self.peak_servo = max(self.peak_servo, abs(float(d.actuator_force[self.sa])))
             self.peak_impact = max(self.peak_impact, abs(float(d.qvel[4])))

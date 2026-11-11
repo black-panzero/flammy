@@ -112,6 +112,13 @@ class TuneStoreTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_list_is_newest_first_even_for_back_to_back_saves(self):
+        """Saves a few microseconds apart used to share a file time and come back in either order."""
+        names = [f"s{i:02d}" for i in range(25)]
+        for n in names:
+            self.store.save(n, {"max_speed_mm_s": 350})
+        self.assertEqual([s["name"] for s in self.store.list()], names[::-1])
+
     def test_round_trip(self):
         a = self.store.save("base", {"max_speed_mm_s": 350, "turn_slip_gain": 1.6, "friction": 1.0})
         b = self.store.save("fast", {"max_speed_mm_s": 500, "turn_slip_gain": 1.6})
