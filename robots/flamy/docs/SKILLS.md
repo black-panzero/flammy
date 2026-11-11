@@ -56,7 +56,7 @@ Latest numbers: [`training/results/skills.md`](../training/results/skills.md) (t
   | `balance_track` | 0.2–0.4 m/s speed tracking, then stop |
   | `get_up_rest` | ARM while resting on the stand at α 2.5–60° |
   | `get_up_nose` | ARM while face-down on the nose bumper (~47°) |
-  | `get_up_guard` | lying face down on the nose + phone case (~79–112°). Unrecoverable: success means it gives up cleanly in FALLEN with the phone clear |
+  | `get_up_guard` | lying face down on the nose + phone holder (~79–112°). Unrecoverable: success means it gives up cleanly in FALLEN with the phone clear |
   | `rest_down` | DISARM while balancing, stand_rest_deg 10–60 |
   | `catch` | 15–30 N backward shove, then the stand catch |
   | `turn_left` / `turn_right` | 30–180°, the arg sign is random (the skill uses \|arg\|) |
@@ -115,7 +115,7 @@ weights run in skill_runtime.PolicyNet and in the firmware's float-array MLP.
   phase inside the built-in state machine.
 - `drive_straight` cannot be an `mlp` package today: there is no action for the balancing speed setpoint
   (`cmd_v`).
-- The nose + phone-case pose (~79–112°, wheels off the floor) is **not recoverable** by any controller
+- The nose + phone-holder pose (~79–112°, wheels off the floor) is **not recoverable** by any controller
   tried. The skill must end in FALLEN and wait for a human. `get_up_guard` checks that it does.
 - At α ≈ 31–34° the chassis' rear-bottom edge touches the floor as well as the stand foot. This comes from
   the CAD. The robot still counts as resting (the phone is clear), but the contact is reported.

@@ -5,7 +5,7 @@
 id: flamy_dc
 name: Flamy 1 · TT DC
 kind: two_wheel_balancer
-version: 0.3.0
+version: 0.4.0
 drive:
   interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot
   max_speed_m_s: 0.35           # no-load wheel speed is 0.85 m/s on 2S; the rest is balance headroom (sim: 0.4 m/s holds)
@@ -18,12 +18,12 @@ physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy
   track: 155.5                    # wheel centre to centre
   body_width: 126               # outside of the motor side plates
   body_depth: 76
-  height_to_phone_top: 322       # floor -> phone top
-  phone_mount_height: 216       # axle -> phone centre, neck at its neutral pose
-  phone_slide_x: 21.3              # phone centre ahead of the axle; neck base slots trim +-6
+  height_to_phone_top: 324       # floor -> phone top
+  phone_mount_height: 218       # axle -> phone centre, neck at its neutral pose
+  phone_slide_x: 20.8              # phone centre ahead of the axle; neck base slots trim +-6
   neck_pan_deg: [-90, 90]          # MG90S in the neck base, + = look left
   neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
-  phone_case_outer: [13.35, 75.9, 152.9]   # detachable case (depth, width, height mm); bayonet: portrait / landscape
+  phone_case_outer: [14.25, 80.7, 151.5]   # phone holder: rover-style cradle + snap-in top cap (depth, width, height mm); bayonet: portrait / landscape
   axle_height: 33                # = wheel radius
   ground_clearance: 19
   stand_pivot: [-33, 40]         # x, z from the axle: servo axis of the rear kickstand
@@ -34,14 +34,14 @@ physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy
 
 mass_properties:                # SI, generated from CAD by robots/flamy/cad/export_models.py
   source: robots/flamy_dc/cad/mass_properties.json
-  total_mass_kg: 0.9427
-  com_from_axle_m: [0.0010, 0.0005, 0.0921]
-  base_link:   {mass_kg: 0.8402, com_m: [0.0029, 0.0005, 0.0996], ixx: 7.4844e-03, iyy: 7.3212e-03, izz: 1.2418e-03}
+  total_mass_kg: 0.9423
+  com_from_axle_m: [0.0010, 0.0006, 0.0926]
+  base_link:   {mass_kg: 0.8398, com_m: [0.0029, 0.0006, 0.1002], ixx: 7.5918e-03, iyy: 7.4162e-03, izz: 1.2528e-03}
   wheel:       {mass_kg: 0.0360, iyy_with_rotor: 1.8600e-04, ixx: 9.4783e-05}
   stand:       {mass_kg: 0.0305, com_m: [-0.0161, 0.0027, 0.0629], iyy: 8.2621e-05, pivot_m: [-0.0330, 0.0000, 0.0400]}
   stand_rest_map_deg: [[1, 0.0], [2, 0.0], [5, 0.0], [10, 0.0], [15, 4.55], [20, 11.39], [30, 25.27], [40, 39.29], [45, 46.33], [50, 53.38], [60, 67.41], [70, 81.29], [80, 94.89], [85, 101.55]]   # [alpha, q]: stand angle for a rest angle
-  pitch_inertia_about_axle_kg_m2: 1.5670e-02
-  equivalent_pendulum_length_m: 0.1872
+  pitch_inertia_about_axle_kg_m2: 1.5851e-02
+  equivalent_pendulum_length_m: 0.1884
   measured: null                # fill in from the knife-edge test (docs/ASSEMBLY.md)
 
 components:                     # mass in grams, used for inertia
@@ -55,7 +55,7 @@ components:                     # mass in grams, used for inertia
   battery:     {type: "2S Li-ion: 2 x 18650 in a 77 x 41 x 21 mm holder, 7.4 V", mass: 104}
   regulator:   {type: "LM2596/MP1584 buck 7.4V->5V 3A", mass: 12}
   phone:       {type: "iPhone 13", dims_mm: [146.7, 71.5, 7.65], mass: 174}
-  phone_case:  {type: "detachable iPhone 13 case: PETG shell + end cap drawn together by 2 knurled aluminium knobs (M2), 1.2 mm screen lip; bayonet socket on a puck on the tilt block, 4 locked positions (portrait / landscape)", mass: 66}
+  phone_case:  {type: "iPhone 13 holder, the rover's cradle design: PETG cradle (bottom cup, side rails with lips over the screen edge, back plate) + snap-in top cap with 2 side-release buckle latches (press both side pads to release; a pull on the cap cannot open them); bayonet socket on a puck on the tilt block, 4 locked positions (portrait / landscape)", mass: 61}
   neck_servos: {type: "MG90S metal-gear micro servo (pan in the neck base, tilt on the fork)", count: 2, mass: 13.4, supply_v: 6.0,
                 stall_torque_nm: 0.216, pan_deg: [-90, 90], tilt_deg: [-30, 60], tilt_static_load_nm: 0.062,
                 pins: {esp32: {pan: 14, tilt: 4}, esp32s3: {pan: 16, tilt: 17}},

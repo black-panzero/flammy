@@ -24,10 +24,11 @@ the TT model is robots/flamy_dc/ ("Flamy 1").  <pkg> below is that package:
 Then  [FLAMY_DRIVE=tt] python3 robots/flamy/cad/export_models.py  writes the package's URDF properties, MJCF
 and the physical / mass_properties sections of its robot.yaml.
 
-Head: a detachable phone case that encases the iPhone (two pieces: shell + end cap, drawn together by two
-flush knurled knobs in the bottom face), with a round bayonet socket in its back.  It twists onto a puck on the
-tilt block (a bayonet with 4 locked positions: portrait / landscape) and lifts off with the phone in it.  No
-part sticks out of the case outline.  The tilt block sits between the arms of a fork, on a mast that stands on a
+Head: the rover's phone cradle (bottom cup + side rails with lips over the screen edge, back plate) grown into a
+frame: the phone slides in from the open top, and a top cap plugs in and snaps shut with two side-release buckle
+latches (press both side pads to release; a pull on the cap, e.g. the phone's weight upside down, cannot open
+them).  A round bayonet socket in the back plate twists onto a puck on the tilt block (4 locked positions:
+portrait / landscape), so the holder lifts off with the phone in it.  The tilt block sits between the arms of a fork, on a mast that stands on a
 pan turntable.  Two
 MG90S micro servos: pan in the neck base (hangs through the top deck), tilt on the fork.  The tilt axis
 passes ~26 mm behind the phone's centre of mass, so gravity loads the tilt servo at ~1/3 of its stall
@@ -106,18 +107,20 @@ P = dict(
     # --- front bumper: TPU nose bar (cylinder along y) on two PETG struts.  A forward fall rests on it + the tires
     #     at ~45 deg; it must sit high and far enough forward that the CoM stays behind the nose contact.
     bumper_x=110.0, bumper_z=60.0, bumper_r=6.0, bumper_w=104.0,   # re-tuned in MuJoCo for the heavier, more forward head
-    # --- head: detachable phone case (encases the phone, two knobs) on a bayonet puck + tilt + pan (two MG90S)
-    case_wall=2.2,                                           # side / top wall around the phone
-    case_back=4.5,                                           # back plate (bayonet socket + the two knob screws run in it)
-    case_end=4.0,                                            # bottom wall (the two knobs sit flush in it)
-    case_lip=1.2, case_lip_in=1.6,                           # lip stands 1.2 mm proud of the glass, covers 1.6 mm of its edge
-    case_split=14.0,                                         # end cap length above the phone's bottom edge
-    case_z=8.0,                                              # bayonet (roll) axis above the tilt axis: the case bottom clears the stowed stand foot
-    case_back_x=23.0,                                        # tilt axis -> case back face (the case clears the mast at full tilt-down)
-    case_soft_back=2.6, case_soft_front=1.0,                 # edge rounds: soft back, crisp lip
+    # --- head: rover-style phone holder (bottom cup + side rails with lips, open at the top) whose open top is closed
+    #     by a snap-in top cap with two buckle latches (press both side pads to release); bayonet mount, tilt + pan
+    holder_rail=4.6,                                         # side rail beyond the phone edge (latch channel + outer wall)
+    holder_back=4.0,                                         # back plate (bayonet socket)
+    holder_lip=2.6, holder_lip_in=3.2,                       # front lips: 2.6 mm proud of the glass, cover 3.2 mm of its edge
+    holder_end=2.4,                                          # bottom / top wall
+    holder_back_top=38.0,                                    # back plate stops here (above: open for the cameras)
+    cap_h=12.0,                                              # top cap covers the phone's top 12 mm
+    latch_len=68.0, latch_t=1.6, latch_gap=1.6,              # buckle prongs: length below the cap, thickness, flex room
+    latch_win=10.0, latch_win_z=-66.0,                       # press-pad window in each rail, below the side buttons (height, from the cap seam)
+    case_z=10.0,                                             # bayonet (roll) axis above the tilt axis: the holder bottom clears the stowed stand foot
+    case_back_x=23.0,                                        # tilt axis -> holder back face (clears the mast at full tilt-down)
     mount_r=17.6, mount_core_r=11.8, mount_neck_r=10.0,      # bayonet puck: lug radius, core, neck through the socket lip
     socket_r=18.2, socket_lip_r=12.2, socket_depth=2.5, socket_lip_t=1.0,
-    knob_y=26.0, knob_r=3.2, knob_h=2.6, knob_screw_r=1.1,   # two knurled knobs (M2 screws) either side of the port
     roll_face_r=13.0,                                        # tilt axis -> roll detent face (everything on the fork stays inside this radius)
     mast_h=90.0,                                             # turntable top -> tilt axis (clears a 166 mm phone in portrait)
     mast_front=-22.0, mast_depth=8.0,                        # mast front face (behind the tilt axis) and its depth
@@ -531,14 +534,14 @@ add("power_switch", "base_link", rock, C["ember"], mass=4.0, material="PA", expl
 ph, pw, pt = P["phone_h"], P["phone_w"], P["phone_t"]
 R_CL = P["roll_face_r"]                           # tilt block front face (everything on the fork stays inside this radius)
 XCO = P["case_back_x"]                            # case back face
-XB = XCO + P["case_back"]                         # phone back plane
-XF = XB + pt + P["case_lip"]                      # case front (lip) face
-YC = 0.0                                          # the case centres the phone on the roll axis
+XB = XCO + P["holder_back"]                       # phone back plane
+XF = XB + pt + P["holder_lip"]                    # front (lip) face
+YC = 0.0                                          # the holder centres the phone on the roll axis
 RP = min(10.5, pw / 6.5)                          # phone corner radius (y-z)
-CW, CE = P["case_wall"], P["case_end"]
-CY = pw / 2.0 + CW                                # case half width
-CZT, CZB = ph / 2.0 + CW, -(ph / 2.0 + CE)        # case top / bottom
-ZS = -ph / 2.0 + P["case_split"]                  # shell / end cap split
+CW, CE = P["holder_rail"], P["holder_end"]
+CY = pw / 2.0 + CW                                # holder half width
+CZT, CZB = ph / 2.0 + CE, -(ph / 2.0 + CE)        # holder top / bottom
+ZCAP = ph / 2.0 - P["cap_h"]                      # cradle / top cap seam
 ZR = P["case_z"]                                  # bayonet axis above the tilt axis (roll parts are built about it)
 MAST_H = P["mast_h"]; MFX = P["mast_front"]; MAST_D = P["mast_depth"]
 Z_NB = z4t                                        # neck base sits on the top deck
@@ -688,8 +691,13 @@ hadd("case_mount", "neck_tilt", puck, C["motor_cap"], material="PETG", print_=(1
      note="PETG bayonet puck, M5 x 16 countersunk into the captive nut in the tilt block, 2 x 3 mm pins stop it turning; "
           "spring ball (3 mm) for the locked positions")
 
-# the case: outer shell = rounded slab, phone pocket, screen window, camera window, button / port / speaker cut-outs,
-# bayonet socket in the back; split into shell (slides on from the bottom) and end cap, two knobs pull them together.
+# The holder (the rover's cradle, grown into a full frame): a cradle = bottom cup + two side rails with lips over
+# the screen edge and a back plate, open at the top; the phone slides in from the top.  The top cap plugs into
+# the open end and snaps shut with two buckle latches, one in each rail, like the side-release buckle of a
+# school-bag strap: a flat PETG prong hangs from the cap down a channel in the rail; its tooth snaps out through
+# a window in the rail's outer wall, flush with it.  The tooth's top face is square, so pulling on the cap (the
+# phone's weight with the head upside down, a knock) only loads the tooth against the window's top edge: it
+# cannot open.  Press both side pads in (1.4 mm) and the teeth clear the windows: the cap lifts off.
 def _edges_at_x(shape, x, tol=1e-4):
     return [e for e in shape.Edges if abs(e.BoundBox.XMin - x) < tol and abs(e.BoundBox.XMax - x) < tol]
 
@@ -699,18 +707,23 @@ def _phone_solid(x0, x1, grow=0.0):
     return soften(b, min(1.2, pt / 5.0))
 
 
-case = rbox(XCO, XF, -CY, CY, CZB, CZT, RP + CW, "x")
-for x_, r_ in ((XCO, P["case_soft_back"]), (XF, P["case_soft_front"])):
+def _prism_yz(pts, x0, x1):                           # polygon in the yz plane extruded along x
+    w = Part.makePolygon([V(x0, y, z) for y, z in pts] + [V(x0, pts[0][0], pts[0][1])])
+    return Part.Face(w).extrude(V(x1 - x0, 0, 0))
+
+
+env = rbox(XCO, XF, -CY, CY, CZB, CZT, RP + CW * 0.6, "x")
+for x_, r_ in ((XCO, 1.6), (XF, 1.0)):
     try:
-        case = case.makeFillet(r_, _edges_at_x(case, x_))
+        env = env.makeFillet(r_, _edges_at_x(env, x_))
     except Exception as e_:
-        print("case edge round %.1f at x %.1f failed: %s" % (r_, x_, e_))
-li = P["case_lip_in"]
+        print("holder edge round %.1f at x %.1f failed: %s" % (r_, x_, e_))
+li = P["holder_lip_in"]
 win = rbox(XB + pt - 0.6, XF + 1.0, YC - pw / 2 + li, YC + pw / 2 - li, -ph / 2 + li, ph / 2 - li, max(RP - li, 2.0), "x")
 bump_c = (ph / 2 - 16.0, YC + pw / 2 - 16.0)       # rear camera module centre (z, y), from the back: top-left
-cam_win = rbox(XCO - 1.0, XB + 0.5, bump_c[1] - 16.0, bump_c[1] + 16.0, bump_c[0] - 16.0, bump_c[0] + 16.0, 6.5, "x")
+cam_win = rbox(XCO - 1.0, XB + 0.3, -pw / 2 + 4.5, bump_c[1] + 15.5, P["holder_back_top"], bump_c[0] + 15.5, 6.0, "x")   # clears the camera bump
 xm = XB + pt / 2.0                                 # side-button line (mid thickness)
-def side_slot(y_side, zc, length, depth=3.4):      # rounded slot through the side wall
+def side_slot(y_side, zc, length, depth=3.4):      # rounded slot through the rail
     y0, y1 = (pw / 2 - 0.6, CY + 1.0) if y_side > 0 else (-CY - 1.0, -pw / 2 + 0.6)
     return rbox(xm - depth / 2, xm + depth / 2, y0, y1, zc - length / 2, zc + length / 2, depth / 2 - 0.01, "y")
 buttons = [side_slot(1, ph / 2 - 27.0, 8.0), side_slot(1, ph / 2 - 41.0, 13.0), side_slot(1, ph / 2 - 56.0, 13.0),   # mute, vol + / -
@@ -722,31 +735,69 @@ socket = fuse([cyl(SL_, SD_ + 0.2, (XCO - 0.2, 0, 0), (1, 0, 0)), cyl(SR_, SD_ -
               [rot_x(box(XCO - 0.2, XL0 + 0.05, -4.6, 4.6, 0.0, SR_), 45.0 + 90.0 * k) for k in range(4)])
 dimples = [Part.makeSphere(1.0, V(XL1 + 0.15, 9.5 * math.sin(math.radians(a_)), 9.5 * math.cos(math.radians(a_))))
            for a_ in (0, 90, 180, 270)]
-KY, KR, KH, KS = P["knob_y"], P["knob_r"], P["knob_h"], P["knob_screw_r"]
-XK = XCO + P["case_back"] - KS - 0.3               # knob / screw axis (inside the back plate)
-ZK1 = ZS + 18.0                                    # screw tip: heat-set insert in the shell
-screws = [cyl(KS, ZK1 - CZB + 1.0, (XK, sy * KY, CZB - 0.5), (0, 0, 1)) for sy in (-1, 1)]
-knob_pockets = [cyl(KR + 0.35, KH + 0.2, (XK, sy * KY, CZB - 0.2), (0, 0, 1)) for sy in (-1, 1)]
-case = cut(case, [_phone_solid(XB, XB + pt, 0.15), win, cam_win, port, socket] + buttons + grille + dimples + screws + knob_pockets)
-# tongues: the end cap carries two tongues up into the shell's back plate (they guide it and carry the knob screws)
-tongues = [box(XCO + 0.9, XB - 0.4, sy * KY - 3.2, sy * KY + 3.2, ZS - 0.01, ZS + 11.0) for sy in (-1, 1)]
-below, above = box(XCO - 5, XF + 5, -CY - 5, CY + 5, CZB - 5, ZS), box(XCO - 5, XF + 5, -CY - 5, CY + 5, ZS, CZT + 5)
-shell = cut(case.common(above), [t.common(case) for t in tongues] +
-            [box(XCO + 0.75, XB - 0.25, sy * KY - 3.35, sy * KY + 3.35, ZS - 0.01, ZS + 11.15) for sy in (-1, 1)])
-endcap = fuse([case.common(below)] + [cut(t, [screws[k]]) for k, t in enumerate(tongues)])
-CASE_COL = "#E7E2D8"                                # starlight
-hadd("case_shell", "neck_tilt", shell, CASE_COL, roll=True, material="PETG", print_=(1.2, 0.35), explode=(70, 0, 160),
-     note="PETG (or PC), printed face down; 2 x M2 heat-set inserts for the knob screws; the phone slides in from the bottom")
-hadd("case_endcap", "neck_tilt", endcap, CASE_COL, roll=True, material="PETG", print_=(1.2, 0.5), explode=(70, 0, 95),
-     note="PETG end cap with the port / speaker openings and two tongues that slide into the shell")
-knobs = []
+frame = cut(env, [_phone_solid(XB - 0.05, XB + pt + 0.35, 0.25), win, cam_win, port, socket] + buttons + grille + dimples)
+
+# buckle latches (one per rail, mirrored): the prong runs down a channel in the rail's back corner (behind the phone,
+# clear of the button openings) to a ~10 x 10 mm press pad that sits in a window in the rail's outer wall, flush.
+# The pad travels down a shallow slot inside the outer wall while the cap is pushed home (its ramp pushes it in),
+# then springs out into the window.
+LT, LG, LL = P["latch_t"], P["latch_gap"], P["latch_len"]
+XL_0, XL_1 = XB - 3.4, XB - 0.8                    # prong (behind the phone back plane)
+XP0, XP1 = XCO + 1.2, XB + pt - 1.2                # press pad width
+ZW0 = ZCAP + P["latch_win_z"]; ZW1 = ZW0 + P["latch_win"]
+WO = 1.4                                           # rail outer wall
+PI = 1.5                                           # pad travel inward when pressed
+PAD_IN = 0.3                                       # pad reaches this far inside the outer wall (rides in the slot)
+channels, windows, prongs = [], [], []
 for sy in (-1, 1):
-    k_ = cyl(KR, KH, (XK, sy * KY, CZB), (0, 0, 1))
-    k_ = cut(k_, [cyl(0.42, KH + 1, (XK + KR * math.cos(2 * math.pi * i / 18), sy * KY + KR * math.sin(2 * math.pi * i / 18), CZB - 0.5),
-                      (0, 0, 1)) for i in range(18)] + [cyl(1.6, 0.4, (XK, sy * KY, CZB - 0.01), (0, 0, 1))])
-    knobs.append(k_.fuse(cyl(1.0, ZK1 - CZB - KH - 0.5, (XK, sy * KY, CZB + KH), (0, 0, 1))))
-hadd("case_knobs", "neck_tilt", fuse(knobs), C["metal"], roll=True, mass=3.0, material="aluminium", explode=(70, 0, 80),
-     note="2 x knurled 6.4 mm aluminium knobs on M2 x 35 screws, flush in the bottom face: turn to draw the end cap onto the phone")
+    yo = CY - WO                                   # inside face of the outer wall
+    channels.append(box(XL_0 - 0.2, XL_1 + 0.2, *sorted((sy * (yo - LT - LG), sy * yo)), ZCAP - LL - 1.0, ZCAP + 0.01))
+    channels.append(box(XP0 - 0.3, XP1 + 0.3, *sorted((sy * (yo - PAD_IN - PI - 0.2), sy * yo)), ZW0 - 0.5, ZCAP + 0.01))   # pad travel slot
+    windows.append(box(XP0 - 0.3, XP1 + 0.3, *sorted((sy * (yo - 0.01), sy * (CY + 1.0))), ZW0, ZW1))
+    prong = box(XL_0, XL_1, *sorted((sy * (yo - LT), sy * yo)), ZW0 + 0.4, ZCAP + 0.5)
+    # pad = tooth: square top face (holds against the window's top edge), ramp underneath, outer face flush
+    ty = [sy * (yo - PAD_IN), sy * (CY - 0.05)]
+    pad = _prism_yz([(ty[0], ZW0 + 0.4), (ty[1], ZW0 + 3.0), (ty[1], ZW1 - 0.3), (ty[0], ZW1 - 0.3)], XP0, XP1)
+    grip = [box(XP0 + 1.0, XP1 - 1.0, *sorted((sy * (CY - 0.45), sy * (CY + 0.5))), ZW0 + 4.4 + 1.6 * k, ZW0 + 5.0 + 1.6 * k)
+            for k in range(3)]                                                       # three grooves: the thumb pad
+    prongs.append(cut(prong.fuse(pad), grip))
+above = box(XCO - 5, XF + 5, -CY - 5, CY + 5, ZCAP, CZT + 5)
+below = box(XCO - 5, XF + 5, -CY - 5, CY + 5, CZB - 5, ZCAP)
+cradle = cut(frame.common(below), channels + windows)
+cap = fuse([frame.common(above)] + prongs)
+# latch proof (canonical builds): pulled outward along the slide-out direction, the closed cap is blocked by the pads;
+# with both pads pressed in (prongs bent inward by PI) the cap slides all the way out.  Volumes in mm^3.
+LATCH_CHECK = None
+if not PREVIEW:
+    def _overlap(a_, b_):
+        try:
+            return a_.common(b_).Volume
+        except Exception:
+            return -1.0
+    cap_body = frame.common(above)
+    pull = cap_body.fuse(prongs[0]).fuse(prongs[1]); pull.translate(V(0, 0, 0.8))
+    blocked = _overlap(pull, cradle)
+    pressed = []
+    for k_, sy in enumerate((-1, 1)):
+        q_ = prongs[k_].copy(); q_.translate(V(0, -sy * (PI - 0.05), 0)); pressed.append(q_)
+    free = 0.0
+    for dz in [0.8] + [4.0 * i for i in range(1, int((LL + 6) / 4.0) + 1)]:
+        moved = [q_.copy() for q_ in pressed]
+        for q_ in moved:
+            q_.translate(V(0, 0, dz))
+        free = max(free, max(_overlap(q_, cradle) for q_ in moved))
+    LATCH_CHECK = dict(pulled_overlap_mm3=round(blocked, 1), pressed_max_overlap_mm3=round(free, 2),
+                       holds=blocked > 5.0, releases=0.0 <= free < 0.5)
+    print("latch: pulled 0.8 mm without pressing -> %.1f mm^3 blocked (%s); both pads pressed -> max overlap %.2f mm^3 over the "
+          "whole slide-out (%s)" % (blocked, "holds" if LATCH_CHECK["holds"] else "DOES NOT HOLD", free,
+                                    "releases" if LATCH_CHECK["releases"] else "DOES NOT RELEASE"))
+CASE_COL = C["ember"]                               # the rover's cradle colour
+hadd("holder_cradle", "neck_tilt", cradle, CASE_COL, roll=True, material="PETG", print_=(1.2, 0.35), explode=(70, 0, 130),
+     note="PETG cradle (bottom cup, side rails with lips, back plate with the bayonet socket); the phone slides in from the top. "
+          "Print on its back, 3 perimeters")
+hadd("holder_cap", "neck_tilt", cap, CASE_COL, roll=True, material="PETG", print_=(1.2, 1.0), explode=(70, 0, 200),
+     note="PETG top cap with two buckle prongs (1.6 mm, print the cap upside down so the prongs stand up, 100 % infill). "
+          "Push in until both teeth click; press both side pads to release")
 
 # the phone (portrait in H, screen toward +x)
 phone = _phone_solid(XB, XB + pt)
@@ -1141,10 +1192,12 @@ NECK = dict(
                      gravity_torque_nm=tilt_tau, share_of_stall_4v8=tilt_tau / (1.8 * KGF_CM), share_of_stall_6v=tilt_tau / (2.2 * KGF_CM)),
     links=NECK_LINKS,
     case=dict(phone="%gx%gx%g mm" % (ph, pw, pt), outer_mm=[round(XF - XCO, 2), round(2 * CY, 2), round(CZT - CZB, 2)],
-              wall_mm=CW, back_mm=P["case_back"], lip_mm=P["case_lip"], orientation=ORIENT,
-              mount="bayonet puck, 4 locked positions (portrait / landscape), lifts off with the phone",
-              knobs="2 x knurled aluminium knobs on M2 x 35 screws in the bottom face", tilt_axis_to_case_back_mm=XCO,
-              mass_g=round(sum(_mass(sh_, kw_) for n_, su_, ro_, sh_, co_, kw_ in HEAD if n_.startswith("case_")), 1)),
+              type="rover-style cradle (bottom cup, side rails with lips, back plate) + snap-in top cap",
+              rail_mm=CW, back_mm=P["holder_back"], lip_mm=P["holder_lip"], orientation=ORIENT,
+              lock="2 buckle latches (flexible prong + square tooth through a window in each rail): weight or a pull on the "
+                   "cap cannot open them; press both side pads to release",
+              mount="bayonet puck, 4 locked positions (portrait / landscape), lifts off with the phone", tilt_axis_to_case_back_mm=XCO,
+              mass_g=round(sum(_mass(sh_, kw_) for n_, su_, ro_, sh_, co_, kw_ in HEAD if n_.startswith("holder_")), 1), latch_check=LATCH_CHECK),
     max_case_drop_below_tilt_axis_at_full_tilt_down_mm=round(L_MAX_DOWN, 1),
 )
 # ---- drive: can the wheels hold the body up?  (static lean the stalled motors can still push back from)
@@ -1188,8 +1241,8 @@ mp = dict(
         rest_alpha_stowed_deg=stand_table[0]["alpha_deg"],
         rest_map_alpha_to_q_deg=stand_map,
         kinematics=stand_table,
-        case=dict(centre_m=[c / 1000.0 for c in CASE_C], half_m=[c / 1000.0 for c in CASE_HALF], lip_m=P["case_lip"] / 1000.0,
-                  note="phone case envelope (box in the neck_tilt frame, portrait); the lip keeps the glass off the floor"),
+        case=dict(centre_m=[c / 1000.0 for c in CASE_C], half_m=[c / 1000.0 for c in CASE_HALF], lip_m=P["holder_lip"] / 1000.0,
+                  note="phone holder envelope (box in the neck_tilt frame, portrait); its lips keep the glass off the floor"),
         bumper=dict(centre_m=[P["bumper_x"] / 1000.0, 0.0, P["bumper_z"] / 1000.0], radius_m=P["bumper_r"] / 1000.0,
                     width_m=P["bumper_w"] / 1000.0,
                     forward_rest_deg=round(math.degrees(math.atan2(P["bumper_x"], -P["bumper_z"]) - math.acos(
@@ -1309,7 +1362,7 @@ print("stand: %d g, leg %.0f mm, stowed rest %.2f deg, alpha 45 -> q %.1f deg, a
 print("FLAMY mass %.1f g  CoM(axle) = (%.1f, %.1f, %.1f) mm  base CoM z = %.1f mm  phone centre z %.1f x %.1f  top of phone %.0f mm above the floor"
       % (M * 1000, com_tot[0] * 1000, com_tot[1] * 1000, com_tot[2] * 1000, b["com_m"][2] * 1000, PHONE_C[2], PHONE_C[0],
          PHONE_C[2] + (pw if LANDSCAPE else ph) / 2 + P["wheel_d"] / 2))
-print("neck: pans %.0f g (CoM %.1f mm off the pan axis), tilts %.0f g, CoM %.1f mm from the tilt axis -> %.3f N m = %.0f %% of MG90S stall at 4.8 V (%.0f %% at 6 V); case %.0f g; the case clears the mast at full tilt-down with %.1f mm to spare"
+print("neck: pans %.0f g (CoM %.1f mm off the pan axis), tilts %.0f g, CoM %.1f mm from the tilt axis -> %.3f N m = %.0f %% of MG90S stall at 4.8 V (%.0f %% at 6 V); holder %.0f g; the holder clears the mast at full tilt-down with %.1f mm to spare"
       % (pan_m, pan_arm, tilt_m, tilt_arm, tilt_tau, 100 * NECK["tilt_moving"]["share_of_stall_4v8"],
          100 * NECK["tilt_moving"]["share_of_stall_6v"], NECK["case"]["mass_g"], L_MAX_DOWN + CZB + ZR))
 print("drive: wheel torque %.3f N m vs body m g l %.3f N m -> stalled motors hold up to %.1f deg of lean"

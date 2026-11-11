@@ -27,7 +27,7 @@ tall to the top of the phone, wheels 66 mm on a 155.5 mm track.
 | +10 … 57 mm, rear | kickstand servo (DS3218MG) hanging under the electronics deck; 130 mm leg stowed up the back, leaning back |
 | 59 mm | electronics deck: ESP32 on sockets, DRV8833, 5 V buck (right), kill switch (left) |
 | 92 mm | top deck: neck base on slotted screws, 6 V servo regulator (left) |
-| 95–216 mm | neck (pan + tilt) and the detachable phone case — see `robots/flamy/docs/HEAD_AND_DRIVES.md` |
+| 95–218 mm | neck (pan + tilt) and the detachable phone holder — see `robots/flamy/docs/HEAD_AND_DRIVES.md` |
 
 **Why the chassis is short and the servo hangs high.** With 66 mm wheels a 76 mm deep deck 21 mm under the
 axle touches the floor at 18° of lean, and a servo on the bottom deck at 22°. The robot could then neither

@@ -190,9 +190,9 @@
   </joint>
   <link name="neck_tilt">
     <inertial>
-      <origin rpy="0 0 0" xyz="0.0285686 -0.000247993 0.00560393"/>
-      <mass value="0.252331"/>
-      <inertia ixx="0.000552975" ixy="-3.12895e-07" ixz="-3.39051e-06" iyy="0.000456835" iyz="3.4258e-06" izz="0.00012053"/>
+      <origin rpy="0 0 0" xyz="0.0285031 3.90324e-05 0.00755096"/>
+      <mass value="0.251971"/>
+      <inertia ixx="0.00055304" ixy="-5.69472e-08" ixz="-4.81358e-06" iyy="0.000445013" iyz="-9.65672e-07" izz="0.000132198"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -202,9 +202,9 @@
       <material name="ember"/>
     </visual>
     <collision name="phone_case">
-      <origin rpy="0 0 0" xyz="0.029675 0 0.0071"/>
+      <origin rpy="0 0 0" xyz="0.030125 0 0.01"/>
       <geometry>
-        <box size="0.01335 0.0759 0.1529"/>
+        <box size="0.01425 0.0807 0.1515"/>
       </geometry>
     </collision>
   </link>
@@ -220,7 +220,7 @@
   <joint name="phone_joint" type="fixed">
     <parent link="neck_tilt"/>
     <child link="phone_link"/>
-    <origin rpy="0 0 0" xyz="0.031325 0 0.008"/>
+    <origin rpy="0 0 0" xyz="0.030825 0 0.01"/>
   </joint>
   <!-- iPhone 13 rear wide camera (approx. +-3 mm): x of the camera link points out of the lens (-x of phone) -->
   <link name="phone_camera_link"/>

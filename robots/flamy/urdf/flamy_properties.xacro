@@ -19,13 +19,13 @@
   <xacro:property name="neck_pan_mass" value="0.0613795"/>
   <xacro:property name="neck_pan_com" value="-0.0107087 0.00374307 0.0457882"/>
   <xacro:macro name="neck_pan_inertia"><inertia ixx="0.000124212" ixy="-9.67428e-07" ixz="3.6264e-06" iyy="0.000122045" iyz="-1.01576e-05" izz="2.56851e-05"/></xacro:macro>
-  <xacro:property name="neck_tilt_mass" value="0.252331"/>
-  <xacro:property name="neck_tilt_com" value="0.0285686 -0.000247993 0.00560393"/>
-  <xacro:macro name="neck_tilt_inertia"><inertia ixx="0.000552975" ixy="-3.12895e-07" ixz="-3.39051e-06" iyy="0.000456835" iyz="3.4258e-06" izz="0.00012053"/></xacro:macro>
+  <xacro:property name="neck_tilt_mass" value="0.251971"/>
+  <xacro:property name="neck_tilt_com" value="0.0285031 3.90324e-05 0.00755096"/>
+  <xacro:macro name="neck_tilt_inertia"><inertia ixx="0.00055304" ixy="-5.69472e-08" ixz="-4.81358e-06" iyy="0.000445013" iyz="-9.65672e-07" izz="0.000132198"/></xacro:macro>
   <xacro:property name="wheel_mass" value="0.0541363"/>
   <xacro:property name="wheel_com_abs_y" value="0.00136692"/>
   <xacro:macro name="wheel_inertia"><inertia ixx="3.4226e-05" ixy="-1.70517e-15" ixz="-2.26955e-14" iyy="6.24877e-05" iyz="4.92215e-15" izz="3.4226e-05"/></xacro:macro>
-  <xacro:property name="phone_xyz" value="0.031325 0 0.008"/>  <!-- in the neck_tilt frame -->
+  <xacro:property name="phone_xyz" value="0.030825 0 0.01"/>  <!-- in the neck_tilt frame -->
   <xacro:property name="rear_cam_xyz" value="-0.005425 0.02655 0.06415"/>
   <xacro:property name="front_cam_xyz" value="0.003825 -0.008 0.06785"/>
   <!-- rear kickstand: stand link frame = servo axis (pivot); 0 = stowed, + = leg swings back/down (axis -y) -->
@@ -44,6 +44,6 @@
   <xacro:property name="bumper_xyz" value="0.11 0 0.06"/>
   <xacro:property name="bumper_r" value="0.006"/>
   <xacro:property name="bumper_w" value="0.104"/>
-  <xacro:property name="case_xyz" value="0.029675 0 0.0071"/>  <!-- in the neck_tilt frame -->
-  <xacro:property name="case_size" value="0.01335 0.0759 0.1529"/>
+  <xacro:property name="case_xyz" value="0.030125 0 0.01"/>  <!-- in the neck_tilt frame -->
+  <xacro:property name="case_size" value="0.01425 0.0807 0.1515"/>
 </robot>

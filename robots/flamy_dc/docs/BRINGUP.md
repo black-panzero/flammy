@@ -23,7 +23,7 @@
 5. **First balance**, hand ready.
 6. **Neck**: Live page → Head tab, drag the dot (or Tune page, group Neck: `neck_pan_deg` ±90, `neck_tilt_deg` −30 … +60). If a
    servo turns the wrong way, rebuild with `-DNECK_PAN_SIGN=-1.0f` or `-DNECK_TILT_SIGN=-1.0f`.
-7. **Phone**: put it in its case (two knobs, finger tight), twist the case onto the puck until it clicks, pair.
+7. **Phone**: press both side pads, lift the holder's top cap, slide the phone in, click the cap back on, twist the holder onto the puck until it clicks, pair.
 
 ## What to expect
 
@@ -45,8 +45,8 @@ Kickstand and falls (simulator):
 |---|---|
 | get-up from resting on the stand | 4 / 4, balancing 1.4–1.5 s after arming |
 | backward shove up to 4 N × 0.3 s | caught, rests at 46° on tyres + stand foot, phone 67 mm up |
-| harder backward shove (8 N × 0.3 s) | tumbles over the stand onto the case's back at about 0.5 m/s; lift it by hand |
-| forward shove 3 N × 0.3 s or more | tumbles over the bumper onto the case, screen side down (the lip lands, the glass does not), 0.5–1.5 m/s; lift it by hand |
+| harder backward shove (8 N × 0.3 s) | tumbles over the stand onto the holder's back at about 0.5 m/s; lift it by hand |
+| forward shove 3 N × 0.3 s or more | tumbles over the bumper onto the holder, screen side down (the lips land, the glass does not), 0.4–1.6 m/s; lift it by hand |
 
 Limits: two TT motors can hold only about 10° of lean, so anything beyond a 2 N tap tips it, and it does
 not get up from face-down by itself. The simulator has no wheel slip model beyond friction and assumes a

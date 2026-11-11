@@ -306,6 +306,7 @@ VIEWS = {
     # the phone case close up (target in the axle frame, mm)
     "head_front34": dict(name="head_front34", az=28, el=12, dist=560, target=[20.0, 0.0, 250.0]),
     "head_rear34": dict(name="head_rear34", az=208, el=16, dist=560, target=[10.0, 0.0, 245.0]),
+    "head_latch": dict(name="head_latch", az=118, el=12, dist=330, fov=22.0, target=[22.0, 30.0, 268.0]),
 }
 
 if __name__ == "__main__":

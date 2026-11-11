@@ -276,7 +276,7 @@ phys = f"""physical:                       # mm / g, from CAD (robots/flamy/cad/
   phone_slide_x: {phone[0] * 1000:.1f}              # phone centre ahead of the axle; neck base slots trim +-{P['rail_travel']:g}
   neck_pan_deg: [-{P['pan_limit_deg']:g}, {P['pan_limit_deg']:g}]          # MG90S in the neck base, + = look left
   neck_tilt_deg: [-{P['tilt_down_deg']:g}, {P['tilt_up_deg']:g}]         # MG90S on the fork, + = look up
-  phone_case_outer: [{NK['case']['outer_mm'][0]:g}, {NK['case']['outer_mm'][1]:g}, {NK['case']['outer_mm'][2]:g}]   # detachable case (depth, width, height mm); bayonet: portrait / landscape
+  phone_case_outer: [{NK['case']['outer_mm'][0]:g}, {NK['case']['outer_mm'][1]:g}, {NK['case']['outer_mm'][2]:g}]   # phone holder: rover-style cradle + snap-in top cap (depth, width, height mm); bayonet: portrait / landscape
   axle_height: {P['wheel_d'] / 2:g}                # = wheel radius
   ground_clearance: {P['wheel_d'] / 2 + P['deck1_z']:g}
   stand_pivot: [{SP[0] * 1000:g}, {SP[2] * 1000:g}]         # x, z from the axle: servo axis of the rear kickstand

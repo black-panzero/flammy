@@ -4,7 +4,7 @@
     FLAMY_DOC=robots/flamy/cad/Flamy_TT.FCStd freecadcmd robots/flamy/cad/check_interference.py
 
 Prints every pair of solids whose common volume exceeds FLAMY_TOL mm^3 (default 2), except pairs that are
-meant to share space (a screw in its tapped hole, a horn on its spline, the case knobs in their screw holes ...).
+meant to share space (a screw in its tapped hole, a horn on its spline, the bayonet puck on the tilt block ...).
 Exit status is the number of unexpected pairs.
 """
 import os
@@ -19,7 +19,7 @@ DOC = os.environ.get("FLAMY_DOC") or os.path.join(HERE, "Flamy.FCStd")
 TOL = float(os.environ.get("FLAMY_TOL", 2.0))
 # pairs that overlap on purpose (name prefixes, order-free)
 OK = [("pan_servo_spline", "pan_horn"), ("tilt_servo_spline", "tilt_horn"), ("tilt_idler_screw", "tilt_block"),
-      ("case_knobs", "case_"), ("case_mount", "tilt_block"),
+      ("case_mount", "tilt_block"),
       ("iphone13", "iphone13"), ("iphone13", "face_eyes"),
       ("stand_servo", "stand_"), ("stand_", "stand_"), ("front_bumper", "bumper_frame"), ("motor_", "motor_"),
       ("left_wheel", "left_wheel"), ("right_wheel", "right_wheel"), ("left_wheel", "motor_L"), ("right_wheel", "motor_R"),
