@@ -25,10 +25,10 @@ MIME = {
     ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon", ".wasm": "application/wasm",
     ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".stl": "model/stl",
-    ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".xml": "application/xml",
-    ".map": "application/json", ".txt": "text/plain", ".md": "text/markdown", ".urdf": "application/xml",
+    ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".xml": "application/xml", ".crt": "application/x-x509-ca-cert",
+    ".map": "application/json", ".webmanifest": "application/manifest+json", ".txt": "text/plain", ".md": "text/markdown", ".urdf": "application/xml",
 }
-TEXT_TYPES = ("text/", "application/json", "image/svg+xml", "application/xml")
+TEXT_TYPES = ("text/", "application/json", "application/manifest+json", "image/svg+xml", "application/xml")
 
 
 def content_type(suffix: str) -> str:
@@ -58,6 +58,9 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME}
     ws_port = 8765
     robots_dir: Optional[Path] = None
+    secure = False                      # this handler serves the https port (then ws_port is the wss port)
+    ca_file: Optional[Path] = None      # our CA's public certificate, for the phone to install (/ca.crt)
+    https_port: Optional[int] = None
 
     def guess_type(self, path) -> str:  # web UI files: same MIME table, utf-8 for text
         return content_type(Path(str(path)).suffix) if Path(str(path)).suffix.lower() in MIME \
@@ -79,8 +82,13 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         path = self.path.split("?", 1)[0]
         if path == "/api/config":
-            body = json.dumps({"ws_port": self.ws_port, "ws_ui": f"/ui", "ws_phone": "/phone"}).encode()
+            body = json.dumps({"ws_port": self.ws_port, "ws_ui": f"/ui", "ws_phone": "/phone", "ws_face": "/face",
+                               "ws_scheme": "wss" if self.secure else "ws", "https_port": self.https_port}).encode()
             return self._send_bytes(body, "application/json")
+        if path == "/ca.crt":             # public certificate only; iOS offers to install it as a profile
+            if self.ca_file is None or not Path(self.ca_file).is_file():
+                return self.send_error(404, "not found")
+            return self._send_bytes(Path(self.ca_file).read_bytes(), "application/x-x509-ca-cert")
         if path.startswith(ASSET_PREFIX):  # legacy alias: /assets/robots/<id>/cad/renders/<file>
             return self._robot_file(path[len(ASSET_PREFIX):], only=("cad", "renders"))
         if path.startswith(ROBOT_PREFIX) and path.endswith("/" + CAD_ZIP) and path.count("/") == 3:
@@ -164,13 +172,40 @@ class StaticServer:
     def __init__(self, web_dir: Path, host: str = "0.0.0.0", port: int = 8080, ws_port: int = 8765,
                  robots_dir: Optional[Path] = None) -> None:
         self.web_dir = Path(web_dir)
-        handler = type("Handler", (_Handler,), {"ws_port": ws_port,
-                                                "robots_dir": Path(robots_dir) if robots_dir else None})
+        self.host, self._robots = host, Path(robots_dir) if robots_dir else None
+        self._handler = handler = type("Handler", (_Handler,), {"ws_port": ws_port, "robots_dir": self._robots})
         self.httpd = http.server.ThreadingHTTPServer(
             (host, port), functools.partial(handler, directory=str(self.web_dir)))
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
         self._thread: Optional[threading.Thread] = None
+        self.https: Optional[http.server.ThreadingHTTPServer] = None
+        self._tls_thread: Optional[threading.Thread] = None
+
+    def start_tls(self, port: int, wss_port: int, cert: Path, key: Path, ca: Path) -> int:
+        """The same files on https (for the phone). The TLS handshake runs in the request's own thread, so a
+        client that stalls it cannot hold up the others."""
+        from .tls import server_context
+        ctx = server_context(cert, key)
+        handler = type("SecureHandler", (_Handler,), {"ws_port": wss_port, "robots_dir": self._robots, "secure": True,
+                                                      "ca_file": Path(ca)})
+
+        class _TLSServer(http.server.ThreadingHTTPServer):
+            def get_request(self):
+                sock, addr = self.socket.accept()
+                sock.settimeout(20)
+                return ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False), addr
+
+            def handle_error(self, request, client_address):   # refused certificates, scanners: not our errors
+                log.debug("https request from %s failed", client_address)
+
+        self.https = _TLSServer((self.host, port), functools.partial(handler, directory=str(self.web_dir)))
+        self.https.daemon_threads = True
+        self._handler.ca_file = Path(ca)
+        self._handler.https_port = handler.https_port = self.https.server_address[1]
+        self._tls_thread = threading.Thread(target=self.https.serve_forever, name="https", daemon=True)
+        self._tls_thread.start()
+        return self.https.server_address[1]
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="http", daemon=True)
@@ -178,6 +213,9 @@ class StaticServer:
         log.info("web UI on http://localhost:%d/ (serving %s)", self.port, self.web_dir)
 
     def stop(self) -> None:
+        if self.https is not None:
+            self.https.shutdown()
+            self.https.server_close()
         self.httpd.shutdown()
         self.httpd.server_close()
         if self._thread:

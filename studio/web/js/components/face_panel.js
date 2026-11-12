@@ -1,8 +1,11 @@
 // Face tab: preview the robot's face in every style and expression, portrait or landscape.
 // Two parts: `el` (the side-card controls) and `pane` (the big view in the Live stage, a phone with the face on it,
 // or "All": every expression of the chosen style at once). Every robot gets it: they all wear the phone as a face.
-// The face mirrors the phone's live emote and the face of a running move, so it also shows what the robot shows.
+// The face is shared through Studio (`face` messages): a style or expression picked here shows on every face display
+// (the phone running web/face.html) and on every other Studio window, and a pick on the phone shows here.
+// It also follows the phone app's live emote and the face of a running move.
 import { h, setText } from '../ui.js';
+import { send } from '../ws.js';
 import { onFrame, fitCanvas, reducedMotion } from '../frame.js';
 import { EXPRESSIONS, THEMES, THEME, EXPR, flatPose, resolveExpr } from '../face/face_model.js';
 import { drawPhone, drawScreen } from '../face/face_render.js';
@@ -52,9 +55,11 @@ export function facePanel(ws) {
   // ---------- stage pane ----------
   const canvas = h('canvas.face-canvas', { role: 'img', 'aria-label': 'Face preview' });
   const tag = h('span.face-tag');
+  const linkDot = h('i.face-link-dot'), linkText = h('span');
+  const link = h('span.face-link', { role: 'status' }, linkDot, linkText);
   const viewSeg = h('div.seg.face-view-seg', { role: 'group', 'aria-label': 'One face or all expressions' },
     [['one', 'One'], ['all', 'All']].map(([k, l]) => h('button', { type: 'button', 'data-k': k, 'aria-pressed': 'false', onclick: () => setView(k) }, l)));
-  const pane = h('div.stage-pane.pane-face', canvas, tag, viewSeg, h('div.face-bar', orientSeg, lookSeg, blinkBtn));
+  const pane = h('div.stage-pane.pane-face', canvas, tag, link, viewSeg, h('div.face-bar', orientSeg, lookSeg, blinkBtn));
 
   // ---------- state changes ----------
   function paint() {
@@ -68,8 +73,9 @@ export function facePanel(ws) {
     setText(tag, st.view === 'all' ? `${THEME[st.theme].label} · all expressions · ${st.orient}` : `${EXPR[st.expr].label} · ${THEME[st.theme].label} · ${st.orient}`);
     canvas.setAttribute('aria-label', `Face preview: ${EXPR[st.expr].label}, ${THEME[st.theme].label} style, ${st.orient}`);
   }
-  function setTheme(k) { st.theme = k; save(); paint(); }
-  function setExpr(k, from) { st.expr = k; target = flatPose(k); setText(source, from && from !== 'you' ? `from the ${from}` : ''); if (from === 'you') save(); paint(); }
+  // user picks go to Studio, which tells the phone screen and every other window
+  function setTheme(k, remote) { st.theme = k; save(); paint(); if (!remote) send({ type: 'face', theme: k }); }
+  function setExpr(k, from) { st.expr = k; target = flatPose(k); setText(source, from && from !== 'you' && from !== 'studio' ? `from ${from.startsWith('move ') ? from : 'the ' + from}` : ''); if (from === 'you') { save(); send({ type: 'face', expr: k }); } paint(); }
   function setOrient(k) { st.orient = k; save(); paint(); }
   function setLook(k) { st.look = k; save(); paint(); }
   function setView(k) { st.view = k; save(); paint(); }
@@ -175,8 +181,27 @@ export function facePanel(ws) {
   const offMove = ws.on('move', (m) => {
     if (!m || (m.robot && m.robot !== D.id) || m.status !== 'running') return;
     const row = (D.moves || []).find(x => x.name === m.name);
-    const k = resolveExpr(row?.face); if (k) setExpr(k, `move ${row.title || m.name}`);
+    const k = resolveExpr(row?.face); if (k) setExpr(k, `move ${m.name}`);
   });
+
+  // the shared face from Studio: someone picked a face in another window or on the phone screen, or a move set it
+  const offFace = ws.on('face', (f) => {
+    if (!f) return;
+    if (THEME[f.theme] && f.theme !== st.theme) setTheme(f.theme, true);
+    const k = resolveExpr(f.expr);
+    const from = f.from && f.from !== 'studio' ? f.from : '';
+    if (k && (k !== st.expr || from)) setExpr(k, from || 'studio');
+    else if (k) setText(source, '');
+  }, { now: true });
+  // is the phone showing this face right now?
+  const offDisplays = ws.on('faceDisplays', (d) => {
+    const list = d?.displays || [], url = (d?.urls || [])[0];
+    link.classList.toggle('is-on', list.length > 0);
+    if (list.length) setText(linkText, `Showing on ${list[0].name}${list.length > 1 ? ` and ${list.length - 1} more` : ''}`);
+    else setText(linkText, url ? `No phone screen. On the phone open ${url.replace(/^http:\/\//, '')}` : 'No phone screen connected');
+    link.title = list.length ? list.map(x => `${x.name}${x.standalone ? ' (installed app)' : ''} · ${x.addr || ''}`).join('\n')
+      : 'Open the address in Safari on the phone, then Share, Add to Home Screen';
+  }, { now: true });
 
   // the server's descriptor can arrive after this panel was built from the client-side fallback
   const offDesc = ws.on('descRev', () => {
@@ -187,6 +212,6 @@ export function facePanel(ws) {
   paint();
   return {
     el, pane,
-    destroy: () => { offFrame(); offThumb(); offEmote?.(); offMove?.(); offDesc?.(); },
+    destroy: () => { offFrame(); offThumb(); offEmote?.(); offMove?.(); offDesc?.(); offFace?.(); offDisplays?.(); },
   };
 }

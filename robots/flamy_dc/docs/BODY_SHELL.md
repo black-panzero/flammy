@@ -50,8 +50,8 @@ Two halves that meet on the plane through the wheel axis (front half, rear half)
   screw tab hangs through a slot. A hole in each half lines up with one of the motor's M3 holes if you want to add
   an M3 x 25 through-bolt.
 - **Battery at the bottom**: the bay is 79 x 77.6 x 30 mm on the floor between the motors. A drop-in cradle holds
-  the holder between two sprung fences. `FLAMY_BATTERY` builds the cradle for 2 x 18650 (default), 3 x 18650 or
-  2 x 21700. The cradle pocket is also the trim weight: the script moves the battery fore and aft to put the centre
+  the holder between two sprung fences. `FLAMY_BATTERY` builds the cradle for 2 x 18650 (default) or 2 x 21700. Three
+  cells no longer fit since the tail servo went in (and 12.6 V is above the DRV8833 limit). The cradle pocket is also the trim weight: the script moves the battery fore and aft to put the centre
   of mass over the axle.
 - **Shelves**: two flat plates slide into rails and are trapped when the body closes. The low shelf (just above the
   battery) carries the IMU on the axle line and the 5 V converter. The high shelf (above the motor cans) carries
@@ -208,13 +208,16 @@ Only the ESP32-S3 size comes from a manufacturer drawing; the others are typical
 by up to a millimetre. Measure your boards and rebuild with `FLAMY_BOARD_MCU=length,width` (same for `_DRIVER`,
 `_IMU`, `_BUCK`). The ESP32 sits pins up so jumper wires plug on from above, with its USB socket at the rear slot.
 
+Interior allocation and clearances: `robots/flamy_shell/docs/BUILD.md` ("Inside the body"). Per-part pre-print
+inspection: `robots/flamy_shell/docs/PRINT_INSPECTION.md` (`cad/body/inspect_print.py`).
+
 ## 8. Not done yet
 
 - Nothing has been printed. Every fit is a first guess that the gauge and a test print have to confirm.
 - Face down the robot cannot get up, and a forward fall lands on the phone holder (there is no front bumper).
   With the motors off it tips forward, because the centre of mass is 3 to 4 mm ahead of the axle.
 - A fast backward fall is not caught; the robot lands on its back and then gets up.
-- The tail servo needs its own 6 V, 4 A regulator. It has no cradle in the body yet.
+- The tail servo's 6 V regulator defaults to a second LM2596, which is at its 3 A limit when the servo stalls.
 - `pitch_trim_deg` defaults to -2.0 for the forward centre of mass; re-measure on the real robot.
 - Tail leg strength: 8 x 7 mm solid PETG sees about 25 MPa at servo stall by a hand estimate; not tested.
 - The mast, tilt block and holder are read from `cad/Flamy_TT.FCStd`; rebuild after any change there.

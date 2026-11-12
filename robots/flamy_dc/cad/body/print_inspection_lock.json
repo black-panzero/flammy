@@ -1,0 +1,720 @@
+{
+ "robot": "flamy_shell",
+ "limits": {
+  "bed_mm": [
+   220.0,
+   220.0,
+   250.0
+  ],
+  "wall_fail_mm": 0.8,
+  "wall_warn_mm": 1.2,
+  "bridge_warn_mm": 12.0,
+  "bridge_fail_mm": 30.0,
+  "slope_warn_mm2": 40.0,
+  "slope_fail_mm2": 400.0,
+  "slender_warn": 6.0,
+  "contact_warn_mm2": 60.0,
+  "rays": 700
+ },
+ "clashes_in_assembly": [],
+ "parts": [
+  {
+   "part": "shell_front",
+   "file": "print/shell_front.stl",
+   "material": "PETG",
+   "mass_g": 114.1,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 13736,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 97.59,
+    "normals_outward": true,
+    "size_mm": [
+     125.0,
+     124.0,
+     42.0
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 11421.6,
+    "slenderness": 0.39,
+    "overhang_slope_mm2": 27.1,
+    "ceiling_mm2": 139.6,
+    "widest_ceiling_span_mm": 3.8,
+    "ceilings_top3": [
+     {
+      "span_mm": 3.8,
+      "area_mm2": 34.1,
+      "z_mm": 35.8
+     },
+     {
+      "span_mm": 3.8,
+      "area_mm2": 34.1,
+      "z_mm": 35.8
+     },
+     {
+      "span_mm": 3.8,
+      "area_mm2": 34.1,
+      "z_mm": 35.8
+     }
+    ],
+    "wall_min_mm": 1.03,
+    "wall_p02_mm": 1.6,
+    "wall_median_mm": 2.4,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "shell_rear",
+   "file": "print/shell_rear.stl",
+   "material": "PETG",
+   "mass_g": 109.8,
+   "verdict": "PASS WITH NOTES",
+   "fails": [],
+   "notes": [
+    "56 mm2 of slope steeper than 45 deg: expect rough undersides there",
+    "bridge of 12 mm: print with bridging fan on, may sag slightly"
+   ],
+   "checks": {
+    "facets": 14406,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 93.9,
+    "normals_outward": true,
+    "size_mm": [
+     125.0,
+     124.0,
+     44.0
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 10353.4,
+    "slenderness": 0.43,
+    "overhang_slope_mm2": 55.9,
+    "ceiling_mm2": 1016.1,
+    "widest_ceiling_span_mm": 12.3,
+    "ceilings_top3": [
+     {
+      "span_mm": 12.3,
+      "area_mm2": 579.2,
+      "z_mm": 7.6
+     },
+     {
+      "span_mm": 3.4,
+      "area_mm2": 84.0,
+      "z_mm": 26.0
+     },
+     {
+      "span_mm": 3.0,
+      "area_mm2": 23.0,
+      "z_mm": 32.0
+     }
+    ],
+    "wall_min_mm": 1.19,
+    "wall_p02_mm": 1.2,
+    "wall_median_mm": 2.4,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "visor",
+   "file": "print/visor.stl",
+   "material": "PETG",
+   "mass_g": 3.2,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 428,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 2.74,
+    "normals_outward": true,
+    "size_mm": [
+     14.0,
+     64.0,
+     4.0
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 853.6,
+    "slenderness": 0.14,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 0.0,
+    "widest_ceiling_span_mm": 0.0,
+    "ceilings_top3": [],
+    "wall_min_mm": 2.0,
+    "wall_p02_mm": 2.0,
+    "wall_median_mm": 4.0,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "shelf_low",
+   "file": "print/shelf_low.stl",
+   "material": "PETG",
+   "mass_g": 14.9,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 908,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 12.79,
+    "normals_outward": true,
+    "size_mm": [
+     78.4,
+     77.2,
+     8.1
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 4888.3,
+    "slenderness": 0.12,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 14.4,
+    "widest_ceiling_span_mm": 0.8,
+    "ceilings_top3": [
+     {
+      "span_mm": 0.8,
+      "area_mm2": 3.6,
+      "z_mm": 6.8
+     },
+     {
+      "span_mm": 0.8,
+      "area_mm2": 3.6,
+      "z_mm": 6.8
+     },
+     {
+      "span_mm": 0.8,
+      "area_mm2": 3.6,
+      "z_mm": 6.8
+     }
+    ],
+    "wall_min_mm": 1.3,
+    "wall_p02_mm": 1.3,
+    "wall_median_mm": 2.4,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "shelf_high",
+   "file": "print/shelf_high.stl",
+   "material": "PETG",
+   "mass_g": 25.8,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 1104,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 22.12,
+    "normals_outward": true,
+    "size_mm": [
+     78.4,
+     118.4,
+     10.6
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 8502.7,
+    "slenderness": 0.11,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 27.9,
+    "widest_ceiling_span_mm": 1.9,
+    "ceilings_top3": [
+     {
+      "span_mm": 1.9,
+      "area_mm2": 5.3,
+      "z_mm": 2.4
+     },
+     {
+      "span_mm": 0.8,
+      "area_mm2": 3.6,
+      "z_mm": 9.2
+     },
+     {
+      "span_mm": 0.8,
+      "area_mm2": 3.6,
+      "z_mm": 6.8
+     }
+    ],
+    "wall_min_mm": 0.75,
+    "wall_p02_mm": 1.3,
+    "wall_median_mm": 2.4,
+    "wall_under_0p8_share": 0.004
+   }
+  },
+  {
+   "part": "wheel",
+   "file": "print/wheel.stl",
+   "material": "PETG",
+   "mass_g": 46.5,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 3660,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 43.01,
+    "normals_outward": true,
+    "size_mm": [
+     95.2,
+     95.2,
+     24.4
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 6621.6,
+    "slenderness": 0.3,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 486.6,
+    "widest_ceiling_span_mm": 10.9,
+    "ceilings_top3": [
+     {
+      "span_mm": 10.9,
+      "area_mm2": 185.3,
+      "z_mm": 1.2
+     },
+     {
+      "span_mm": 2.9,
+      "area_mm2": 17.9,
+      "z_mm": 13.9
+     },
+     {
+      "span_mm": 2.4,
+      "area_mm2": 283.3,
+      "z_mm": 0.6
+     }
+    ],
+    "wall_min_mm": 1.4,
+    "wall_p02_mm": 1.5,
+    "wall_median_mm": 2.99,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "tyre",
+   "file": "print/tyre.stl",
+   "material": "TPU",
+   "mass_g": 22.0,
+   "verdict": "PASS WITH NOTES",
+   "fails": [],
+   "notes": [
+    "42 mm2 of slope steeper than 45 deg: expect rough undersides there",
+    "TPU: direct-drive extruder, 20-25 mm/s, no retraction tuning assumed"
+   ],
+   "checks": {
+    "facets": 2664,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 18.25,
+    "normals_outward": true,
+    "size_mm": [
+     100.0,
+     100.0,
+     17.0
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 698.5,
+    "slenderness": 0.64,
+    "overhang_slope_mm2": 42.3,
+    "ceiling_mm2": 0.0,
+    "widest_ceiling_span_mm": 0.0,
+    "ceilings_top3": [],
+    "wall_min_mm": 2.39,
+    "wall_p02_mm": 2.96,
+    "wall_median_mm": 3.86,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "cap",
+   "file": "print/cap.stl",
+   "material": "PETG",
+   "mass_g": 0.5,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 416,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 0.41,
+    "normals_outward": true,
+    "size_mm": [
+     16.0,
+     16.0,
+     11.6
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 200.6,
+    "slenderness": 0.82,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 0.0,
+    "widest_ceiling_span_mm": 0.0,
+    "ceilings_top3": [],
+    "wall_min_mm": 1.2,
+    "wall_p02_mm": 1.2,
+    "wall_median_mm": 2.1,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "tail_leg",
+   "file": "print/tail_leg.stl",
+   "material": "PETG",
+   "mass_g": 9.8,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 1308,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 7.75,
+    "normals_outward": true,
+    "size_mm": [
+     23.5,
+     108.5,
+     8.0
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 968.4,
+    "slenderness": 0.26,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 0.0,
+    "widest_ceiling_span_mm": 0.0,
+    "ceilings_top3": [],
+    "wall_min_mm": 2.38,
+    "wall_p02_mm": 2.42,
+    "wall_median_mm": 8.0,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "tail_foot",
+   "file": "print/tail_foot.stl",
+   "material": "TPU",
+   "mass_g": 1.0,
+   "verdict": "PASS WITH NOTES",
+   "fails": [],
+   "notes": [
+    "TPU: direct-drive extruder, 20-25 mm/s, no retraction tuning assumed"
+   ],
+   "checks": {
+    "facets": 428,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 0.79,
+    "normals_outward": true,
+    "size_mm": [
+     10.2,
+     14.1,
+     11.2
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 132.6,
+    "slenderness": 0.97,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 85.1,
+    "widest_ceiling_span_mm": 7.2,
+    "ceilings_top3": [
+     {
+      "span_mm": 7.2,
+      "area_mm2": 85.1,
+      "z_mm": 9.7
+     }
+    ],
+    "wall_min_mm": 1.5,
+    "wall_p02_mm": 1.5,
+    "wall_median_mm": 1.5,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "neck_mast",
+   "file": "print/neck_mast.stl",
+   "material": "bought",
+   "mass_g": 19.4,
+   "verdict": "FAIL",
+   "fails": [
+    "walls thinner than 0.8 mm on 3 % of the surface (2nd percentile 0.69 mm)"
+   ],
+   "notes": [
+    "83 mm2 of slope steeper than 45 deg: expect rough undersides there"
+   ],
+   "checks": {
+    "facets": 1652,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 19.85,
+    "normals_outward": true,
+    "size_mm": [
+     41.5,
+     36.0,
+     104.0
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 495.6,
+    "slenderness": 4.67,
+    "overhang_slope_mm2": 83.0,
+    "ceiling_mm2": 471.9,
+    "widest_ceiling_span_mm": 9.5,
+    "ceilings_top3": [
+     {
+      "span_mm": 9.5,
+      "area_mm2": 157.6,
+      "z_mm": 71.0
+     },
+     {
+      "span_mm": 5.4,
+      "area_mm2": 104.0,
+      "z_mm": 86.0
+     },
+     {
+      "span_mm": 5.4,
+      "area_mm2": 92.8,
+      "z_mm": 101.3
+     }
+    ],
+    "wall_min_mm": 0.01,
+    "wall_p02_mm": 0.69,
+    "wall_median_mm": 5.24,
+    "wall_under_0p8_share": 0.031
+   }
+  },
+  {
+   "part": "neck_turret",
+   "file": "print/neck_turret.stl",
+   "material": "PETG",
+   "mass_g": 25.6,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 2116,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 20.17,
+    "normals_outward": true,
+    "size_mm": [
+     69.6,
+     69.6,
+     22.1
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 3337.2,
+    "slenderness": 0.38,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 15.9,
+    "widest_ceiling_span_mm": 2.6,
+    "ceilings_top3": [
+     {
+      "span_mm": 2.6,
+      "area_mm2": 15.9,
+      "z_mm": 1.6
+     }
+    ],
+    "wall_min_mm": 0.37,
+    "wall_p02_mm": 1.78,
+    "wall_median_mm": 3.0,
+    "wall_under_0p8_share": 0.004
+   }
+  },
+  {
+   "part": "neck_stalk",
+   "file": "print/neck_stalk.stl",
+   "material": "PETG",
+   "mass_g": 17.0,
+   "verdict": "PASS WITH NOTES",
+   "fails": [],
+   "notes": [
+    "tall for its footprint (height / sqrt(contact) = 6.7): brim, slow outer walls"
+   ],
+   "checks": {
+    "facets": 448,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 13.37,
+    "normals_outward": true,
+    "size_mm": [
+     21.4,
+     40.0,
+     84.2
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 158.8,
+    "slenderness": 6.68,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 0.0,
+    "widest_ceiling_span_mm": 0.0,
+    "ceilings_top3": [],
+    "wall_min_mm": 1.6,
+    "wall_p02_mm": 1.6,
+    "wall_median_mm": 42.9,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "neck_hood",
+   "file": "print/neck_hood.stl",
+   "material": "PETG",
+   "mass_g": 24.6,
+   "verdict": "PASS",
+   "fails": [],
+   "notes": [],
+   "checks": {
+    "facets": 468,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 19.33,
+    "normals_outward": true,
+    "size_mm": [
+     21.6,
+     76.8,
+     44.5
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 1458.3,
+    "slenderness": 1.17,
+    "overhang_slope_mm2": 3.7,
+    "ceiling_mm2": 142.8,
+    "widest_ceiling_span_mm": 9.5,
+    "ceilings_top3": [
+     {
+      "span_mm": 9.5,
+      "area_mm2": 136.5,
+      "z_mm": 42.3
+     },
+     {
+      "span_mm": 0.9,
+      "area_mm2": 6.3,
+      "z_mm": 43.6
+     }
+    ],
+    "wall_min_mm": 0.84,
+    "wall_p02_mm": 1.22,
+    "wall_median_mm": 13.89,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "battery_cradle",
+   "file": "print/battery_cradle.stl",
+   "material": "PETG",
+   "mass_g": 12.2,
+   "verdict": "PASS WITH NOTES",
+   "fails": [],
+   "notes": [
+    "74 mm2 of slope steeper than 45 deg: expect rough undersides there",
+    "thinnest walls about 0.8 mm (2nd percentile): three perimeters will not fit, check the slicer preview"
+   ],
+   "checks": {
+    "facets": 396,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 10.45,
+    "normals_outward": true,
+    "size_mm": [
+     78.5,
+     60.0,
+     23.4
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 3147.1,
+    "slenderness": 0.42,
+    "overhang_slope_mm2": 74.5,
+    "ceiling_mm2": 120.0,
+    "widest_ceiling_span_mm": 1.3,
+    "ceilings_top3": [
+     {
+      "span_mm": 1.3,
+      "area_mm2": 60.0,
+      "z_mm": 22.2
+     },
+     {
+      "span_mm": 1.3,
+      "area_mm2": 60.0,
+      "z_mm": 22.2
+     }
+    ],
+    "wall_min_mm": 0.85,
+    "wall_p02_mm": 0.85,
+    "wall_median_mm": 2.4,
+    "wall_under_0p8_share": 0.0
+   }
+  },
+  {
+   "part": "shaft_fit_gauge",
+   "file": "print/shaft_fit_gauge.stl",
+   "material": "PETG",
+   "mass_g": 9.2,
+   "verdict": "PASS WITH NOTES",
+   "fails": [],
+   "notes": [
+    "thinnest walls about 0.8 mm (2nd percentile): three perimeters will not fit, check the slicer preview"
+   ],
+   "checks": {
+    "facets": 828,
+    "open_edges": 0,
+    "nonmanifold_edges": 0,
+    "degenerate_facets": 0,
+    "bodies": 1,
+    "volume_cm3": 7.22,
+    "normals_outward": true,
+    "size_mm": [
+     72.0,
+     14.0,
+     8.0
+    ],
+    "z_min_mm": 0.0,
+    "bed_contact_mm2": 902.2,
+    "slenderness": 0.27,
+    "overhang_slope_mm2": 0.0,
+    "ceiling_mm2": 0.0,
+    "widest_ceiling_span_mm": 0.0,
+    "ceilings_top3": [],
+    "wall_min_mm": 0.8,
+    "wall_p02_mm": 0.8,
+    "wall_median_mm": 8.0,
+    "wall_under_0p8_share": 0.058
+   }
+  }
+ ],
+ "summary": {
+  "PASS": 9,
+  "PASS WITH NOTES": 6,
+  "FAIL": 1
+ }
+}

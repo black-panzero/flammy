@@ -289,6 +289,8 @@ export function handle(msg) {
       break;
     }
     case 'emote': store.set('emote', { name: msg.name, t: Date.now() }); break;
+    case 'face': store.set('face', { ...msg, t: Date.now() }); break;                  // the shared face (STUDIO_API.md "Face")
+    case 'face_displays': store.set('faceDisplays', { displays: msg.displays || [], urls: msg.urls || [] }); break;
     case 'move': store.set('move', { ...msg, t: Date.now() }); break;   // expressive move status (STUDIO_API.md "Moves")
     case 'mission': {
       const list = store.get('missions').slice();

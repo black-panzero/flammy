@@ -263,6 +263,55 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         await phone.close()
         await self.ui.wait(lambda m: m["type"] == "phone" and not m["connected"])
 
+    async def test_shared_face_and_face_displays(self) -> None:
+        # welcome carries the face and (no) face displays, with the address to open on the phone
+        f0 = await self.ui.wait(lambda m: m["type"] == "face")
+        self.assertEqual((f0["expr"], f0["theme"], f0["robot"]), ("neutral", "classic", "flamy"))
+        d0 = await self.ui.wait(lambda m: m["type"] == "face_displays")
+        self.assertEqual(d0["displays"], [])
+        self.assertTrue(all(u.endswith("/face.html") for u in d0["urls"]))
+        # the phone screen connects: it gets the face only, and Studio windows see it listed
+        face = Client(await connect(self.url + "/face"))
+        try:
+            await face.wait(lambda m: m["type"] == "face" and m["expr"] == "neutral")
+            await face.send(type="hello", name="iPhone", standalone=True, w=844, h=390)
+            d = await self.ui.wait(lambda m: m["type"] == "face_displays" and m["displays"]
+                                   and m["displays"][0]["name"] == "iPhone")
+            self.assertEqual((d["displays"][0]["standalone"], d["displays"][0]["w"]), (True, 844))
+            # a face picked in Studio shows on the phone, in every Studio window, and for late joiners
+            await self.ui.send(type="face", expr="love")
+            got = await face.wait(lambda m: m["type"] == "face" and m["expr"] == "love")
+            self.assertEqual((got["from"], got["orientation"]), ("studio", "landscape"))
+            await self.ui.send(type="face", theme="neon")
+            await face.wait(lambda m: m["type"] == "face" and m["theme"] == "neon" and m["expr"] == "love")
+            ui2 = Client(await connect(self.url + "/ui"))
+            await ui2.wait(lambda m: m["type"] == "face" and m["expr"] == "love" and m["theme"] == "neon")
+            await ui2.close()
+            # ... and the other way: a pick on the phone shows in Studio
+            await face.send(type="face", expr="sleepy")
+            back = await self.ui.wait(lambda m: m["type"] == "face" and m["expr"] == "sleepy")
+            self.assertEqual(back["from"], "phone screen")
+            # junk is refused and changes nothing; the phone screen gets no telemetry
+            await face.send(type="face", expr="<b>")
+            await self.ui.send(type="face", expr="no way")
+            await self.ui.send(type="face")
+            await face.send(type="ping")
+            await face.wait(lambda m: m["type"] == "pong")
+            self.assertEqual(self.studio.face["expr"], "sleepy")
+            self.assertEqual({m["type"] for m in face.msgs}, {"face", "pong"})
+            # the phone app's own emote also drives the shared face
+            phone = Client(await connect(self.url + "/phone"))
+            await phone.send(type="hello", name="t")
+            await phone.send(type="emote", name="happy")
+            got = await face.wait(lambda m: m["type"] == "face" and m["expr"] == "happy")
+            self.assertEqual(got["from"], "phone")
+            await phone.close()
+            self.assertEqual(json.loads((self.studio.shared_dir / "face.json").read_text())["theme"], "neon")
+        finally:
+            await face.close()
+        await self.ui.wait(lambda m: m["type"] == "face_displays" and not m["displays"]
+                           and m is self.ui.of("face_displays")[-1])
+
     async def test_http_static(self) -> None:
         port = self.studio._http.port
         loop = asyncio.get_running_loop()
@@ -278,6 +327,7 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"<title>t</title>", body)
         _, _, body = await loop.run_in_executor(None, get, "/api/config")
         self.assertEqual(json.loads(body)["ws_port"], self.studio.ws_port)
+        self.assertEqual(json.loads(body)["ws_face"], "/face")
 
 
 FAKE_JOBS = (

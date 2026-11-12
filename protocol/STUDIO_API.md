@@ -3,7 +3,7 @@
 Studio = `python3 -m perceptx_studio [--sim] [--robot <id>]` (`--robot` overrides the last session) (stdlib + `websockets` + `numpy` + `pyyaml` + `mujoco`, nothing else).
 - HTTP static UI: `http://<laptop>:8080/` (serves `studio/web/`)
 - WebSocket: `ws://<laptop>:8765/ui` (Mission Control browser) and `ws://<laptop>:8765/phone` (iPhone app, optional)
-- `GET /api/config` → `{ws_port, ws_ui, ws_phone}` (the web UI uses it to find the WebSocket port)
+- `GET /api/config` → `{ws_port, ws_ui, ws_phone, ws_face}` (the web UI uses it to find the WebSocket port)
 - `GET /robots/<id>/ui/<file>` (`.js/.mjs/.css/.svg/.json`), `GET /robots/<id>/docs/<file>` (`.md` + images),
   `GET /robots/<id>/cad/renders/<img>` (`.png/.jpg/.jpeg/.webp/.svg`), `GET /robots/<id>/urdf/<file>` (`.urdf` only, as
   `application/xml; charset=utf-8`; never `.xacro`), `GET /robots/<id>/meshes/<file>` (`.stl` only, `model/stl`)
@@ -217,3 +217,16 @@ The recorder writes `imu` / `actuators` lines (`kind`: "imu" | "actuators", same
 
 When the phone is connected and owns the robot, Studio drives **through** the phone (`transport: via_phone`)
 unless the user explicitly connects UDP direct; ESTOP is always sent on both paths.
+
+## Face (the shared face; the phone as a face display)
+
+Studio holds one face: `{expr, theme}` (ids of `studio/web/js/face/face_model.js`), saved in `data/shared/face.json`.
+
+- UI → Studio: `face {expr?, theme?}` (the Live page's Face tab). Studio → every UI and every face display:
+  `face {expr, theme, from, robot, robot_name, orientation}`; `from` is `studio`, `phone screen`, `phone` (the
+  iOS app's `emote`) or `move <name>` (a running move wears its `face`, then the face from before comes back).
+- `ws://HOST:WSPORT/face` is a face display: the phone showing the face full screen (`studio/web/face.html`,
+  installable from Safari with Add to Home Screen; `face.webmanifest`). It receives `face` messages only (no
+  telemetry) and may send `hello {name, standalone, w, h}`, `face {expr?, theme?}` and `ping` (→ `pong`).
+- Studio → UI: `face_displays {displays: [{name, addr, standalone, w, h}], urls}`; `urls` are the addresses to open
+  on the phone (`http://<this PC on the LAN>:<http port>/face.html`).

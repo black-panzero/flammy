@@ -16,6 +16,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="perceptx_studio", description="Perceptx Studio server")
     ap.add_argument("--http-port", type=int, default=8080)
     ap.add_argument("--ws-port", type=int, default=8765)
+    ap.add_argument("--https-port", type=int, default=8443,
+                    help="secure copy of the web UI for the phone (iOS needs https for its sensors); see --no-tls")
+    ap.add_argument("--wss-port", type=int, default=8766, help="secure WebSocket port")
+    ap.add_argument("--no-tls", action="store_true", help="do not start the https / wss ports")
     ap.add_argument("--host", default="0.0.0.0", help="bind address for HTTP and WebSocket")
     ap.add_argument("--robot-addr", default="auto",
                     help="real robot at startup: ip[:port] | auto (broadcast discovery) | none")
@@ -36,7 +40,8 @@ def parse_args(argv=None) -> argparse.Namespace:
 async def amain(args: argparse.Namespace, logbuf: LogBuffer) -> None:
     cfg = Config(http_port=args.http_port, ws_port=args.ws_port, host=args.host, robot_addr=args.robot_addr,
                  sim=args.sim, robot=args.robot, web_dir=args.web_dir.resolve(), data_dir=args.data_dir.resolve(),
-                 robot_port=args.robot_port, sim_port=args.sim_port, sim_host=args.sim_host)
+                 robot_port=args.robot_port, sim_port=args.sim_port, sim_host=args.sim_host,
+                 https_port=None if args.no_tls else args.https_port, wss_port=args.wss_port)
     studio = Studio(cfg, logbuf)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

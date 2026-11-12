@@ -27,22 +27,22 @@ physical:                       # mm / g, from CAD (robots/flamy_dc/cad/body/bui
   neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
   axle_height: 50
   ground_clearance: 20
-  stand_pivot: [-29, 14]         # x, z from the axle: servo axis of the tail (parallel to the wheel axle)
-  stand_leg_length: 99.0        # pivot -> foot centre
+  stand_pivot: [-29, 18]         # x, z from the axle: servo axis of the tail (parallel to the wheel axle)
+  stand_leg_length: 95.0        # pivot -> foot centre
   stand_max_deg: 135               # joint range 0 (stowed in the back slot) .. max
 
 mass_properties:                # SI, generated from CAD by robots/flamy_dc/cad/body/export_models.py
   source: robots/flamy_dc/cad/body/body_report_lock.json
-  total_mass_kg: 1.1446
-  com_from_axle_m: [0.0038, 0.0010, 0.0849]
-  body:        {mass_kg: 1.0061, com_m: [0.0044, 0.0011, 0.0966], note: "everything but the wheels"}
-  wheel:       {mass_kg: 0.0693, iyy: 1.1258e-04, rotor_armature: 1.6e-04}
-  tail:        {mass_kg: 0.0167, pivot_m: [-0.0290, 0.0, 0.0140]}
-  head_pan:    {mass_kg: 0.1065}
+  total_mass_kg: 1.1670
+  com_from_axle_m: [0.0039, 0.0004, 0.0849]
+  body:        {mass_kg: 1.0289, com_m: [0.0044, 0.0005, 0.0962], note: "everything but the wheels"}
+  wheel:       {mass_kg: 0.0690, iyy: 1.1192e-04, rotor_armature: 1.6e-04}
+  tail:        {mass_kg: 0.0168, pivot_m: [-0.0290, 0.0, 0.0180]}
+  head_pan:    {mass_kg: 0.1110}
   head_tilt:   {mass_kg: 0.2904, com_from_tilt_axis_m: [0.0243, -0.0025, 0.0097]}
-  pitch_inertia_about_axle_kg_m2: 1.9493e-02
-  equivalent_pendulum_length_m: 0.2005
-  max_static_lean_deg: 9.5      # two TT motors at 6 V stall hold the body up to this lean
+  pitch_inertia_about_axle_kg_m2: 1.9786e-02
+  equivalent_pendulum_length_m: 0.1996
+  max_static_lean_deg: 9.3      # two TT motors at 6 V stall hold the body up to this lean
   measured: null
 
 components:                     # mass in grams
@@ -50,9 +50,10 @@ components:                     # mass in grams
                 no_load_rpm_6v: 200, stall_current_a_6v: 1.5, shaft: "5.4 mm double-D, 3.7 mm across the flats"}
   drivers:     {type: "DRV8833 dual H-bridge breakout (or TB6612FNG)", count: 1, signals: "IN1/IN2 PWM per motor, 20 kHz, + nSLEEP/STBY enable"}
   encoders:    {type: "none (speed estimated from the command)"}
-  imu:         {type: MPU-6050 (GY-521), i2c_addr: 0x68, mount: "low shelf, on the axle line, 9 mm above the axle, x forward, z up"}
+  imu:         {type: MPU-6050 (GY-521), i2c_addr: 0x68, mount: "low shelf, centred on the axle line, 9 mm above the axle, x forward, z up"}
   mcu:         {type: "ESP32-S3-DevKitC-1 N16R8 | ESP32 DevKit V1 (WROOM-32)", mass: 10, mount: "high shelf, pins up, USB to the rear panel slot"}
-  battery:     {type: "2S Li-ion: 2 x 18650 holder on the floor of the body (cradles for 3 x 18650 and 2 x 21700: FLAMY_BATTERY)", mass: 104}
+  battery:     {type: "2S Li-ion: 2 x 18650 holder (77 x 41 x 21 mm) on the floor of the body; 2 x 21700 also fits (FLAMY_BATTERY=2s21700); 3 cells do not (space, and 12.6 V is above the DRV8833 limit)", mass: 104}
+  bms:         {type: "2S protection board, 36 x 8 mm, in a pocket on the battery cradle; charge with an 8.4 V CC/CV charger through the rear jack", mass: 6}
   regulator:   {type: "LM2596 / MP1584 buck 7.4 V -> 5 V 3 A (ESP32 + the two neck MG90S)", mass: 12}
   phone:       {type: "iPhone 13", dims_mm: [146.7, 71.5, 7.65], mass: 174}
   phone_mount: {type: "iPhone 13 holder: PETG cradle + snap-in top cap with 2 side-release buckle latches, on the bayonet (portrait / landscape); the phone keeps its cover on", mass: 61}
@@ -61,7 +62,7 @@ components:                     # mass in grams
   tail_servo:  {type: "DS3218MG 20 kg.cm metal-gear servo, 180 deg (PWM 500-2500 us), standard size, inside the rear half with its axis parallel to the wheel axle", mass: 60, supply_v: 6.0,
                 stall_torque_nm: 1.96, no_load_speed_dps: 400, horn_offset_deg: 20, pins: {esp32: {pwm: 13}, esp32s3: {pwm: 14}},
                 note: "the tail: a 99 mm leg in a centre slot on the back, its tip stands 21 mm above the roof behind the neck. 0 = stowed, + = back and down. It props the parked robot, and pushes the body up from its back (lifting from flat takes 0.95 N m; the two TT motors give 0.19). It needs its own 6 V supply."}
-  servo_regulator: {type: "6.0 V >= 4 A step-down (XL4015 module / Pololu D24V50F6)", mass: 12, note: "tail servo; drops out below about 6.6 V battery"}
+  servo_regulator: {type: "second LM2596 module set to 6.0 V (or XL4015 / Mini560: FLAMY_SERVO_REG), in its own cradle on the high shelf", mass: 12, note: "tail servo only; the LM2596 is at its 3 A limit when the servo stalls, an XL4015 has more margin"}
   wheels:      {type: "printed 100 mm disc wheel, double-D press fit on the TT shaft + M2.3 screw, TPU tyre band", mass: 69}
   body:        {type: "two printed PETG halves split on the wheel-axis plane, 4 x M3 x 20 from the BACK into captive nuts in the front half (no screws on the front or the sides)", mass: 232}
   neck:        {type: "round turret on the pan servo horn (rides just above the roof), stalk sleeve over the mast, hood over the tilt servo; the pan servo sits straight in the roof", mass: 70}

@@ -1,4 +1,4 @@
-"""Studio hub: WebSocket API (/ui, /phone) per protocol/STUDIO_API.md, command routing, relays."""
+"""Studio hub: WebSocket API (/ui, /phone, /face) per protocol/STUDIO_API.md, command routing, relays."""
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +6,7 @@ import collections
 import json
 import logging
 import math
+import random
 import re
 import threading
 import time
@@ -29,7 +30,7 @@ from .sims import load_sim, sim_status
 from .trainer import Trainer
 from .arena import Arena
 from .tune import TuneError, TuneStore, live_params
-from .workspace import Workspace, data_layout, discover, migrate_legacy
+from .workspace import Workspace, data_layout, discover, migrate_legacy, read_json, write_json
 
 log = logging.getLogger("studio.server")
 
@@ -54,6 +55,8 @@ class Config:
     sim_port: int = 4211
     sim_host: str = "127.0.0.1"
     http: bool = True
+    https_port: Optional[int] = None                      # HTTPS for the phone's sensors (None = off; 0 = any free port)
+    wss_port: int = 0                                     # its WebSocket (TLS) port
     robot: Optional[str] = None                           # active robot at startup (--robot); None = last session
     sim_factory: Optional[Callable[[], Any]] = None       # override for the startup robot's sim
     sim_factories: Dict[str, Callable[[], Any]] = field(default_factory=dict)  # per-robot overrides
@@ -110,6 +113,19 @@ class Studio:
         self._phone_missions: Set[str] = set()
         self.setup_run: Optional[setup_mod.SkillRun] = None   # the running (or last) setup skill
         self.current_move: Optional[str] = None                 # running expressive move (from the robot LOG)
+        # the shared face: what the Face tab and every face display (the phone, /face) show
+        self.faces: Dict[ServerConnection, Dict[str, Any]] = {}
+        saved = read_json(self.shared_dir / "face.json", {})
+        saved = saved if isinstance(saved, dict) else {}
+        self.face: Dict[str, Any] = {"expr": _face_word(saved.get("expr")) or "neutral",
+                                     "theme": _face_word(saved.get("theme")) or "classic", "from": "studio",
+                                     "look": saved.get("look") if saved.get("look") in FACE_LOOKS else "wander"}
+        self._ws_tls: Any = None
+        self.tls: Optional[Dict[str, Any]] = None      # {"ca", "cert", "key", "https_port", "wss_port"} when HTTPS is on
+        self._last_face_frame = 0.0
+        self._face_gaze = (0.0, 0.0)
+        self.phone_sensors: Optional[Dict[str, Any]] = None   # last `phone_sensors` relayed (memory only)
+        self._face_before_move: Optional[str] = None
 
     # ================================================================ lifecycle
     async def start(self) -> None:
@@ -131,7 +147,10 @@ class Studio:
             self._http = StaticServer(self.cfg.web_dir, self.cfg.host, self.cfg.http_port, self.ws_port,
                                       robots_dir=self.cfg.repo_root / "robots")
             self._http.start()
-        log.info("websocket API on ws://localhost:%d/ui and /phone", self.ws_port)
+        log.info("websocket API on ws://localhost:%d/ui, /phone and /face", self.ws_port)
+        if self.cfg.https_port is not None:
+            await self._start_tls()
+        self._tasks.append(asyncio.create_task(self._face_life_loop()))
         self._tasks.append(asyncio.create_task(self._status_loop()))
         if self.cfg.sim:
             await self.start_sim()
@@ -153,9 +172,10 @@ class Studio:
         await self.link.close()
         await asyncio.to_thread(self.sim.stop)
         self.recorder.stop()
-        if self._ws_server is not None:
-            self._ws_server.close()
-            await self._ws_server.wait_closed()
+        for srv in (self._ws_server, self._ws_tls):
+            if srv is not None:
+                srv.close()
+                await srv.wait_closed()
         if self._http is not None:
             await asyncio.to_thread(self._http.stop)
         self.logbuf.sink = None
@@ -369,6 +389,8 @@ class Studio:
             await self.link.connect("real", ws.last_addr())
         self._evaluate_checks(broadcast_changes=False)
         self._send_workspace_state()
+        self._face_before_move = None
+        self._send_face()
 
     async def select_robot(self, robot_id: str) -> None:
         """The old `robot` select (alias of `workspace` select; same refusal rules)."""
@@ -398,6 +420,197 @@ class Studio:
 
     def _log_sink(self, entry: Dict[str, Any]) -> None:
         self.broadcast(entry)
+
+    # ================================================================ the shared face (STUDIO_API.md "Face")
+    def face_message(self) -> Dict[str, Any]:
+        ws = self.active
+        return {"type": "face", **self.face, "robot": self.robot_id, "robot_name": ws.name,
+                "orientation": (ws.face() or {}).get("orientation", "landscape")}
+
+    def face_displays_message(self) -> Dict[str, Any]:
+        port = self._http.port if self._http is not None else self.cfg.http_port
+        ips = lan_addresses()
+        return {"type": "face_displays", "displays": list(self.faces.values()),
+                "urls": [f"http://{ip}:{port}/face.html" for ip in ips],
+                "secure_urls": [f"https://{ip}:{self.tls['https_port']}/face.html" for ip in ips] if self.tls else []}
+
+    def _to_faces(self, msg: Dict[str, Any], skip: Any = None) -> None:
+        to = set(self.faces) - {skip}
+        if to:
+            broadcast(to, json.dumps(msg, separators=(",", ":"), default=_json_default))
+
+    def face_look(self, x: Any, y: Any, skip: Any = None) -> None:
+        """Where the eyes look (-1..1, + right, + up): one message to every window and face display, so the
+        eyes move together everywhere."""
+        msg = {"type": "face_look", "x": round(max(-1.0, min(1.0, _num(x))), 3),
+               "y": round(max(-1.0, min(1.0, _num(y))), 3)}
+        self._face_gaze = (msg["x"], msg["y"])
+        if self.ui - {skip}:
+            broadcast(self.ui - {skip}, json.dumps(msg, separators=(",", ":")))
+        self._to_faces(msg, skip)
+
+    def face_blink(self) -> None:
+        self.broadcast({"type": "face_blink"})
+        self._to_faces({"type": "face_blink"})
+
+    def face_react(self, expr: Any, ms: Any = 2500, source: str = "phone screen") -> None:
+        """A short reaction (shaken -> dizzy ...): shown everywhere for `ms`, then the shared face comes back."""
+        e = _face_word(expr)
+        if e is None:
+            raise ValueError("face_react: expr must be a short word")
+        msg = {"type": "face_react", "expr": e, "ms": int(max(300, min(10000, _num(ms, 2500)))), "from": source}
+        self.broadcast(msg)
+        self._to_faces(msg)
+
+    async def _face_life_loop(self) -> None:
+        """The face's idle life, decided once here: glances (look mode "wander") and blinks."""
+        rnd = random.Random()
+        loop = asyncio.get_running_loop()
+        next_look, next_blink = loop.time() + 1.5, loop.time() + 2.0
+        while True:
+            await asyncio.sleep(0.05)
+            if not self.ui and not self.faces:
+                continue
+            t = loop.time()
+            if t >= next_blink:
+                self.face_blink()
+                next_blink = t + (0.32 if rnd.random() < 0.2 else 2.5 + rnd.random() * 3.5)   # sometimes twice
+            if t >= next_look:
+                next_look = t + 1.2 + rnd.random() * 2.6
+                if self.face.get("look") == "wander":
+                    if rnd.random() < 0.3:
+                        self.face_look(0, 0)
+                    else:
+                        self.face_look((rnd.random() * 2 - 1) * 0.5, (rnd.random() * 2 - 1) * 0.32)
+
+    async def _start_tls(self) -> None:
+        """HTTPS + WSS next to the plain ports. iOS only gives a web page the motion sensors, camera,
+        microphone, location and wake lock on a secure address; the phone trusts our own CA once (/ca.crt)."""
+        from . import tls as tls_mod
+        try:
+            t = await asyncio.to_thread(tls_mod.ensure, self.shared_dir / "tls", lan_addresses())
+            ctx = tls_mod.server_context(t["cert"], t["key"])
+            self._ws_tls = await serve(self._ws_handler, self.cfg.host, self.cfg.wss_port, ssl=ctx,
+                                       ping_interval=5, ping_timeout=20, max_size=8 << 20)
+            wss_port = self._ws_tls.sockets[0].getsockname()[1]
+            self.tls = {**t, "wss_port": wss_port, "https_port": None}
+            if self._http is not None:
+                self.tls["https_port"] = self._http.start_tls(self.cfg.https_port, wss_port, t["cert"], t["key"], t["ca"])
+            log.info("secure address for the phone: https port %s, wss port %d", self.tls["https_port"], wss_port)
+        except Exception as e:  # no TLS is not fatal: the phone face still works, without sensors
+            self.tls = None
+            log.warning("HTTPS not started (%s): the phone face works, its sensors will not", e)
+
+    def _send_face(self) -> None:
+        if self.loop is not None and threading.get_ident() != self._loop_thread:
+            self.loop.call_soon_threadsafe(self._send_face)
+            return
+        msg = self.face_message()
+        self.broadcast(msg)
+        if self.faces:
+            broadcast(set(self.faces), json.dumps(msg, separators=(",", ":")))
+
+    def set_face(self, expr: Any = None, theme: Any = None, source: str = "studio", save: bool = True,
+                 look: Any = None) -> None:
+        """Change the shared face. `expr` / `theme` are ids of web/js/face/face_model.js (the clients resolve
+        aliases and ignore ids they do not know); anything that is not a short word is refused."""
+        e, th = _face_word(expr), _face_word(theme)
+        if expr is not None and e is None or theme is not None and th is None:
+            raise ValueError("face: expr and theme must be short words")
+        if look is not None and look not in FACE_LOOKS:
+            raise ValueError(f"face: look is one of {', '.join(FACE_LOOKS)}")
+        if e is None and th is None and look is None:
+            raise ValueError("face needs expr, theme or look")
+        if look is not None:
+            self.face["look"] = look
+            if look == "still":
+                self.face_look(0, 0)
+        if e is not None:
+            self.face["expr"] = e
+            if not source.startswith("move "):
+                self._face_before_move = None   # a newer choice wins over "back to the face before the move"
+        if th is not None:
+            self.face["theme"] = th
+        self.face["from"] = source
+        if save and not source.startswith("move "):
+            try:
+                write_json(self.shared_dir / "face.json", {k: self.face[k] for k in ("expr", "theme", "look")})
+            except OSError as err:
+                log.debug("face not saved: %s", err)
+        self._send_face()
+
+    def _face_sensors(self, ws: ServerConnection, msg: Dict[str, Any]) -> None:
+        """The phone's own sensors (web/js/face_sensors.js), relayed to Studio windows as `phone_sensors`.
+        Kept in memory only: nothing here is recorded or written to disk (it can hold a GPS position)."""
+        d = self.faces[ws]
+        status = msg.get("status")
+        if isinstance(status, dict):
+            clean = {str(k)[:16]: str(v)[:24] for k, v in list(status.items())[:12]}
+            if clean != d["sensors"]:
+                d["sensors"] = clean
+                self.broadcast(self.face_displays_message())
+        out: Dict[str, Any] = {"type": "phone_sensors", "name": d["name"], "t": time.time()}
+        for k in ("motion", "att", "mic", "geo", "battery", "screen", "net", "camera"):
+            v = msg.get(k)
+            if isinstance(v, dict):
+                out[k] = {str(a)[:20]: (round(b, 6) if isinstance(b, float) and math.isfinite(b) else
+                                        b if isinstance(b, (int, bool, str)) or b is None else None)
+                          for a, b in list(v.items())[:16] if not isinstance(b, str) or len(b) <= 40}
+        self.phone_sensors = out
+        self.broadcast(out)
+
+    def _face_frame(self, ws: ServerConnection, msg: Dict[str, Any]) -> None:
+        """A camera frame from the phone page -> the same `phone_frame` the iOS app sends (Live page camera)."""
+        b64 = msg.get("jpeg_b64")
+        if not isinstance(b64, str) or not 100 < len(b64) < 1_500_000 or self.phone.connected:
+            return                                  # the native app's camera wins when it is connected
+        self._last_face_frame = time.monotonic()
+        self.broadcast({"type": "phone_frame", "jpeg_b64": b64, "w": int(_num(msg.get("w"))), "h": int(_num(msg.get("h"))),
+                        "t": time.time(), "detections": [], "camera": str(msg.get("camera") or "")[:12],
+                        "source": self.faces[ws]["name"]})
+
+    async def _face_session(self, ws: ServerConnection) -> None:
+        """A face display: the phone showing the robot's face full screen (web/face.html). It gets `face`
+        messages only (no telemetry) and may set the face itself."""
+        ra = getattr(ws, "remote_address", None)
+        self.faces[ws] = {"name": "Phone", "addr": ra[0] if ra else None, "standalone": False, "w": None, "h": None,
+                          "secure": False, "sensors": {}}
+        await ws.send(json.dumps(self.face_message(), separators=(",", ":")))
+        gx, gy = self._face_gaze
+        await ws.send(json.dumps({"type": "face_look", "x": gx, "y": gy}))
+        self.broadcast(self.face_displays_message())
+        log.info("face display connected from %s (%d total)", self.faces[ws]["addr"], len(self.faces))
+        try:
+            async for raw in ws:
+                try:
+                    msg = json.loads(raw)
+                    if not isinstance(msg, dict):
+                        continue
+                    t = msg.get("type")
+                    if t == "hello":
+                        d = self.faces[ws]
+                        d["name"] = str(msg.get("name") or "Phone")[:40]
+                        d["standalone"] = bool(msg.get("standalone"))
+                        d["secure"] = bool(msg.get("secure"))
+                        for k in ("w", "h"):
+                            d[k] = int(_num(msg.get(k))) or None
+                        self.broadcast(self.face_displays_message())
+                    elif t == "face":
+                        self.set_face(msg.get("expr"), msg.get("theme"), "phone screen")
+                    elif t == "face_react":
+                        self.face_react(msg.get("expr"), msg.get("ms"))
+                    elif t == "sensors":
+                        self._face_sensors(ws, msg)
+                    elif t == "frame":
+                        self._face_frame(ws, msg)
+                    elif t == "ping":
+                        await ws.send('{"type":"pong"}')
+                except ValueError as e:
+                    log.debug("face display message refused: %s", e)
+        finally:
+            self.faces.pop(ws, None)
+            self.broadcast(self.face_displays_message())
+            log.info("face display disconnected (%d left)", len(self.faces))
 
     def transport(self) -> str:
         if self.direct and self.link.connected:
@@ -638,6 +851,14 @@ class Studio:
         name, what, why = m.group(1), m.group(2), (m.group(3) or "").strip()
         status = {"start": "running"}.get(what, what)
         self.current_move = name if status == "running" else (None if self.current_move == name else self.current_move)
+        face = (self.active.moves().get(name) or {}).get("face")
+        if status == "running" and _face_word(face):       # the move's face, then back to the face before it
+            if self._face_before_move is None:
+                self._face_before_move = self.face["expr"]
+            self.set_face(expr=face, source=f"move {name}")
+        elif status in ("done", "stopped") and self._face_before_move is not None and self.current_move is None:
+            before, self._face_before_move = self._face_before_move, None
+            self.set_face(expr=before, source="studio", save=False)
         msg = {"type": "move", "robot": self.robot_id, "name": name, "status": status}
         if why:
             msg["reason"] = why
@@ -683,8 +904,10 @@ class Studio:
             await self._ui_session(ws)
         elif path == "/phone":
             await self._phone_session(ws)
+        elif path == "/face":
+            await self._face_session(ws)
         else:
-            await ws.close(1008, "use /ui or /phone")
+            await ws.close(1008, "use /ui, /phone or /face")
 
     async def _ui_session(self, ws: ServerConnection) -> None:
         for msg in self._welcome():
@@ -726,6 +949,8 @@ class Studio:
             self.firmware_message(),
             *self.firmware.replay(self.robot_id),
             self.phone.status(),
+            self.face_message(),
+            self.face_displays_message(),
             {"type": "recording", **self.recorder.status()},
             self.places.message(),
         ]
@@ -780,6 +1005,15 @@ class Studio:
             self.robot_stand(msg.get("mode"), msg.get("angle_deg"))
         elif t == "skill":
             self.robot_skill(msg.get("skill"), msg.get("action", "start"), msg.get("arg"))
+        elif t == "face":   # the shared face: Face tab -> every face display (STUDIO_API.md "Face")
+            self.set_face(msg.get("expr"), msg.get("theme"), "studio", look=msg.get("look"))
+        elif t == "face_look":   # the pointer in look mode "follow": the other windows and the phone follow it
+            if self.face.get("look") == "follow":
+                self.face_look(msg.get("x"), msg.get("y"), skip=ws)
+        elif t == "face_blink":
+            self.face_blink()
+        elif t == "face_react":
+            self.face_react(msg.get("expr"), msg.get("ms"), "studio")
         elif t == "move":   # expressive moves / emotes (robot.yaml `moves:`; STUDIO_API.md "Moves")
             self.robot_move(msg.get("name"), msg.get("action", "start"), msg.get("arg"))
         elif t == "claim":
@@ -826,8 +1060,13 @@ class Studio:
             if self.phone.connected:
                 await self.phone.send({k: v for k, v in msg.items()})
         elif t == "say":
-            if not await self.phone.send({"type": "say", "text": str(msg.get("text", ""))}):
-                self.logbuf.add("warn", "say: no phone connected", "studio")
+            text = str(msg.get("text", ""))[:500]
+            if not await self.phone.send({"type": "say", "text": text}):
+                if self.faces:      # the phone page speaks it (speechSynthesis)
+                    self._to_faces({"type": "say", "text": text})
+                    self.broadcast({"type": "speech", "role": "flamy", "text": text, "final": True})
+                else:
+                    self.logbuf.add("warn", "say: no phone connected", "studio")
         else:
             self.logbuf.add("warn", f"unknown UI message type {t!r}", "studio")
 
@@ -1232,6 +1471,8 @@ class Studio:
             self.broadcast(msg)
             if t in ("speech", "emote"):
                 self.recorder.event(t, msg)
+            if t == "emote" and _face_word(msg.get("name")):
+                self.set_face(expr=msg.get("name"), source="phone")
         elif t == "mission":
             self.recorder.event("mission", msg)
             if msg.get("status") in ("done", "failed", "aborted") and msg.get("id"):
@@ -1253,6 +1494,37 @@ class Studio:
 
 
 MOVE_LOG_RE = re.compile(r"^move (\w+) (start|done|stopped|refused)\b:?\s*(.*)$")
+
+
+FACE_LOOKS = ("wander", "follow", "still")
+_FACE_WORD_RE = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+
+
+def _face_word(x: Any) -> Optional[str]:
+    return x if isinstance(x, str) and _FACE_WORD_RE.match(x) else None
+
+
+def lan_addresses() -> list:
+    """This PC's IPv4 addresses a phone could reach (the default route's first), never loopback."""
+    import socket
+    out: list = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("192.0.2.1", 9))        # no packet is sent: this only picks the outgoing interface
+            out.append(s.getsockname()[0])
+        finally:
+            s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in out and not ip.startswith("127."):
+                out.append(ip)
+    except OSError:
+        pass
+    return [ip for ip in out if not ip.startswith("127.")]
 
 
 def re_slug(name: str) -> str:

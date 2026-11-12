@@ -80,16 +80,16 @@
 #define STAND_PIVOT_X_M -0.029f
 #endif
 #ifndef STAND_PIVOT_Z_M
-#define STAND_PIVOT_Z_M 0.014f
+#define STAND_PIVOT_Z_M 0.018f
 #endif
 #ifndef STAND_LEG_M
-#define STAND_LEG_M 0.09896f     // pivot (-29, 14) -> stowed foot (-38.5, 112.5) mm
+#define STAND_LEG_M 0.09498f     // pivot (-29, 18) -> stowed foot (-38.5, 112.5) mm
 #endif
 #ifndef STAND_PHI0_RAD
-#define STAND_PHI0_RAD 0.09615f
+#define STAND_PHI0_RAD 0.10019f
 #endif
 #ifndef STAND_FOOT_R_M
-#define STAND_FOOT_R_M 0.0047f
+#define STAND_FOOT_R_M 0.0051f
 #endif
 #ifndef STAND_WHEEL_R_M
 #define STAND_WHEEL_R_M 0.050f

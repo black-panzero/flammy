@@ -37,6 +37,14 @@ Options: `--http-port 8080 --ws-port 8765 --robot-addr <ip[:port]|auto|none> --s
 The Studio planner understands "drive forward 1 m", "back 50 cm", "turn left 45 deg", "turn around",
 "spin", "go to <place>", "check <place>", "stop", chained with "then" / "and" / ",".
 
+## The phone as the robot's face
+
+Open `http://<this PC on the Wi-Fi>:8080/face.html` in Safari on the phone (the Live page's Face tab shows the
+address), then Share, Add to Home Screen. The installed "Flamy" app shows the face full screen and follows the Face tab:
+a face or style picked in Studio shows on the phone, and one picked on the phone (tap the face) shows in Studio.
+It talks to `ws://…/face` ([STUDIO_API.md](../protocol/STUDIO_API.md) "Face"). The page is plain HTTP, so iOS will
+not hold the screen awake for it: set Auto-Lock to Never while testing.
+
 ## Tests
 
 ```bash

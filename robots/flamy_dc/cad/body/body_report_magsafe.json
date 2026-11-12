@@ -20,38 +20,38 @@
   "hub_to_collar_gap_mm": 0.4
  },
  "mass_g": {
-  "total": 1084.9,
-  "body": 946.3,
-  "printed": 522.8
+  "total": 1107.2,
+  "body": 969.2,
+  "printed": 526.7
  },
  "com_body_mm": [
-  3.3,
-  2.0,
-  88.5
+  3.4,
+  1.4,
+  88.3
  ],
  "com_total_mm": [
   2.9,
-  1.8,
-  77.2
+  1.2,
+  77.3
  ],
- "pendulum_length_mm": 88.5,
+ "pendulum_length_mm": 88.4,
  "battery_x_mm": -4.3,
  "battery_trim_range_mm": 7.9,
- "max_static_lean_deg": 11.0,
+ "max_static_lean_deg": 10.8,
  "tail": {
   "pivot_xz_mm": [
    -29.0,
-   14.0
+   18.0
   ],
   "axis": "y (parallel to the wheel axle), + = the leg swings back and down",
-  "leg_mm": 98.96,
-  "phi0_rad": 0.09615,
-  "foot_r_mm": 4.7,
+  "leg_mm": 94.98,
+  "phi0_rad": 0.10019,
+  "foot_r_mm": 5.1,
   "travel_deg": 135.0,
   "rest_deg_from_ground": 60.0,
-  "q_rest_deg": 80.2,
-  "q_touch_upright_deg": 121.3,
-  "lift_torque_flat_nm": 0.822,
+  "q_rest_deg": 83.2,
+  "q_touch_upright_deg": 125.7,
+  "lift_torque_flat_nm": 0.84,
   "servo_stall_nm_6v": 1.96,
   "wheel_stall_torque_nm": 0.157,
   "note": "lifting the body from flat takes lift_torque_flat_nm about the axle: 5 x what two TT motors give, so the tail servo does it"
@@ -68,7 +68,9 @@
    "mcu": "esp32s3",
    "driver": "drv8833",
    "imu": "gy521",
-   "buck": "lm2596"
+   "buck": "lm2596",
+   "servo_reg": "lm2596",
+   "bms": "hx2s"
   },
   "size_mm": {
    "mcu": [
@@ -86,6 +88,14 @@
    "buck": [
     43.2,
     21.0
+   ],
+   "servo_reg": [
+    43.2,
+    21.0
+   ],
+   "bms": [
+    36.0,
+    8.0
    ]
   },
   "mcu_centre_mm": [
@@ -106,14 +116,14 @@
   "tail_pivot_mm": [
    -29.0,
    0.0,
-   14.0
+   18.0
   ],
   "tail_foot_mm": [
    -38.5,
    0.0,
    112.5
   ],
-  "tail_foot_r_mm": 4.7,
+  "tail_foot_r_mm": 5.1,
   "tail_max_deg": 135.0,
   "tail_w_mm": 8.0,
   "track_mm": 149.0,
@@ -161,7 +171,7 @@
   },
   {
    "name": "shell_rear",
-   "mass_g": 110.2,
+   "mass_g": 109.8,
    "material": "PETG",
    "note": "rear half; 4 screw wells, tail servo ribs and leg slot, switch, USB and charge openings"
   },
@@ -191,7 +201,7 @@
   },
   {
    "name": "shelf_high",
-   "mass_g": 25.3,
+   "mass_g": 25.8,
    "material": "PETG",
    "note": "slides into the rails above the motors: ESP32 (pins up) and motor driver; boards clip into cradles"
   },
@@ -208,6 +218,12 @@
    "note": "drv8833 motor driver + 100 uF, 18.5 x 16 mm"
   },
   {
+   "name": "buck_6v",
+   "mass_g": 12.5,
+   "material": "bought",
+   "note": "lm2596 set to 6.0 V for the tail servo only, 43.2 x 21 mm"
+  },
+  {
    "name": "power_switch",
    "mass_g": 4.0,
    "material": "bought",
@@ -215,37 +231,37 @@
   },
   {
    "name": "left_wheel",
-   "mass_g": 46.6,
+   "mass_g": 46.5,
    "material": "PETG",
    "note": "disc wheel, double-D bore for the TT shaft; print 2"
   },
   {
    "name": "left_tyre",
-   "mass_g": 22.3,
+   "mass_g": 22.0,
    "material": "TPU",
    "note": "TPU band, stretched into the rim channel; print 2"
   },
   {
    "name": "left_cap",
-   "mass_g": 0.4,
+   "mass_g": 0.5,
    "material": "PETG",
    "note": "press-in cap over the shaft screw; print 2"
   },
   {
    "name": "right_wheel",
-   "mass_g": 46.6,
+   "mass_g": 46.5,
    "material": "PETG",
    "note": "disc wheel, double-D bore for the TT shaft; print 2"
   },
   {
    "name": "right_tyre",
-   "mass_g": 22.3,
+   "mass_g": 22.0,
    "material": "TPU",
    "note": "TPU band, stretched into the rim channel; print 2"
   },
   {
    "name": "right_cap",
-   "mass_g": 0.4,
+   "mass_g": 0.5,
    "material": "PETG",
    "note": "press-in cap over the shaft screw; print 2"
   },
@@ -269,13 +285,13 @@
   },
   {
    "name": "tail_leg",
-   "mass_g": 10.1,
+   "mass_g": 9.8,
    "material": "PETG",
    "note": "tail: hub on the servo horn, crank arm, 8 x 8 mm leg that lies flush in the back slot; print solid, on its side"
   },
   {
    "name": "tail_foot",
-   "mass_g": 0.6,
+   "mass_g": 1.0,
    "material": "TPU",
    "note": "TPU slip-on foot"
   },
@@ -347,7 +363,7 @@
   },
   {
    "name": "neck_turret",
-   "mass_g": 26.6,
+   "mass_g": 25.6,
    "material": "PETG",
    "note": "round drum on the pan servo horn: hides the servo and the mast foot, rides just above the roof; print top down"
   },
@@ -359,7 +375,7 @@
   },
   {
    "name": "neck_hood",
-   "mass_g": 19.1,
+   "mass_g": 24.6,
    "material": "PETG",
    "note": "hood over the fork and the tilt servo; pushes on from behind, two beads click in"
   },
@@ -412,8 +428,14 @@
    "note": "wiring harness + screws (lumped)"
   },
   {
+   "name": "bms_2s",
+   "mass_g": 6.0,
+   "material": "bought",
+   "note": "hx2s protection board in a pocket in front of the pack, 36 x 8 mm"
+  },
+  {
    "name": "battery_cradle",
-   "mass_g": 12.5,
+   "mass_g": 12.2,
    "material": "PETG",
    "note": "drop-in cradle for the 2s18650 holder (FLAMY_BATTERY); the pocket position trims the CoM"
   },

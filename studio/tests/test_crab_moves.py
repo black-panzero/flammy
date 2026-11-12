@@ -80,7 +80,14 @@ class CrabMovesStudioTest(_SimStudio):
         await self.ui.wait(lambda m: m.get("type") == "state" and m.get("state_name") == "active", 20)
         await self.ui.send(type="move", name="nod_yes")
         await self._move(name="nod_yes", status="running")
+        # the move wears its face on the shared face (the phone screen), then the face from before comes back
+        want = next(r["face"] for r in ws["moves"] if r["name"] == "nod_yes")
+        f = await self.ui.wait(lambda m: m.get("type") == "face" and m.get("from") == "move nod_yes", 5)
+        self.assertEqual(f["expr"], want)
         await self._move(name="nod_yes", status="done", timeout=20)
+        f = await self.ui.wait(lambda m: m.get("type") == "face" and m is self.ui.of("face")[-1]
+                               and m.get("from") == "studio", 5)
+        self.assertEqual(f["expr"], "neutral")
         # a DRIVE that moves stops a running move
         await self.ui.send(type="move", name="sway")
         await self._move(name="sway", status="running")
