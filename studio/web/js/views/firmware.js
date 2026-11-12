@@ -317,6 +317,8 @@ export function firmwareView(ws) {
     }
   }
   for (const t of ['firmware_log', 'firmware_job', 'firmware_history', 'firmware_ports', 'firmware_monitor', 'firmware_serial']) bus.on(t, ingest);
+  // a USB board was plugged in or pulled out (js/hot.js): rescan, no Refresh click needed
+  window.addEventListener('perceptx:ports', () => { if (ws.active() && ready() && !portsLoading) askPorts(); });
 
   // ------------------------------------------------------------------ rendering
   function render() {

@@ -85,6 +85,8 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             body = json.dumps({"ws_port": self.ws_port, "ws_ui": f"/ui", "ws_phone": "/phone", "ws_face": "/face",
                                "ws_scheme": "wss" if self.secure else "ws", "https_port": self.https_port}).encode()
             return self._send_bytes(body, "application/json")
+        if path == "/api/hot":
+            return self._hot_stream()
         if path == "/ca.crt":             # public certificate only; iOS offers to install it as a profile
             if self.ca_file is None or not Path(self.ca_file).is_file():
                 return self.send_error(404, "not found")
@@ -101,6 +103,40 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     do_HEAD = do_GET
+
+    def _hot_stream(self) -> None:
+        """Server-Sent Events for hot reload (hotreload.py): `hello` with this process's boot id, then one
+        event per change. 404 when hot reload is off, which makes the browser's EventSource give up for good."""
+        import queue
+        from .hotreload import HUB
+        if not HUB.enabled or self.command == "HEAD":
+            return self.send_error(404, "not found")
+        q = HUB.subscribe()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.wfile.write(b"retry: 1000\n\n")
+            first = [{"kind": "hello", "boot": HUB.boot}] + ([HUB.notice] if HUB.notice else [])
+            for ev in first:
+                self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    ev = q.get(timeout=15)
+                except queue.Empty:
+                    self.wfile.write(b": keep-alive\n\n")     # also how a closed page is noticed
+                    self.wfile.flush()
+                    continue
+                if ev is None:
+                    break
+                self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            HUB.unsubscribe(q)
 
     def _robot_file(self, rel: str, only: Optional[tuple] = None) -> None:
         """<id>/<folder...>/<file> from a robot package: whitelisted folders and extensions only, no hidden

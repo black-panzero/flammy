@@ -78,6 +78,23 @@ function prepared(pos) {
   return p;
 }
 
+/** Prepare every mesh of `model` ahead of the first build (normals, ground samples, edge lines), one mesh
+ *  per task so the page stays responsive. Results are cached per mesh; makeCache().geom() reuses them. */
+export async function warmModel(T, model) {
+  for (const pos of model.meshes.values()) {
+    if (!pos || !pos.length) continue;
+    const p = prepared(pos);
+    if (!p.edges) {
+      const g = new T.BufferGeometry();
+      g.setAttribute('position', new T.BufferAttribute(pos, 3));
+      const e = new T.EdgesGeometry(g, 28);
+      p.edges = e.attributes.position.array;
+      e.dispose(); g.dispose();
+      await new Promise(r => setTimeout(r, 0));
+    }
+  }
+}
+
 // ---------------------------------------------------------------- GPU resources shared by robots in one renderer
 export function makeCache(T, { edges = true } = {}) {
   const mats = new Map(), geoms = new Map(), disposables = [];

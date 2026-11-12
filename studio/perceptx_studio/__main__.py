@@ -4,8 +4,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import signal
+import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from .logs import BufferHandler, LogBuffer
@@ -33,6 +36,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--sim-port", type=int, default=4211)
     ap.add_argument("--sim-host", default="127.0.0.1",
                     help="bind address for the sim robot UDP endpoint (0.0.0.0 lets the iPhone app reach it)")
+    ap.add_argument("--no-hot", action="store_true",
+                    help="turn hot reload off (pages reload and the server restarts itself when files change)")
+    ap.add_argument("--no-restart", action="store_true",
+                    help="keep hot reload for pages but never restart the server on a code or model change")
     ap.add_argument("-v", "--verbose", action="store_true")
     return ap.parse_args(argv)
 
@@ -51,11 +58,87 @@ async def amain(args: argparse.Namespace, logbuf: LogBuffer) -> None:
         except NotImplementedError:  # pragma: no cover (Windows)
             pass
     await studio.start()
+    hot = None if args.no_hot else _start_hot(args, cfg, studio, loop, stop)
     print(f"Perceptx Studio running — open http://localhost:{cfg.http_port}/  (Ctrl-C to quit)", flush=True)
     try:
         await stop.wait()
     finally:
+        if hot is not None:
+            hot.stop()
         await studio.stop()
+
+
+RESTART = {"wanted": False}
+log = logging.getLogger("studio.hot")
+
+
+def _busy(studio: Studio) -> str:
+    """Why the server must not restart right now ('' = it may)."""
+    try:
+        if studio.firmware.busy:
+            return "a firmware build or upload is running"
+        if studio.trainer.busy:
+            return "a training run is going"
+        if studio.armed() and not studio.sim.running:
+            return "the robot is armed"
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def _start_hot(args, cfg: Config, studio: Studio, loop, stop: asyncio.Event):
+    """Watch the web UI, the robot packages and the server's own code (hotreload.py). A change the server has to
+    be restarted for is checked first (the new code must import), waits for a build, a training run or an armed
+    real robot to finish, then stops this process cleanly; main() starts it again with the same arguments."""
+    from .hotreload import HUB
+    state = {"worker": None}
+
+    def note(text: str, level: str = "info") -> None:
+        HUB.publish({"kind": "notice", "text": text, "level": level})
+
+    def restart(paths) -> None:
+        names = ", ".join(sorted({Path(p).name for p in paths})[:3])
+        check = subprocess.run([sys.executable, "-c", "import perceptx_studio.__main__"], cwd=str(STUDIO_DIR),
+                               capture_output=True, text=True, timeout=120)
+        if check.returncode != 0:
+            last = (check.stderr.strip().splitlines() or ["import failed"])[-1]
+            log.warning("hot reload: %s changed but the server code does not load (%s); still running the old code",
+                        names, last)
+            return note(f"Studio kept running the old code: {last}", "error")
+        waited = False
+        while True:
+            why = asyncio.run_coroutine_threadsafe(_async(_busy, studio), loop).result(10)
+            if not why:
+                break
+            if not waited:
+                log.info("hot reload: %s changed; restarting when %s", names, why.replace(" is ", " is no longer ")
+                         .replace(" are ", " are no longer "))
+                note(f"Studio will restart to load {names} once this is over: {why}.")
+                waited = True
+            if stop.is_set():
+                return
+            threading.Event().wait(2.0)
+        log.info("hot reload: %s changed, restarting Studio", names)
+        note("")
+        RESTART["wanted"] = True
+        loop.call_soon_threadsafe(stop.set)
+
+    def on_server(paths) -> None:
+        if args.no_restart:
+            log.info("hot reload: %s changed; restart Studio to load it (--no-restart is set)", Path(paths[0]).name)
+            return note(f"Restart Studio to load {Path(paths[0]).name}.")
+        w = state["worker"]
+        if w is not None and w.is_alive():
+            return          # one is already checking or waiting; it loads whatever is on disk when it goes
+        state["worker"] = threading.Thread(target=restart, args=(paths,), name="hot-restart", daemon=True)
+        state["worker"].start()
+
+    HUB.start(cfg.web_dir, cfg.repo_root / "robots", [STUDIO_DIR / "perceptx_studio"], on_server)
+    return HUB
+
+
+async def _async(fn, *a):
+    return fn(*a)
 
 
 def main(argv=None) -> int:
@@ -74,6 +157,10 @@ def main(argv=None) -> int:
     except OSError as e:
         print(f"perceptx_studio: {e}", file=sys.stderr)
         return 1
+    if RESTART["wanted"]:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.execv(sys.executable, [sys.executable, "-m", "perceptx_studio", *(sys.argv[1:] if argv is None else argv)])
     return 0
 
 

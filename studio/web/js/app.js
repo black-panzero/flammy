@@ -78,8 +78,8 @@ function space(id) {
 let home = null;
 
 // ---------------------------------------------------------------- rail
-const homeLink = h('a.rail-home', { href: '#/', 'data-id': 'home' }, icon('robots'), h('span.rail-label', 'All robots'), h('span.rail-key', '0'));
-const railLinks = PAGE_ORDER.map((p, i) => h('a', { href: '#/', 'data-id': p }, icon(PAGES[p].icon), h('span.rail-label', PAGES[p].name), i < 9 ? h('span.rail-key', String(i + 1)) : null));
+const homeLink = h('a.rail-home', { href: '#/', 'data-id': 'home' }, icon('robots'), h('span.rail-label', 'All robots'));
+const railLinks = PAGE_ORDER.map((p) => h('a', { href: '#/', 'data-id': p }, icon(PAGES[p].icon), h('span.rail-label', PAGES[p].name)));
 const railFoot = h('div.rail-foot');
 const rail = h('nav.rail', { 'aria-label': 'Sections' }, homeLink, h('hr.rail-sep'), railLinks, railFoot);
 function renderRail() {

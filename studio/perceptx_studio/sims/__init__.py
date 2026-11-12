@@ -15,6 +15,7 @@ repo-relative mjcf) is still accepted.
 """
 from __future__ import annotations
 
+import copy
 import importlib
 import importlib.util
 import logging
@@ -44,7 +45,18 @@ def manifest(robot_id: str, repo_root: Optional[Path] = None) -> Dict[str, Any]:
         import yaml  # type: ignore
     except ImportError as e:  # pragma: no cover
         raise SimUnavailable("PyYAML not installed") from e
-    return yaml.safe_load(path.read_text()) or {}
+    # Parsed once per file version: the pure-Python YAML parser takes ~80 ms a manifest, and the UI's first
+    # message asks for every robot's twice (that was over a second before the page heard anything).
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    hit = _MANIFESTS.get(str(path))
+    if hit is None or hit[0] != key:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        hit = _MANIFESTS[str(path)] = (key, yaml.load(path.read_text(), Loader=loader) or {})
+    return copy.deepcopy(hit[1])
+
+
+_MANIFESTS: Dict[str, Any] = {}
 
 
 def _ensure_studio_path() -> None:

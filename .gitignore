@@ -22,3 +22,7 @@ robots/*/cad/build/
 
 # OS
 .DS_Store
+
+# Phone model binaries (mobile/ios/Models/fetch_models.sh downloads them)
+mobile/ios/Models/**/*.cact
+mobile/ios/Models/**/*.a

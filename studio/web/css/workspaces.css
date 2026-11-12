@@ -135,9 +135,20 @@ a.btn { text-decoration: none; }
 /* ---------------------------------------------------------------- overview: live CAD view */
 :root { --cad-bg: var(--stage); --cad-grid: #16140F; --cad-grid-a: .2; --cad-shadow-a: .16; --cad-chip: rgba(255, 255, 255, .86); }
 .cad { position: absolute; inset: 0; }
-.cad-poster { position: absolute; inset: 0; transition: opacity 320ms var(--ease-out); }
-.cad-poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.cad.is-ready .cad-poster { opacity: 0; pointer-events: none; }
+/* Loading: the stage keeps the model's own background and shows two magnetic dots that slide together and
+   merge (the #cad-goo filter in cad_view.js). Shown only when a load takes longer than a blink (the delay);
+   the dots move by transform alone so they keep going while the page is busy preparing the model. */
+.cad-loader { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  opacity: 0; animation: cad-loader-in 240ms var(--ease-out) 160ms forwards; }
+.cad.is-ready .cad-loader, .cad.is-failed .cad-loader { animation: none; opacity: 0; transition: opacity 200ms var(--ease-out); }
+.cad-goo-def { position: absolute; width: 0; height: 0; overflow: hidden; }
+.cad-dots { display: flex; gap: 6px; padding: 8px 12px; filter: url(#cad-goo); color: var(--text); }
+.cad-dots i { width: 16px; height: 16px; border-radius: 50%; background: currentColor; will-change: transform;
+  animation: cad-dot-pull 1.5s ease-in-out infinite; --pull: 8px; }
+.cad-dots i:last-child { --pull: -8px; }
+@keyframes cad-loader-in { to { opacity: 1; } }
+@keyframes cad-dot-pull { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(var(--pull)); } }
+@media (prefers-reduced-motion: reduce) { .cad-dots i { animation: none; } }
 .cad-canvas { position: absolute; inset: 0; cursor: grab; touch-action: none; border-radius: inherit; }
 .cad-canvas:active { cursor: grabbing; }
 .cad-canvas:focus-visible { outline: 2px solid var(--ember); outline-offset: -2px; border-radius: var(--r-tile); }
@@ -344,18 +355,14 @@ a.btn { text-decoration: none; }
 @media (max-width: 1279px) { .hw-gallery { grid-template-columns: 1fr; } .hw-thumbs { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 
 /* ================================================================ dark: renders keep their paper, a step dimmer */
-:root[data-theme="dark"] .ws-stage, :root[data-theme="dark"] .cad-poster, :root[data-theme="dark"] .hw-main, :root[data-theme="dark"] .hw-thumb { filter: brightness(.9); }
+:root[data-theme="dark"] .ws-stage, :root[data-theme="dark"] .hw-main, :root[data-theme="dark"] .hw-thumb { filter: brightness(.9); }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .ws-stage, :root:not([data-theme="light"]) .cad-poster, :root:not([data-theme="light"]) .hw-main, :root:not([data-theme="light"]) .hw-thumb { filter: brightness(.9); }
+  :root:not([data-theme="light"]) .ws-stage, :root:not([data-theme="light"]) .hw-main, :root:not([data-theme="light"]) .hw-thumb { filter: brightness(.9); }
 }
-/* the live CAD view sits on the dark surface instead (the poster render keeps its paper until the model is up) */
+/* the live CAD view sits on the dark surface instead */
 :root[data-theme="dark"] { --cad-bg: var(--surface); --cad-grid: #F3F1EC; --cad-grid-a: .13; --cad-shadow-a: .5; --cad-chip: rgba(31, 31, 34, .88); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --cad-bg: var(--surface); --cad-grid: #F3F1EC; --cad-grid-a: .13; --cad-shadow-a: .5; --cad-chip: rgba(31, 31, 34, .88); }
-}
-:root[data-theme="dark"] .ov-stage:has(.cad:not(.is-ready)) { background: var(--stage); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .ov-stage:has(.cad:not(.is-ready)) { background: var(--stage); }
 }
 
 .view-head h1 .tag { margin-left: 10px; vertical-align: 4px; font-size: var(--fs-12); letter-spacing: 0; }

@@ -21,7 +21,26 @@ import { store } from '../store.js';
 import { onFrame, reducedMotion } from '../frame.js';
 import { tele } from '../model.js';
 import { loadRobotModel } from '../cad/urdf.js';
-import { loadThree, makeCache, buildRobot, poseJoints, lowestZ } from '../cad/robot3d.js';
+import { loadThree, makeCache, buildRobot, poseJoints, lowestZ, warmModel } from '../cad/robot3d.js';
+
+// Start fetching and preparing the model the moment this module loads (the robot is in the address, #/<id>/...),
+// and again whenever a view is about to need it: by the time the page has heard from Studio and laid out, the
+// expensive part (three.js, the meshes, their normals and edge lines) is already done or well under way.
+const warming = new Map();   // urdf url -> Promise
+function warm(desc) {
+  const id = desc?.id;
+  const url = desc?.hardware?.urdf_url ?? (id ? `/robots/${id}/urdf/${id}.urdf` : null);
+  if (!url) return Promise.resolve();
+  if (!warming.has(url)) {
+    warming.set(url, Promise.all([loadThree(), loadRobotModel(desc)]).then(([{ T }, model]) => warmModel(T, model))
+      .catch(() => { warming.delete(url); }));
+  }
+  return warming.get(url);
+}
+{
+  const first = (location.hash.match(/^#\/([\w-]+)\//) || [])[1];
+  if (first && /^https?:$/.test(location.protocol)) warm({ id: first });
+}
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const STALE_MS = 1500;
@@ -40,7 +59,14 @@ const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 export function cadView(ws) {
   const id = ws.id;
   const host = h('div.cad-canvas', { tabindex: '0', role: 'img', 'aria-roledescription': '3D view' });
-  const poster = h('div.cad-poster');
+  // while the model loads: two dots that pull together and merge like drops (an SVG "goo" filter), never a
+  // picture, which showed a different robot pose on a different background and then jumped
+  const goo = h('span.cad-goo-def');
+  goo.innerHTML = '<svg width="0" height="0" aria-hidden="true"><defs><filter id="cad-goo">'
+    + '<feGaussianBlur in="SourceGraphic" stdDeviation="2" result="blur"/>'
+    + '<feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 15 -7" result="goo"/>'
+    + '<feComposite in="SourceGraphic" in2="goo" operator="atop"/></filter></defs></svg>';
+  const loader = h('div.cad-loader', { 'aria-hidden': 'true' }, goo, h('span.cad-dots', h('i'), h('i')));
   const statusDot = h('span.dot'), statusText = h('span', 'Loading design…');
   const status = h('span.cad-status', statusDot, statusText);
   const readout = h('div.cad-readout.num', { hidden: true });
@@ -58,7 +84,7 @@ export function cadView(ws) {
   const scale = h('span.cad-scale', `Grid ${GRID * 100} cm`);
   const foot = h('div.cad-foot', readout, h('div.cad-foot-r', hint, scale));
   const msg = h('div.cad-msg', { hidden: true });
-  const el = h('div.cad', poster, host, h('div.cad-top', status, tools), foot, msg);
+  const el = h('div.cad', loader, host, h('div.cad-top', status, tools), foot, msg);
 
   let auto = false;
   try { auto = localStorage.getItem(AUTO_KEY) === '1'; } catch { /* storage blocked */ }
@@ -74,14 +100,6 @@ export function cadView(ws) {
 
   const setStatus = (tone, text) => { status.dataset.tone = tone; setText(statusText, text); };
 
-  function poster0() {
-    const r = ws.desc()?.hardware?.renders?.[0];
-    if (poster.dataset.src !== (r || '')) {
-      poster.dataset.src = r || '';
-      poster.replaceChildren(...(r ? [h('img', { src: r, alt: '', decoding: 'async' })] : []));
-    }
-  }
-
   function showMsg(title, text) {
     msg.hidden = false;
     msg.replaceChildren(h('strong', title), h('p', text));
@@ -92,6 +110,7 @@ export function cadView(ws) {
     const myGen = gen;
     const desc = ws.desc();
     const [{ T, OrbitControls }, model] = await Promise.all([loadThree(), loadRobotModel(desc)]);
+    await warm(desc);   // normals and edge lines, prepared in slices (usually done already)
     if (myGen !== gen || !ws.active()) return;
 
     let renderer;
@@ -339,7 +358,6 @@ export function cadView(ws) {
 
   function ensure() {
     if (S || building || failed || !visible || !ws.active()) return;
-    poster0();
     setStatus('', 'Loading design…');
     building = build().then(() => {
       building = null;
@@ -349,10 +367,10 @@ export function cadView(ws) {
       console.warn('CAD view:', e);
       failed = true;
       el.classList.add('is-failed');
-      setStatus('', 'Design render');
+      setStatus('off', 'No 3D model');
       showMsg(e.webgl ? '3D view needs WebGL' : 'The CAD model didn\'t load', e.webgl
-        ? 'This browser can\'t draw 3D here, so this is the static render.'
-        : `robots/${id}/urdf: ${String(e.message || e).slice(0, 140)}. Showing the static render.`);
+        ? 'This browser can\'t draw 3D here.'
+        : `robots/${id}/urdf: ${String(e.message || e).slice(0, 140)}`);
     });
   }
 
@@ -494,13 +512,12 @@ export function cadView(ws) {
     if (rid !== id) { teardown(); }
     else { failed = false; el.classList.remove('is-failed'); ensure(); }
   });
-  const offDesc = store.on('descRev', () => { poster0(); host.setAttribute('aria-label', `${ws.desc()?.name || id} CAD model, posed from live telemetry. Shift and arrow keys rotate, plus and minus zoom, R resets.`); });
+  const offDesc = store.on('descRev', () => { host.setAttribute('aria-label', `${ws.desc()?.name || id} CAD model, posed from live telemetry. Shift and arrow keys rotate, plus and minus zoom, R resets.`); });
   const mqReduce = matchMedia('(prefers-reduced-motion: reduce)');
   const onReduce = () => { if (S) S.controls.autoRotate = auto && !mqReduce.matches; };
   mqReduce.addEventListener?.('change', onReduce);
   const onVis = () => { if (!document.hidden && S) S.dirty = true; };
   document.addEventListener('visibilitychange', onVis);
-  poster0();
 
   return {
     el,
