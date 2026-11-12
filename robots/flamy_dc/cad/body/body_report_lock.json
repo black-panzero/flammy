@@ -1,0 +1,525 @@
+{
+ "head": "lock",
+ "battery": "2s18650",
+ "bore_fit_mm": -0.05,
+ "envelope_mm": {
+  "body": [
+   84.0,
+   124.0,
+   125.0
+  ],
+  "overall_width": 171.0,
+  "wheel_d": 100.0,
+  "ground_clearance": 20.0
+ },
+ "wheel": {
+  "bore_round_mm": 5.3,
+  "bore_flats_mm": 3.6,
+  "shaft_engagement_mm": 7.5,
+  "screw": "M2.3 x 8 self-tapping into the shaft end",
+  "hub_to_collar_gap_mm": 0.4
+ },
+ "mass_g": {
+  "total": 1091.0,
+  "body": 952.5,
+  "printed": 438.7
+ },
+ "com_body_mm": [
+  3.7,
+  -0.6,
+  97.2
+ ],
+ "com_total_mm": [
+  3.2,
+  -0.5,
+  84.9
+ ],
+ "pendulum_length_mm": 97.3,
+ "battery_x_mm": -7.9,
+ "battery_trim_range_mm": 7.9,
+ "max_static_lean_deg": 9.9,
+ "tail": {
+  "pivot_xyz_mm": [
+   -42.3,
+   0.0,
+   16.0
+  ],
+  "axis": "x (the leg turns in the plane of the back, 180 deg from up to down)",
+  "reach_mm": 61.4,
+  "clearance_upright_mm": 4.6,
+  "rest_lean_back_deg": 6.4,
+  "com_x_at_rest_mm": -7.1,
+  "foot_x_at_rest_mm": -38.8,
+  "foot_load_n": 1.72,
+  "stand_up_torque_nm": 0.101,
+  "wheel_stall_torque_nm": 0.157,
+  "stand_up_share_of_stall": 0.64,
+  "servo_torque_at_rest_nm": 0.0,
+  "note": "leg straight down = the floor force runs through the servo axis: no holding torque"
+ },
+ "tilt_servo": {
+  "moving_mass_g": 290.4,
+  "com_ahead_of_axis_mm": 24.3,
+  "torque_nm": 0.0691,
+  "share_of_mg90s_stall_4v8": 0.39
+ },
+ "clashes": [],
+ "parts": [
+  {
+   "name": "motor_L",
+   "mass_g": 13.0,
+   "material": "bought",
+   "note": "TT gear motor 1:48, gearbox"
+  },
+  {
+   "name": "motor_L_can",
+   "mass_g": 17.6,
+   "material": "bought",
+   "note": ""
+  },
+  {
+   "name": "motor_R",
+   "mass_g": 13.0,
+   "material": "bought",
+   "note": "TT gear motor 1:48, gearbox"
+  },
+  {
+   "name": "motor_R_can",
+   "mass_g": 17.6,
+   "material": "bought",
+   "note": ""
+  },
+  {
+   "name": "shell_front",
+   "mass_g": 111.9,
+   "material": "PETG",
+   "note": "front half; 4 screw wells (2 left, 2 right), visor window"
+  },
+  {
+   "name": "shell_rear",
+   "mass_g": 117.3,
+   "material": "PETG",
+   "note": "rear half; captive M3 nuts, tail servo, switch, USB and charge openings"
+  },
+  {
+   "name": "visor",
+   "mass_g": 3.2,
+   "material": "PETG",
+   "note": ""
+  },
+  {
+   "name": "shelf_low",
+   "mass_g": 16.6,
+   "material": "PETG",
+   "note": "slides into the rails above the battery: IMU on the axle line, 5 V buck"
+  },
+  {
+   "name": "imu_gy521",
+   "mass_g": 2.6,
+   "material": "bought",
+   "note": "MPU-6050"
+  },
+  {
+   "name": "buck_5v",
+   "mass_g": 12.5,
+   "material": "bought",
+   "note": "LM2596 buck -> 5 V for the ESP32 and the three MG90S"
+  },
+  {
+   "name": "shelf_high",
+   "mass_g": 24.6,
+   "material": "PETG",
+   "note": "slides into the rails above the motors: ESP32 and motor driver"
+  },
+  {
+   "name": "esp32_devkit",
+   "mass_g": 10.3,
+   "material": "bought",
+   "note": "ESP32 DevKit V1, USB to the rear"
+  },
+  {
+   "name": "drv8833",
+   "mass_g": 5.7,
+   "material": "bought",
+   "note": "DRV8833 dual H-bridge + 100 uF"
+  },
+  {
+   "name": "power_switch",
+   "mass_g": 4.0,
+   "material": "bought",
+   "note": "KCD1 rocker, snaps into the rear panel"
+  },
+  {
+   "name": "left_wheel",
+   "mass_g": 46.6,
+   "material": "PETG",
+   "note": "disc wheel, double-D bore for the TT shaft; print 2"
+  },
+  {
+   "name": "left_tyre",
+   "mass_g": 22.3,
+   "material": "TPU",
+   "note": "TPU band, stretched into the rim channel; print 2"
+  },
+  {
+   "name": "left_cap",
+   "mass_g": 0.4,
+   "material": "PETG",
+   "note": "press-in cap over the shaft screw; print 2"
+  },
+  {
+   "name": "right_wheel",
+   "mass_g": 46.6,
+   "material": "PETG",
+   "note": "disc wheel, double-D bore for the TT shaft; print 2"
+  },
+  {
+   "name": "right_tyre",
+   "mass_g": 22.3,
+   "material": "TPU",
+   "note": "TPU band, stretched into the rim channel; print 2"
+  },
+  {
+   "name": "right_cap",
+   "mass_g": 0.4,
+   "material": "PETG",
+   "note": "press-in cap over the shaft screw; print 2"
+  },
+  {
+   "name": "tail_servo",
+   "mass_g": 12.6,
+   "material": "bought",
+   "note": "MG90S, screwed to two posts in the rear half"
+  },
+  {
+   "name": "tail_servo_spline",
+   "mass_g": 0.8,
+   "material": "bought",
+   "note": ""
+  },
+  {
+   "name": "tail_leg",
+   "mass_g": 3.0,
+   "material": "PETG",
+   "note": "parking leg; pushed on the servo spline, held by the horn screw"
+  },
+  {
+   "name": "tail_foot",
+   "mass_g": 0.5,
+   "material": "TPU",
+   "note": "TPU slip-on foot"
+  },
+  {
+   "name": "neck_base",
+   "mass_g": 27.7,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "neck_retainer",
+   "mass_g": 7.4,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "pan_servo",
+   "mass_g": 12.6,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "pan_servo_spline",
+   "mass_g": 0.8,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "pan_turntable",
+   "mass_g": 18.0,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "neck_mast",
+   "mass_g": 19.4,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "tilt_servo",
+   "mass_g": 12.6,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "tilt_servo_spline",
+   "mass_g": 0.8,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "tilt_idler_screw",
+   "mass_g": 4.5,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "pan_horn",
+   "mass_g": 0.5,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "tilt_block",
+   "mass_g": 11.6,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "tilt_horn",
+   "mass_g": 0.5,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "case_mount",
+   "mass_g": 2.9,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "neck_servo_leads",
+   "mass_g": 6.0,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "neck_collar",
+   "mass_g": 10.4,
+   "material": "PETG",
+   "note": "snap-on ring over the neck base; 4 beads catch under the retainer rim"
+  },
+  {
+   "name": "holder_cradle",
+   "mass_g": 60.5,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "holder_cap",
+   "mass_g": 7.8,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "phone_cover",
+   "mass_g": 33.0,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "iphone13",
+   "mass_g": 168.0,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "iphone13_screen",
+   "mass_g": 4.0,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "iphone13_cam_bump",
+   "mass_g": 2.0,
+   "material": "bought",
+   "note": "from build_flamy.py (unchanged)"
+  },
+  {
+   "name": "wiring_fasteners",
+   "mass_g": 38.0,
+   "material": "bought",
+   "note": "wiring harness + screws (lumped)"
+  },
+  {
+   "name": "battery_cradle",
+   "mass_g": 12.5,
+   "material": "PETG",
+   "note": "drop-in cradle for the 2s18650 holder (FLAMY_BATTERY); the pocket position trims the CoM"
+  },
+  {
+   "name": "battery",
+   "mass_g": 104.0,
+   "material": "bought",
+   "note": "2 x 18650 in a 77 x 41 x 21 holder, 7.4 V"
+  }
+ ],
+ "fit_gauge": {
+  "bore_fit_mm": [
+   0.1,
+   0.05,
+   0.0,
+   -0.05,
+   -0.1
+  ],
+  "note": "1 notch = +0.10 (loosest) ... 5 notches = -0.10 (tightest)"
+ },
+ "print": [
+  {
+   "file": "print/shell_front.stl",
+   "material": "PETG",
+   "mass_g": 111.9,
+   "bed_mm": [
+    125.0,
+    124.0,
+    42.0
+   ],
+   "unsupported_slope_mm2": 42.3,
+   "bridged_ceiling_mm2": 97.5
+  },
+  {
+   "file": "print/shell_rear.stl",
+   "material": "PETG",
+   "mass_g": 117.3,
+   "bed_mm": [
+    125.0,
+    124.0,
+    44.0
+   ],
+   "unsupported_slope_mm2": 42.3,
+   "bridged_ceiling_mm2": 377.4
+  },
+  {
+   "file": "print/visor.stl",
+   "material": "PETG",
+   "mass_g": 3.2,
+   "bed_mm": [
+    14.0,
+    64.0,
+    4.0
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 0.0
+  },
+  {
+   "file": "print/shelf_low.stl",
+   "material": "PETG",
+   "mass_g": 16.6,
+   "bed_mm": [
+    78.4,
+    77.2,
+    5.4
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 0.0
+  },
+  {
+   "file": "print/shelf_high.stl",
+   "material": "PETG",
+   "mass_g": 24.6,
+   "bed_mm": [
+    78.4,
+    118.4,
+    5.4
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 0.0
+  },
+  {
+   "file": "print/wheel.stl",
+   "material": "PETG",
+   "mass_g": 46.6,
+   "bed_mm": [
+    95.2,
+    95.2,
+    24.4
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 486.6
+  },
+  {
+   "file": "print/tyre.stl",
+   "material": "TPU",
+   "mass_g": 22.3,
+   "bed_mm": [
+    100.0,
+    100.0,
+    17.0
+   ],
+   "unsupported_slope_mm2": 44.8,
+   "bridged_ceiling_mm2": 0.0
+  },
+  {
+   "file": "print/cap.stl",
+   "material": "PETG",
+   "mass_g": 0.4,
+   "bed_mm": [
+    16.0,
+    16.0,
+    11.6
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 0.0
+  },
+  {
+   "file": "print/tail_leg.stl",
+   "material": "PETG",
+   "mass_g": 3.0,
+   "bed_mm": [
+    69.0,
+    18.0,
+    3.5
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 0.0
+  },
+  {
+   "file": "print/tail_foot.stl",
+   "material": "TPU",
+   "mass_g": 0.5,
+   "bed_mm": [
+    14.4,
+    12.0,
+    4.8
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 117.0
+  },
+  {
+   "file": "print/neck_collar.stl",
+   "material": "PETG",
+   "mass_g": 10.4,
+   "bed_mm": [
+    79.2,
+    79.2,
+    24.7
+   ],
+   "unsupported_slope_mm2": 114.8,
+   "bridged_ceiling_mm2": 274.3
+  },
+  {
+   "file": "print/battery_cradle.stl",
+   "material": "PETG",
+   "mass_g": 12.5,
+   "bed_mm": [
+    78.5,
+    60.0,
+    23.3
+   ],
+   "unsupported_slope_mm2": 43.1,
+   "bridged_ceiling_mm2": 120.0
+  },
+  {
+   "file": "print/shaft_fit_gauge.stl",
+   "material": "PETG",
+   "mass_g": 9.2,
+   "bed_mm": [
+    72.0,
+    14.0,
+    8.0
+   ],
+   "unsupported_slope_mm2": 0.0,
+   "bridged_ceiling_mm2": 0.0
+  }
+ ]
+}
