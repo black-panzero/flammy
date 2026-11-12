@@ -1,5 +1,5 @@
 """The shell Flamys (robots/flamy_shell, robots/flamy_shell_mag): the covered TT-motor body with a locked phone
-holder or a MagSafe puck.  Two workspaces on one firmware profile; the kickstand is a parking tail."""
+holder or a MagSafe puck.  Two workspaces on one firmware profile; the kickstand is a tail in a centre slot on the back."""
 import json
 import re
 import tempfile
@@ -56,11 +56,11 @@ class ShellWorkspaceTest(unittest.TestCase):
         mass = {r["id"]: r["mass_properties"]["total_mass_kg"] for r in ma if r["id"] in IDS}
         self.assertLess(mass["flamy_shell_mag"], mass["flamy_shell"])          # no cradle and cap
 
-    def test_models_have_the_tail_about_x(self):
+    def test_models_have_the_tail_on_a_pitch_axis(self):
         for rid in IDS:
             root = ET.parse(REPO_ROOT / "robots" / rid / "mjcf" / "flamy.xml").getroot()
             j = {e.get("name"): e for e in root.iter("joint")}
-            self.assertEqual(j["stand_joint"].get("axis"), "1 0 0")
+            self.assertEqual(j["stand_joint"].get("axis"), "0 -1 0")     # parallel to the wheel axle, + = back and down
             self.assertEqual([e.get("name") for e in root.iter("joint")][:5],
                              ["left_wheel_joint", "right_wheel_joint", "stand_joint", "neck_pan_joint", "neck_tilt_joint"])
             for mesh in ("base_link", "wheel", "tail", "neck_pan", "neck_tilt"):
@@ -85,72 +85,92 @@ class ShellWorkspaceTest(unittest.TestCase):
         cfg = (REPO_ROOT / "robots/flamy/firmware/src/flamy_config.h").read_text()
         blk = cfg[cfg.index("#if defined(FLAMY_ROBOT_SHELL)"):cfg.index("// --- rear kickstand geometry")]
         num = {k: float(v) for k, v in re.findall(r"#define (\w+) (-?[\d.]+)f", blk)}
-        g = load_sim("flamy_shell", REPO_ROOT)().geom
-        self.assertAlmostEqual(num["STAND_PIVOT_X_M"], g.pivot_x, places=4)
-        self.assertAlmostEqual(num["STAND_PIVOT_Z_M"], g.pivot_z, places=4)
-        self.assertAlmostEqual(num["STAND_LEG_M"], g.leg, places=4)
-        self.assertAlmostEqual(num["STAND_FOOT_R_M"], g.foot_r, places=4)
-        self.assertAlmostEqual(num["STAND_WHEEL_R_M"], g.wheel_r, places=4)
-        self.assertAlmostEqual(num["STAND_TAIL_DOWN_RAD"], g.q_down, places=3)
+        SR = import_package_file("flamy", "sim/skill_runtime.py")
+        for rid in IDS:
+            g = load_sim(rid, REPO_ROOT)().geom
+            self.assertEqual(g.kind, SR.SWING)
+            self.assertAlmostEqual(num["STAND_PIVOT_X_M"], g.pivot_x, places=4)
+            self.assertAlmostEqual(num["STAND_PIVOT_Z_M"], g.pivot_z, places=4)
+            self.assertAlmostEqual(num["STAND_LEG_M"], g.leg, places=4)
+            self.assertAlmostEqual(num["STAND_PHI0_RAD"], g.phi0, places=3)
+            self.assertAlmostEqual(num["STAND_FOOT_R_M"], g.foot_r, places=4)
+            self.assertAlmostEqual(num["STAND_WHEEL_R_M"], g.wheel_r, places=4)
         self.assertAlmostEqual(num["DC_V_FULL_MM_S"], 200 / 60 * 7.4 / 6 * 3.14159265 * 100, delta=1.0)
+
+    def test_the_tail_reaches_past_the_centre_of_mass(self):
+        """Flat on its back the foot must touch the floor further from the axle than the centre of mass,
+        or the body see-saws on the foot instead of being lifted (why the tail stands above the roof)."""
+        for rid in IDS:
+            m = [r for r in registry.load_robots(REPO_ROOT / "robots") if r["id"] == rid][0]
+            com_z = m["mass_properties"]["body"]["com_m"][2] * 1000
+            piv = m["physical"]["stand_pivot"]
+            self.assertGreater(piv[1] + m["physical"]["stand_leg_length"] * 0.97, com_z + 8.0)
+
+
+def lay_flat(sim, pitch_deg):
+    import math
+
+    import mujoco
+    th = math.radians(pitch_deg)
+    sim.d.qpos[3:7] = [math.cos(th / 2), 0, math.sin(th / 2), 0]
+    sim.d.qpos[2] = 0.06
+    sim.d.qvel[:] = 0
+    mujoco.mj_forward(sim.m, sim.d)
+    sim._held = False
 
 
 class ShellSimTest(unittest.TestCase):
-    def test_balance_park_and_stand_up(self):
-        SR = import_package_file("flamy", "sim/skill_runtime.py")
+    def test_balance_rest_on_the_tail_and_stand_up(self):
         for rid in IDS:
             sim = load_sim(rid, REPO_ROOT)()
             self.assertEqual(sim.robot_id, rid)
             self.assertEqual(sim.p("wheel_diameter_mm"), 100)
-            self.assertEqual(sim.geom.kind, SR.TAIL)
-            park = sim.geom.park_pitch_deg()
-            self.assertTrue(-8.0 < park < -5.0, park)
             sim.start_balancing(P.SRC_STUDIO)
 
             def upright():
                 self.assertEqual(sim.fsm, S_BALANCING, f"{rid} fell at {sim.time:.2f} s")
-                self.assertLess(abs(sim.ground_truth()["pitch_deg"]), 8.0)
+                self.assertLess(abs(sim.ground_truth()["pitch_deg"]), 9.0)
             run(sim, 3.0, upright)
             sim.push(1.0, 0.2)
             run(sim, 3.0, upright)
-            x0 = sim.ground_truth()["x"]
-            sim.handle(P.ARM, P.arm(0), P.SRC_STUDIO)                  # disarm: tail down, lean back onto it
-            run(sim, 5.0)
+            sim.handle(P.ARM, P.arm(0), P.SRC_STUDIO)                  # disarm: lean back onto the tail
+            run(sim, 8.0)
             self.assertEqual(sim.fsm, S_RESTING)
-            self.assertAlmostEqual(sim.ground_truth()["pitch_deg"], park, delta=1.0)
-            self.assertGreater(sim.stand_deg(), 175.0)
-            run(sim, 2.0)                                              # motors off: it stays there
-            self.assertAlmostEqual(sim.ground_truth()["pitch_deg"], park, delta=1.0)
-            self.assertLess(abs(sim.ground_truth()["x"] - x0), 0.15)
-            sim.handle(P.ARM, P.arm(1), P.SRC_STUDIO)                  # arm: wheels stand it up, tail stows
-            run(sim, 5.0)
+            self.assertAlmostEqual(sim.ground_truth()["pitch_deg"], -30.0, delta=4.0)   # stand_rest_deg 60
+            sim.handle(P.ARM, P.arm(1), P.SRC_STUDIO)                  # arm: the tail pushes it up, then stows
+            run(sim, 10.0)
             self.assertEqual(sim.fsm, S_BALANCING)
             self.assertLess(sim.stand_deg(), 5.0)
             run(sim, 2.0, upright)
 
-    def test_parked_after_a_power_cycle_gets_up(self):
-        sim = load_sim("flamy_shell", REPO_ROOT)()
-        sim.place_resting()
-        sim.sup.enter(S_IDLE)                                          # as after a reboot: IDLE, leaning on the tail
-        run(sim, 0.5)
-        self.assertEqual(sim.fsm, S_IDLE)
-        sim.handle(P.ARM, P.arm(1), P.SRC_STUDIO)
-        run(sim, 5.0)
-        self.assertEqual(sim.fsm, S_BALANCING)
+    def test_gets_up_from_flat_on_its_back(self):
+        for rid in IDS:
+            sim = load_sim(rid, REPO_ROOT)()
+            lay_flat(sim, -88.0)
+            run(sim, 2.0)
+            sim.handle(P.ARM, P.arm(1), P.SRC_STUDIO)
+            run(sim, 14.0)
+            self.assertEqual(sim.fsm, S_BALANCING, rid)
 
-    def test_a_backward_fall_is_not_caught_and_the_tail_stays_up(self):
+    def test_gets_up_after_a_shove_that_went_over_the_tail(self):
         sim = load_sim("flamy_shell", REPO_ROOT)()
         sim.start_balancing(P.SRC_STUDIO)
         run(sim, 2.0)
-        sim.push(-25.0, 0.3)
-        worst = 0.0
-        for _ in range(60):
-            run(sim, 0.1)
-            worst = max(worst, sim.stand_deg())
-        self.assertEqual(sim.fsm, S_FALLEN)
-        self.assertLess(worst, 10.0, "the tail must not swing into the floor under a fallen robot")
-        sim.handle(P.ARM, P.arm(1), P.SRC_STUDIO)                      # it cannot get up by itself: it says so
+        sim.push(-6.0, 0.3)
+        run(sim, 6.0)
+        self.assertEqual(sim.fsm, S_FALLEN)                            # too fast to catch: flat on its back, leg out
+        self.assertLess(sim.ground_truth()["pitch_deg"], -80.0)
+        sim.handle(P.ARM, P.arm(1), P.SRC_STUDIO)                      # folds the leg in, pushes from zero
         run(sim, 12.0)
+        self.assertEqual(sim.fsm, S_BALANCING)
+
+    def test_face_down_stays_down(self):
+        """Known limit: nothing on this robot can lift it from its face (TT motors give a fifth of the torque)."""
+        sim = load_sim("flamy_shell", REPO_ROOT)()
+        lay_flat(sim, 88.0)
+        run(sim, 2.0)
+        sim.handle(P.ARM, P.arm(1), P.SRC_STUDIO)
+        run(sim, 14.0)
         self.assertEqual(sim.fsm, S_FALLEN)
 
 

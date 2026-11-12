@@ -1,6 +1,6 @@
 """Flamy 3 · MagSafe simulator: Flamy 1's TT-motor firmware-in-the-loop sim (robots/flamy_dc/sim/flamy_dc_sim.py) on this
-robot's plant: 100 mm wheels, the two-half body and the parking tail (stand_joint turns about x; the skill runtime
-reads that from the model and switches to its TAIL rules)."""
+robot's plant: 100 mm wheels, the two-half body and the tail (stand_joint: a leg in a centre slot on the back, on a
+DS3218-class servo, same kickstand kinematics as the other Flamys)."""
 from __future__ import annotations
 
 import os

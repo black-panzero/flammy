@@ -4,7 +4,7 @@
  "robot": "flamy_shell",
  "name": "Shell defaults",
  "source": "import",
- "note": "Shell Flamy defaults. Built into the shell firmware (robots/flamy/firmware/lib/params PROFILE, FLAMY_ROBOT_SHELL), used by Studio's schema and by the simulator. Gains = LQR on mjcf/flat.xml (training job 'lqr'), checked with job 'eval'. pitch_trim_deg: the body's centre of mass sits 2-3 mm ahead of the axle (the battery trim runs out); re-measure on the real robot.",
+ "note": "Shell Flamy defaults. Built into the shell firmware (robots/flamy/firmware/lib/params PROFILE, FLAMY_ROBOT_SHELL), used by Studio's schema and by the simulator. Gains = LQR on mjcf/flat.xml (training job 'lqr'), checked with job 'eval'. pitch_trim_deg: the body's centre of mass sits 3-4 mm ahead of the axle (the battery trim runs out); re-measure on the real robot.",
  "params": {
   "wheel_diameter_mm": 100,
   "track_mm": 149,
@@ -15,8 +15,8 @@
   "kd_pitch": 0.2428,
   "kp_speed": 0.0258,
   "ki_speed": 0.0011,
-  "stand_speed_dps": 400,
   "front_stand_enable": 0,
-  "pitch_trim_deg": -1.4
+  "pitch_trim_deg": -2.0,
+  "stand_rest_deg": 60
  }
 }

@@ -20,42 +20,41 @@
   "hub_to_collar_gap_mm": 0.4
  },
  "mass_g": {
-  "total": 1068.7,
-  "body": 930.2,
-  "printed": 506.7
+  "total": 1084.9,
+  "body": 946.3,
+  "printed": 522.8
  },
  "com_body_mm": [
-  2.1,
-  0.4,
-  92.5
+  3.3,
+  2.0,
+  88.5
  ],
  "com_total_mm": [
+  2.9,
   1.8,
-  0.4,
-  80.5
+  77.2
  ],
- "pendulum_length_mm": 92.5,
- "battery_x_mm": -7.9,
+ "pendulum_length_mm": 88.5,
+ "battery_x_mm": -4.3,
  "battery_trim_range_mm": 7.9,
- "max_static_lean_deg": 10.7,
+ "max_static_lean_deg": 11.0,
  "tail": {
-  "pivot_xyz_mm": [
-   -42.3,
-   0.0,
-   16.0
+  "pivot_xz_mm": [
+   -29.0,
+   14.0
   ],
-  "axis": "x (the leg turns in the plane of the back, 180 deg from up to down)",
-  "reach_mm": 61.4,
-  "clearance_upright_mm": 4.6,
-  "rest_lean_back_deg": 6.4,
-  "com_x_at_rest_mm": -8.2,
-  "foot_x_at_rest_mm": -38.8,
-  "foot_load_n": 1.93,
-  "stand_up_torque_nm": 0.094,
+  "axis": "y (parallel to the wheel axle), + = the leg swings back and down",
+  "leg_mm": 98.96,
+  "phi0_rad": 0.09615,
+  "foot_r_mm": 4.7,
+  "travel_deg": 135.0,
+  "rest_deg_from_ground": 60.0,
+  "q_rest_deg": 80.2,
+  "q_touch_upright_deg": 121.3,
+  "lift_torque_flat_nm": 0.822,
+  "servo_stall_nm_6v": 1.96,
   "wheel_stall_torque_nm": 0.157,
-  "stand_up_share_of_stall": 0.6,
-  "servo_torque_at_rest_nm": 0.0,
-  "note": "leg straight down = the floor force runs through the servo axis: no holding torque"
+  "note": "lifting the body from flat takes lift_torque_flat_nm about the axle: 5 x what two TT motors give, so the tail servo does it"
  },
  "tilt_servo": {
   "moving_mass_g": 230.6,
@@ -91,25 +90,32 @@
   },
   "mcu_centre_mm": [
    -6.8,
-   21.7
+   23.3
   ],
   "note": "clip-in cradles sized from these; FLAMY_MCU / FLAMY_DRIVER / FLAMY_BUCK or FLAMY_BOARD_<NAME>=length,width"
  },
  "frames": {
   "pan_axis_xy_mm": [
-   -4.0,
+   2.0,
    0.0
   ],
   "tilt_axis_xz_mm": [
-   -4.0,
+   2.0,
    212.5
   ],
   "tail_pivot_mm": [
-   -44.05,
+   -29.0,
    0.0,
-   16.0
+   14.0
   ],
-  "tail_reach_mm": 61.4,
+  "tail_foot_mm": [
+   -38.5,
+   0.0,
+   112.5
+  ],
+  "tail_foot_r_mm": 4.7,
+  "tail_max_deg": 135.0,
+  "tail_w_mm": 8.0,
   "track_mm": 149.0,
   "wheel_r_mm": 50.0,
   "wheel_w_mm": 22.0,
@@ -149,15 +155,15 @@
   },
   {
    "name": "shell_front",
-   "mass_g": 111.9,
+   "mass_g": 114.1,
    "material": "PETG",
    "note": "front half; 4 screw wells (2 left, 2 right), visor window"
   },
   {
    "name": "shell_rear",
-   "mass_g": 117.3,
+   "mass_g": 110.2,
    "material": "PETG",
-   "note": "rear half; captive M3 nuts, tail servo, switch, USB and charge openings"
+   "note": "rear half; 4 screw wells, tail servo ribs and leg slot, switch, USB and charge openings"
   },
   {
    "name": "visor",
@@ -167,7 +173,7 @@
   },
   {
    "name": "shelf_low",
-   "mass_g": 17.3,
+   "mass_g": 14.9,
    "material": "PETG",
    "note": "slides into the rails above the battery: IMU on the axle line, 5 V buck; boards clip into cradles"
   },
@@ -185,7 +191,7 @@
   },
   {
    "name": "shelf_high",
-   "mass_g": 25.4,
+   "mass_g": 25.3,
    "material": "PETG",
    "note": "slides into the rails above the motors: ESP32 (pins up) and motor driver; boards clip into cradles"
   },
@@ -245,39 +251,33 @@
   },
   {
    "name": "tail_servo",
-   "mass_g": 12.6,
+   "mass_g": 60.0,
    "material": "bought",
-   "note": "MG90S, screwed to two posts in the rear half"
+   "note": "DS3218MG-class standard servo (20 kg.cm), 4 screws into two ribs of the rear half; axis parallel to the wheel axle"
   },
   {
    "name": "tail_servo_spline",
-   "mass_g": 0.8,
+   "mass_g": 0.5,
    "material": "bought",
    "note": ""
   },
   {
+   "name": "tail_horn",
+   "mass_g": 6.0,
+   "material": "bought",
+   "note": "25T aluminium servo horn (disc), 4 x M2 into the leg hub"
+  },
+  {
    "name": "tail_leg",
-   "mass_g": 3.0,
+   "mass_g": 10.1,
    "material": "PETG",
-   "note": "parking leg; pushed on the servo spline, held by the horn screw"
+   "note": "tail: hub on the servo horn, crank arm, 8 x 8 mm leg that lies flush in the back slot; print solid, on its side"
   },
   {
    "name": "tail_foot",
-   "mass_g": 0.5,
+   "mass_g": 0.6,
    "material": "TPU",
    "note": "TPU slip-on foot"
-  },
-  {
-   "name": "neck_base",
-   "mass_g": 27.7,
-   "material": "bought",
-   "note": "from build_flamy.py (unchanged)"
-  },
-  {
-   "name": "neck_retainer",
-   "mass_g": 7.4,
-   "material": "bought",
-   "note": "from build_flamy.py (unchanged)"
   },
   {
    "name": "pan_servo",
@@ -288,12 +288,6 @@
   {
    "name": "pan_servo_spline",
    "mass_g": 0.8,
-   "material": "bought",
-   "note": "from build_flamy.py (unchanged)"
-  },
-  {
-   "name": "pan_turntable",
-   "mass_g": 18.0,
    "material": "bought",
    "note": "from build_flamy.py (unchanged)"
   },
@@ -352,10 +346,10 @@
    "note": "from build_flamy.py (unchanged)"
   },
   {
-   "name": "neck_collar",
-   "mass_g": 10.4,
+   "name": "neck_turret",
+   "mass_g": 26.6,
    "material": "PETG",
-   "note": "snap-on ring over the neck base; 4 beads catch under the retainer rim"
+   "note": "round drum on the pan servo horn: hides the servo and the mast foot, rides just above the roof; print top down"
   },
   {
    "name": "neck_stalk",

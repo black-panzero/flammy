@@ -138,6 +138,8 @@ void GetUp::start(const Obs& o) {
   front_ = face_down_ && o.has_front && fgeom != nullptr;
   thrown_ = false;
   stow_ = false;
+  // flat on its back with the leg already out (a fall that went over it): fold it first, then push from zero
+  reseat_ = !face_down_ && geom->kind != TAIL && o.pitch < -GETUP_RESEAT_DEG && o.stand_cmd > GETUP_RESEAT_STAND_DEG;
 }
 
 Action GetUp::step(const Obs& o) {
@@ -159,6 +161,16 @@ Action GetUp::step(const Obs& o) {
     if (front_) {  // front leg down to the floor at the current lean (props the nose, no lift yet)
       a.has_front = true;
       a.front = maxf(o.front_cmd, fgeom->q_touch_deg(maxf(o.pitch, 0.0f)));
+    }
+    if (reseat_) {
+      a.stand = 0;
+      a.stand_rate = k.STAND_FAST_DPS;
+      if (o.stand < GETUP_RESEAT_STAND_DEG) {
+        reseat_ = false;
+        phase_t_ = 0;
+      }
+      a.phase = phase_;
+      return a;
     }
     still_t_ = fabsf(o.pitch_rate) < k.GETUP_SETTLE_RATE_DPS ? still_t_ + o.dt : 0.0f;
     const bool parked = tail && tilt > -(TAIL_HANDOVER_DEG - geom->park_pitch_deg()) && tilt <= 0.0f;

@@ -45,6 +45,8 @@ SKILL_NAMES = {SK_BALANCE: "balance", SK_GET_UP: "get_up", SK_REST_DOWN: "rest_d
                SK_CATCH: "catch"}
 
 # ------------------------------------------------------------------ tuning (firmware lib/skills/src/skills.h)
+GETUP_RESEAT_DEG = 75.0        # get-up from flatter than this on the back ...
+GETUP_RESEAT_STAND_DEG = 5.0   # ... with the leg further out than this: fold the leg in before pushing
 SWING, TAIL = 0, 1             # StandGeometry.kind
 TAIL_CLEAR_DEG = 1.5           # tail: swing it down only while the body leans back less than the park lean + this
 TAIL_HANDOVER_DEG = 3.0        # tail get-up: hand over to the balance loop from the park lean + this
@@ -297,6 +299,9 @@ class GetUp(Skill):
         self.front = self.face_down and o.has_front and self.fgeom is not None
         self.thrown = False
         self.stow = False
+        # flat on its back with the leg already out (a fall that went over it): fold it first, then push from zero
+        self.reseat = (not self.face_down) and self.geom.kind != TAIL and o.pitch < -GETUP_RESEAT_DEG and \
+            o.stand_cmd > GETUP_RESEAT_STAND_DEG
 
     def _goto(self, ph):
         self.phase, self.phase_t = ph, 0.0
@@ -319,6 +324,13 @@ class GetUp(Skill):
                 a.stand = max(o.stand_cmd, self.geom.q_touch_deg(min(o.pitch, 0.0)))
             if self.front:  # front leg down to the floor at the current lean (props the nose, no lift yet)
                 a.front = max(o.front_cmd, self.fgeom.q_touch_deg(max(o.pitch, 0.0)))
+            if self.reseat:
+                a.stand, a.stand_rate = 0.0, self.k("STAND_FAST_DPS")
+                if o.stand < GETUP_RESEAT_STAND_DEG:
+                    self.reseat = False
+                    self.phase_t = 0.0
+                a.phase = self.phase
+                return a
             self.still_t = self.still_t + o.dt if abs(o.pitch_rate) < self.k("GETUP_SETTLE_RATE_DPS") else 0.0
             parked = tail and -(TAIL_HANDOVER_DEG - self.geom.park_pitch_deg()) < tilt <= 0.0
             if abs(tilt) < self.k("GETUP_HANDOVER_DEG") or parked:   # already (held) upright, or parked on the tail

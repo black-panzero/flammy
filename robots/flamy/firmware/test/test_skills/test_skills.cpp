@@ -1089,6 +1089,33 @@ static void test_tail_stand_manager_and_parked_arm(void) {
   TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r2.s.state());
 }
 
+static void test_get_up_folds_the_leg_in_first_when_flat_on_the_back(void) {
+  skills::Runtime rt;
+  rt.begin(skills::StandGeometry());
+  skills::Obs o;
+  o.dt = DT;
+  o.fall_angle = 40;
+  o.pitch = -100;                  // flat on its back ...
+  o.stand = o.stand_cmd = 60;      // ... with the leg out: it fell over the leg
+  rt.start(SK_GET_UP, o);
+  skills::Action a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(PH_DETECT, a.phase);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, a.stand);
+  TEST_ASSERT_EQUAL_INT(skills::W_OFF, a.wheels);
+  o.stand = o.stand_cmd = 20;
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, rt.step(o).stand);
+  o.stand = o.stand_cmd = 2;       // folded: now the normal get-up, pushing from zero
+  rt.step(o);
+  int ph = PH_DETECT;
+  for (int i = 0; i < 400 && ph == PH_DETECT; ++i) ph = rt.step(o).phase;
+  TEST_ASSERT_EQUAL_INT(PH_STAND_PUSH, ph);
+  // resting on the leg at 45 deg is not "flat": no folding
+  o.pitch = -45;
+  o.stand = o.stand_cmd = 66;
+  rt.start(SK_GET_UP, o);
+  TEST_ASSERT_TRUE(rt.step(o).stand >= 66.0f);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_fall_catch_resting);
@@ -1114,6 +1141,7 @@ int main(int, char**) {
   RUN_TEST(test_front_get_up);
   RUN_TEST(test_front_stand_manager);
   RUN_TEST(test_front_stand_frames_and_supervisor);
+  RUN_TEST(test_get_up_folds_the_leg_in_first_when_flat_on_the_back);
   RUN_TEST(test_tail_geometry_matches_python);
   RUN_TEST(test_tail_skills);
   RUN_TEST(test_tail_stand_manager_and_parked_arm);

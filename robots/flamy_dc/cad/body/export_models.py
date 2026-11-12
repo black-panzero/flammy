@@ -11,7 +11,8 @@ body_report_<head>.json, and writes into robots/flamy_shell (locked holder) and 
   urdf/<id>.urdf        flat URDF for the Studio CAD view
   robot.yaml            the `physical:` and `mass_properties:` sections only (the rest is hand-written)
 Frames: base_link = axle centre, x forward, y left, z up.  Joint order = the other Flamys: wheels, stand_joint,
-neck_pan_joint, neck_tilt_joint.  stand_joint is the parking tail: axis x, 0 = stowed (up), pi = straight down.
+neck_pan_joint, neck_tilt_joint.  stand_joint is the tail: axis -y (parallel to the wheel axle), 0 = stowed in its
+slot on the back, + = the leg swings back and down.
 """
 import json
 import math
@@ -29,7 +30,7 @@ TT_STALL = 0.8 * 0.0980665            # N m per motor at 6 V
 ROTOR = 1.6e-4                        # reflected TT rotor inertia at the wheel, kg m^2 (same estimate as Flamy 1)
 MG90S_STALL, MG90S_W0 = 0.18, 10.5    # N m at 5 V, rad/s no-load (0.1 s / 60 deg)
 PAN_Z = 117.5                         # neck_pan frame height (top of the turntable), mm
-TAIL_FOOT_R = 3.0                     # mm, contact sphere at the end of the tail
+DS_STALL, DS_W0 = 1.96, 6.98         # tail servo (DS3218MG at 6 V): stall N m, no-load rad/s
 
 
 def read_stl(path):
@@ -109,7 +110,8 @@ def export(head):
     mb, cb, Ib = combine(body)
     pitch_I = Ib[1, 1] + mb * (cb[0] ** 2 + cb[2] ** 2)
     xb0, xb1, yb0, yb1, zb0, zb1 = [v / 1000.0 for v in F["body_box_mm"]]
-    reach = F["tail_reach_mm"] / 1000.0
+    FOOT = (np.array(F["tail_foot_mm"]) - TAILP) / 1000.0       # foot centre in the tail frame, stowed
+    FR, SMAX, TWH = F["tail_foot_r_mm"] / 1000.0, math.radians(F["tail_max_deg"]), F["tail_w_mm"] / 2000.0
     names = {p["name"] for p in man}
     box_of = "holder_cradle" if "holder_cradle" in names else "iphone13"
     hv = np.concatenate([read_stl(os.path.join(bdir, p["file"])).reshape(-1, 3) for p in man
@@ -131,9 +133,10 @@ def export(head):
      Shell Flamy, {head_txt}: two-wheeled balancer in a two-half printed body, frame = axle centre, x forward
      (screen), y left, z up.  Wheels: TT DC gear motors (1:48); the sim applies the motor torque itself
      (robots/flamy_dc/sim/flamy_dc_sim.py), the velocity actuators only carry the 6 V stall limit.
-     stand_joint = the parking tail: an MG90S on the back face turns a {F['tail_reach_mm']:.0f} mm leg about x like a clock hand,
-     0 = stowed (up), pi = straight down.  Down, the floor force runs through the servo axis.  It parks the robot at
-     one lean; it cannot push the body up or catch a fall (lib/skills StandGeometry TAIL).
+     stand_joint = the tail: a leg in a centre slot on the back, on a DS3218MG-class servo whose axis is parallel to
+     the wheel axle (0 = stowed flush in the slot, + = swings back and down).  It props the parked robot, catches a
+     backward fall and pushes the body up from its back: kp 22 N m/rad, force limit = stall 1.96 N m at 6 V, joint
+     damping = stall / no-load speed.
      Contacts: tyres, tail foot, body shell box, neck stalk, phone holder / phone. -->
 <mujoco model="{rid}">
   <compiler angle="radian" meshdir="../meshes" autolimits="true"/>
@@ -176,12 +179,13 @@ def export(head):
               friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
       </body>
       <body name="stand" pos="{vec(TAILP / 1000.0)}">
-        <joint name="stand_joint" type="hinge" axis="1 0 0" range="0 3.14159" damping="{f(s_damp)}" armature="0.0005" frictionloss="0.004"/>
+        <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 {f(SMAX)}" damping="{f(DS_STALL / DS_W0)}" armature="0.002" frictionloss="0.03"/>
         <inertial pos="{vec(tc)}" mass="{f(tm)}" fullinertia="{full(tI)}"/>
         <geom name="stand_visual" class="flamy_visual" type="mesh" mesh="flamy_stand" material="flamy_ember"/>
-        <geom name="stand_foot" type="sphere" pos="0 0 {f(reach - TAIL_FOOT_R / 1000.0)}" size="{f(TAIL_FOOT_R / 1000.0)}"
+        <geom name="stand_foot" type="capsule" fromto="{f(FOOT[0])} {f(-TWH)} {f(FOOT[2])} {f(FOOT[0])} {f(TWH)} {f(FOOT[2])}" size="{f(FR)}"
               group="3" density="0" friction="1.0 0.005 0.0001" rgba="0.1 0.1 0.1 0.5"/>
-        <site name="stand_foot" pos="0 0 {f(reach - TAIL_FOOT_R / 1000.0)}" size="{f(TAIL_FOOT_R / 1000.0 + 0.002)}" rgba="0 0 0 0" group="4"/>
+        <geom name="stand_arm" class="flamy_col" type="capsule" fromto="{f(FOOT[0])} 0 0 {f(FOOT[0])} 0 {f(FOOT[2])}" size="0.0035"/>
+        <site name="stand_foot" type="capsule" fromto="{f(FOOT[0])} {f(-TWH)} {f(FOOT[2])} {f(FOOT[0])} {f(TWH)} {f(FOOT[2])}" size="{f(FR + 0.002)}" rgba="0 0 0 0" group="4"/>
       </body>
       <!-- the head: turntable + mast + stalk + hood pan about z; tilt block + mount + phone nod about -y (+ = look up).
            Two MG90S position servos.  Declared after the wheels and the tail so their joint indices match the other Flamys. -->
@@ -214,7 +218,7 @@ def export(head):
   <actuator>
     <velocity name="left_motor" joint="left_wheel_joint" kv="0.25" forcerange="{f(-TT_STALL)} {f(TT_STALL)}"/>
     <velocity name="right_motor" joint="right_wheel_joint" kv="0.25" forcerange="{f(-TT_STALL)} {f(TT_STALL)}"/>
-    <position name="stand_servo" joint="stand_joint" kp="4" ctrlrange="0 3.14159" forcerange="{f(-MG90S_STALL)} {f(MG90S_STALL)}"/>
+    <position name="stand_servo" joint="stand_joint" kp="22" ctrlrange="0 {f(SMAX)}" forcerange="{f(-DS_STALL)} {f(DS_STALL)}"/>
     <position name="neck_pan_servo" joint="neck_pan_joint" kp="4" ctrlrange="-1.5708 1.5708" forcerange="{f(-MG90S_STALL)} {f(MG90S_STALL)}"/>
     <position name="neck_tilt_servo" joint="neck_tilt_joint" kp="4" ctrlrange="-0.523599 1.0472" forcerange="{f(-MG90S_STALL)} {f(MG90S_STALL)}"/>
   </actuator>
@@ -282,10 +286,10 @@ def export(head):
     rw = (wm, np.array([wc[0], -wc[1], wc[2]]), wI)
     urdf = f"""<?xml version="1.0"?>
 <!-- GENERATED by robots/flamy_dc/cad/body/export_models.py. Shell Flamy ({head_txt}).
-     Frames and joints as mjcf/flamy.xml; stand_joint is the parking tail (axis x, 0 = stowed, pi = down). -->
+     Frames and joints as mjcf/flamy.xml; stand_joint is the tail (axis -y, 0 = stowed, + = back and down). -->
 <robot name="{rid}">
 """ + ulink("base_link", "base_link", prop["base_link"], BODY) + ulink("stand", "tail", prop["tail"], EMBER) + \
-        ujoint("stand_joint", "revolute", "base_link", "stand", TAILP / 1000.0, "1 0 0", (0, math.pi, MG90S_STALL, MG90S_W0)) + \
+        ujoint("stand_joint", "revolute", "base_link", "stand", TAILP / 1000.0, "0 -1 0", (0, SMAX, DS_STALL, DS_W0)) + \
         ulink("left_wheel", "wheel", prop["left_wheel"], BODY) + \
         ujoint("left_wheel_joint", "continuous", "base_link", "left_wheel", [0, WY, 0], "0 1 0") + \
         ulink("right_wheel", "wheel", rw, BODY, rpy="0 0 3.141592653589793") + \
@@ -297,11 +301,6 @@ def export(head):
     open(os.path.join(pkg, "urdf", rid + ".urdf"), "w").write(urdf)
 
     # ---------------------------------------------------------------- robot.yaml: physical + mass_properties
-    park = math.atan2(-(TAILP[2] - F["tail_reach_mm"]), 1e9)  # placeholder, replaced below
-    fx, fz = TAILP[0] / 1000.0, (TAILP[2] - F["tail_reach_mm"]) / 1000.0
-    r_ = math.hypot(fx, fz)
-    pk = math.atan2(fz, fx) + math.pi - math.asin(min(1.0, R / r_))
-    park = math.degrees(math.atan2(math.sin(pk), math.cos(pk)))
     top = (hv.max(0)[2] + F["wheel_r_mm"])
     phys = f"""physical:                       # mm / g, from CAD (robots/flamy_dc/cad/body/build_body.py); rewritten by export_models.py
   wheel_diameter: {F['wheel_r_mm'] * 2:g}
@@ -317,10 +316,9 @@ def export(head):
   neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
   axle_height: {F['wheel_r_mm']:g}
   ground_clearance: {F['wheel_r_mm'] + F['body_box_mm'][4]:g}
-  tail_pivot: [{TAILP[0]:.1f}, {TAILP[2]:g}]         # x, z from the axle: servo axis of the parking tail (it turns about x)
-  tail_reach: {F['tail_reach_mm']:g}               # servo axis -> floor contact
-  tail_travel_deg: 180             # 0 = stowed (up), 180 = straight down
-  park_lean_deg: {abs(park):.1f}               # body lean (back) resting on the tail
+  stand_pivot: [{TAILP[0]:g}, {TAILP[2]:g}]         # x, z from the axle: servo axis of the tail (parallel to the wheel axle)
+  stand_leg_length: {math.hypot(FOOT[0], FOOT[2]) * 1000:.1f}        # pivot -> foot centre
+  stand_max_deg: {F['tail_max_deg']:g}               # joint range 0 (stowed in the back slot) .. max
 
 """
     massp = f"""mass_properties:                # SI, generated from CAD by robots/flamy_dc/cad/body/export_models.py
@@ -345,7 +343,7 @@ def export(head):
         y = re.sub(r"mass_properties:.*?\n(?=\S)", massp, y, count=1, flags=re.S)
         open(yp, "w").write(y)
     out = dict(robot=rid, mass_kg=round(mt, 4), body_mass_kg=round(mb, 4), body_com_m=[round(float(v), 4) for v in cb],
-               wheel_mass_kg=round(wm, 4), park_lean_deg=round(abs(park), 2), pitch_inertia=round(pitch_I, 5),
+               wheel_mass_kg=round(wm, 4), pitch_inertia=round(pitch_I, 5),
                mesh_kb={fn: os.path.getsize(os.path.join(pkg, "meshes", fn + ".stl")) // 1024 for fn in MESH.values()})
     return out
 

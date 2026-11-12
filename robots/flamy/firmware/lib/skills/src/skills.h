@@ -21,6 +21,8 @@
 namespace skills {
 
 // ---------------------------------------------------------------- tuning (skill_runtime.py)
+constexpr float GETUP_RESEAT_DEG = 75.0f;        // get-up from flatter than this on the back ...
+constexpr float GETUP_RESEAT_STAND_DEG = 5.0f;   // ... with the leg further out than this: fold the leg in before pushing
 enum StandKind : uint8_t { SWING = 0, TAIL = 1 };  // StandGeometry.kind
 constexpr float TAIL_CLEAR_DEG = 1.5f;     // tail: swing it down only while the body leans back less than the park lean + this
 constexpr float TAIL_HANDOVER_DEG = 3.0f;  // tail get-up: hand over to the balance loop from the park lean + this
@@ -212,6 +214,7 @@ class GetUp : public Skill {
   bool front_ = false;   // face down with a front stand: push with it instead of the wheel throw
   bool thrown_ = false;  // the wheel throw ran: the balance loop catches at speed
   bool stow_ = false;    // tail: the body is nearly upright, the tail goes up
+  bool reseat_ = false;  // flat on the back with the leg out: fold it in first
 };
 
 class RestDown : public Skill {

@@ -39,9 +39,11 @@ What I took from them:
 Two halves that meet on the plane through the wheel axis (front half, rear half), 84 deep x 124 wide x 125 tall,
 2.4 mm walls. Wheels are 100 mm, overall width 171 mm, ground clearance 20 mm.
 
-- **Screws**: 4 x M3 x 20 from the front, 2 left and 2 right, heads at the bottom of wells in the front face. They
-  pull into captive M3 nuts that slide into slots in the rear half. An alignment tongue on the rear half steps 2 mm
-  into the front half, and a 0.5 mm shadow gap on the outside hides the seam.
+- **Screws**: 4 x M3 x 20 from the back, 2 left and 2 right, heads at the bottom of wells in the rear face. They
+  pull into captive M3 nuts that slide into slots in the front half, so the front and the sides carry no screws.
+  An alignment tongue on the rear half steps 2 mm into the front half, and a 0.5 mm shadow gap hides the seam.
+  The body is still two halves that carry the internals between them (not a separate skeleton with covers): the
+  motors are clamped by closing the halves, and a skeleton would give that up.
 - **Motor seats (no screws, no glue)**: each gearbox drops into a pocket between the side wall and a keeper fin. The
   shaft collar and the locating nub sit in half-round notches on the seam, so closing the body clamps the motor the
   way a split bearing block does. Two ribs per half stop it fore and aft, a ledge carries the gearbox end, and the
@@ -57,16 +59,25 @@ Two halves that meet on the plane through the wheel axis (front half, rear half)
   boards.
 - **Openings**: a visor window on the front with a dark press-in insert (room for a status LED or distance sensor),
   and on the back a snap-in KCD1 rocker switch, the ESP32 USB port and a 5.5 x 2.1 charge jack.
-- **Neck**: the existing neck base screws to the roof with its own 4 x M3 (2 in each half, so it also ties the
-  halves together). A snap-on collar hides the base plate and retainer; a stalk sleeve and a hood hide the mast
-  and the tilt servo (section 7).
-- **Parking tail**: an MG90S in the rear half turns a 60 mm leg on the back like a clock hand, from up (stowed) to
-  down (parked). Parked, the robot leans back 6.4 deg onto it. The leg then points at the floor, so the load runs
-  through the servo axis and the servo holds no torque. Standing up needs 0.10 N m at the wheels, 64 % of the two
-  motors' stall torque. This replaces the 58 g kickstand servo and the front bumper of the current model.
+- **Neck**: the pan servo drops straight into the roof (one M2 screw per half into a rib under the roof). A round
+  turret, 71 mm across, presses onto its horn and rides 0.4 mm above the roof; it hides the servo and the mast
+  foot, and the mast screws to it from below. A stalk sleeve and a hood hide the mast and the tilt servo. From
+  outside the neck is three plain turned shapes: drum, stalk, hood. Each prints without supports except small
+  bridges in the hood.
+- **Tail**: a 99 mm leg in a centre slot on the back, on a standard-size servo (DS3218MG class, 20 kg.cm) whose
+  axis is parallel to the wheel axle, 29 mm behind and 14 mm above it. Stowed, the leg lies flush in a channel up
+  the back and its tip stands 21 mm above the roof behind the neck. It swings back and down up to 135 deg.
+  - Why a standard servo: lifting the body from flat takes 0.95 N m about the axle. Two TT motors give 0.19 N m
+    at full battery, whatever the wheel size, so the wheels cannot stand the robot up and the tail has to.
+  - Why it stands above the roof: flat on its back, the foot must touch the floor further from the axle than the
+    centre of mass (97 mm), or the body see-saws on the foot. A leg that fits inside the 125 mm body only reaches
+    86 mm, and in the simulator it failed exactly that way. This one reaches about 110 mm.
+  - The wheels (100 mm) are already larger than the body is deep (84 mm), so they touch the floor when the robot
+    lies on its back; they help only in the last few degrees.
 
-Weight 1.09 kg with the locked holder, centre of mass 97 mm above the axle and 3.7 mm forward of it (the battery
-trim runs out at 7.9 mm; a 3-cell pack trims it fully). Largest lean the motors can hold statically: 9.9 deg.
+Weight 1.14 kg with the locked holder (1.08 kg MagSafe), centre of mass 97 mm above the axle and 4.4 mm forward of
+it: the battery cannot move further back because the tail sweeps behind its cradle. Largest lean the motors can
+hold statically: about 9 deg.
 
 ## 3. The wheel (priority: tight on the shaft)
 
@@ -98,7 +109,7 @@ unsupported area per part; on the shells it is nut slots, the 1.2 mm tongue ledg
 | tyre (print 2) | TPU | 22 g | 100 x 100 x 17 |
 | shelf_high / shelf_low | PETG | 25 g / 17 g | 78 x 118 / 78 x 77 |
 | battery_cradle | PETG | 13 g | 79 x 60 x 23 |
-| neck_collar | PETG | 10 g | 79 x 79 x 25 |
+| neck_turret / neck_stalk / neck_hood / neck_mast | PETG | see `body_report_lock.json` | |
 | visor, cap (2), tail_leg, tail_foot (TPU), shaft_fit_gauge | | under 10 g each | |
 | mag_back, mag_face, mag_ledge (option B) | PETG | 15 g, 13 g, 2 g | 68 x 68 x 4 and smaller |
 
@@ -159,20 +170,24 @@ Both build the shared Flamy firmware with `-DFLAMY_ROBOT_SHELL` (100 mm wheels, 
 parking tail) and run Flamy 1's TT-motor simulator on their own model. The old Flamy 1 (`robots/flamy_dc`,
 open-deck chassis with the DS3218 kickstand) is unchanged.
 
-**Parking tail in the firmware and the simulator.** The old kickstand swings in the pitch plane and can push the
-body up. The tail turns about the body x axis on the back face, so it is modelled as its own kind
-(`lib/skills` `StandGeometry` `TAIL`, twin in `robots/flamy/sim/skill_runtime.py`):
+**The tail in the firmware and the simulator.** It uses the same kickstand model and skills as the other Flamys
+(`lib/skills`, twin in `robots/flamy/sim/skill_runtime.py`), with this robot's geometry in `flamy_config.h`. One
+addition: if the robot lies flat on its back with the leg already out (a fall that went over it), get-up first
+folds the leg in and then pushes from zero.
 
-- It is only ever stowed (0) or straight down (180 deg). Down, the floor force runs through the servo axis.
-- The robot parks at one lean, 6.3 deg back. `stand_rest_deg` has no effect.
-- Rest down: tail down while balancing, a short lean back, wheels free, the body settles on the foot.
-- Stand up: the balance loop takes over from the park lean and the wheels drive under the body; the tail stows
-  once the body is within 3 deg of upright. A robot switched on while leaning on its tail does the same.
-- It cannot lift a fallen robot or catch a fall. A fall ends in `FALLEN` and needs a hand. The tail is never
-  driven while the body leans back past the park lean, so it cannot stall against the floor.
+Simulator results (`studio/tests/test_flamy_shell.py`, training jobs `lqr` and `eval`), both robots:
 
-Simulator results (`studio/tests/test_flamy_shell.py`, training jobs `lqr` and `eval`): both robots pass the 11
-stand / push / drive scenarios with one set of gains; park and stand-up passed 28 of 28 runs per robot.
+| situation | result |
+|---|---|
+| stand, pushes up to 2 N, drive to 0.35 m/s | pass (10 of 11 scenarios) |
+| weak motors (75 % torque, 8 deg gear play) with a 1 N push | fails: the margin scenario no longer passes with the heavier body |
+| disarm: lean back onto the tail (30 deg), arm: stand up | pass |
+| flat on its back | gets up |
+| shoved hard backwards (6 N for 0.3 s) | falls faster than the tail swings out, lands flat, then gets up |
+| face down | stays down |
+
+An earlier version of this tail turned sideways on the back like a clock hand on a micro servo
+(`StandGeometry` `TAIL` in the firmware, still there and tested). It could only park the robot.
 
 **Neck covers.** The slotted mast and the tilt servo are hidden by two printed covers that turn with the pan:
 `neck_stalk` (a smooth sleeve, slid onto the mast from below before the mast is screwed to the turntable) and
@@ -195,19 +210,16 @@ by up to a millimetre. Measure your boards and rebuild with `FLAMY_BOARD_MCU=len
 
 ## 8. Not done yet
 
-- Nothing has been printed. The fits (wheel bore, motor pockets at 0.15 to 0.2 mm clearance, rails, snap beads,
-  board cradles, neck covers) are first guesses that the gauge and a test print have to confirm.
-- Parking and stand-up are verified in the simulator only. The margin is small by design: parked, the centre of
-  mass sits about 8 mm behind the axle, so a firm push on the head tips the robot forward off its tail. Standing
-  up takes 60 to 69 % of the motors' 6 V stall torque.
-- The wheels cannot be held still without encoders, so the park relies on gearbox friction on a slope.
-- A forward fall lands on the phone holder (the old front bumper is gone).
-- The tail needs a servo with a true 180 deg of travel; many MG90S give 160 to 170. `stand_trim_deg` shifts it.
-- `pitch_trim_deg` defaults to -1.4 because the centre of mass sits 2 to 3 mm ahead of the axle with the 2-cell
-  pack; re-measure on the real robot.
-- The head is read from `cad/Flamy_TT.FCStd`; rebuild the body after any change to `build_flamy.py`.
-- No strength check on the 3.5 mm tail leg, the snap fences or the hood beads.
+- Nothing has been printed. Every fit is a first guess that the gauge and a test print have to confirm.
+- Face down the robot cannot get up, and a forward fall lands on the phone holder (there is no front bumper).
+  With the motors off it tips forward, because the centre of mass is 3 to 4 mm ahead of the axle.
+- A fast backward fall is not caught; the robot lands on its back and then gets up.
+- The tail servo needs its own 6 V, 4 A regulator. It has no cradle in the body yet.
+- `pitch_trim_deg` defaults to -2.0 for the forward centre of mass; re-measure on the real robot.
+- Tail leg strength: 8 x 7 mm solid PETG sees about 25 MPa at servo stall by a hand estimate; not tested.
+- The mast, tilt block and holder are read from `cad/Flamy_TT.FCStd`; rebuild after any change there.
 - MagSafe: ring position on the phone assumed centred; holding force through the 0.8 mm skin not measured.
+- Stand-alone "skeleton plus front and back covers" was not done (see Screws above).
 
 ## Build
 

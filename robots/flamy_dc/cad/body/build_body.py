@@ -91,10 +91,11 @@ P = dict(
     bore_fit=FIT,
     # shelves and battery bay
     s1_z=4.1, s2_z=61.1, shelf_t=2.4,
-    # tail (parking leg on the back, an MG90S turns it like a clock hand)
-    tail_z=16.0, tail_len=60.0,
+    # tail: a leg in a centre slot on the back, on a standard-size servo whose axis is parallel to the wheel axle.
+    # pivot (x, z) from the axle; the leg is cranked: `tail_arm` from the pivot back to the leg, `tail_len` up the back
+    tail_px=-29.0, tail_pz=14.0, tail_arm=9.0, tail_len=102.0, tail_w=8.0, tail_d=7.0, tail_max_deg=135.0, tail_rest_deg=60.0,
     # head
-    head_dx=6.0,                             # the reference neck stands at x = -10; here the pan axis is at x = -4
+    head_dx=12.0,                            # the reference neck stands at x = -10; here the pan axis is at x = +2
 )
 BD, BW, ZB, ZT, RB, RT, T = P["bd"], P["bw"], P["zb"], P["zt"], P["rb"], P["rt"], P["wall"]
 GBF = BW - T                                 # gearbox output face |y| (it lies against the inside of the side wall)
@@ -254,7 +255,7 @@ CAV = {s: half_solid(s, T) for s in (1, -1)}
 CAVC = half_solid(1, T + 0.35).fuse(half_solid(-1, T + 0.35))   # what a loose part may fill
 NX = -10.0 + P["head_dx"]                      # pan axis x
 FACE_IN = BD - T                               # inner face |x|
-USB_Y = 9.0 + BOARD["mcu"][1] / 2.0            # ESP32 centre line (shelf_high)
+USB_Y = 10.6 + BOARD["mcu"][1] / 2.0            # ESP32 centre line (shelf_high)
 
 
 def xfeat(s, y0, y1, z0, z1, x_end):
@@ -264,7 +265,11 @@ def xfeat(s, y0, y1, z0, z1, x_end):
 
 S1Z, S2Z, ST = P["s1_z"], P["s2_z"], P["shelf_t"]
 BOSSES = [(52.0, 76.0), (50.0, -20.5)]         # screw points (|y|, z): 2 left + 2 right
-ROOF_HOLES = [(NX + sx * 20.0, sy * 31.0) for sx in (-1, 1) for sy in (-1, 1)]     # neck base, 4 x M3
+TPX, TPZ, TARM, TL, TW, TD = P["tail_px"], P["tail_pz"], P["tail_arm"], P["tail_len"], P["tail_w"], P["tail_d"]
+TSV_Y0 = TW / 2 + 2.6                           # tail servo: case face (spline side) at this y, body towards +y
+TSV_TAB_Y = TSV_Y0 + 7.5                        # its mounting tabs: plane y .. y + 2.5
+TSV_HOLES = (TPZ - 13.6, TPZ + 34.1)            # tab screw rows (z), 2 screws each at x = pivot +- 5
+TSV_RIBS = tuple((zc - 3.4, zc + 3.4) for zc in TSV_HOLES)
 
 
 def shell_half(s):
@@ -272,24 +277,31 @@ def shell_half(s):
     feats = []
     for sy in (1, -1):
         # motor seat: keeper fin on the inside, two x-stop ribs and a ledge under the gearbox end
-        feats.append(xfeat(s, sy * FIN_IN, sy * FIN_OUT, -14.0, 27.0, 0.0))
+        fin_end = 16.0 if (s < 0 and sy > 0) else 0.0      # rear left: the tail servo sits behind the gearbox
+        fin = xfeat(s, sy * FIN_IN, sy * FIN_OUT, -14.0, 27.0, 0.0)
+        feats.append(fin.common(box(-fin_end, fin_end, -BW, BW, ZB, ZT)) if fin_end else fin)
         for z0, z1 in ((-9.0, -7.4), (31.0, 32.6)):
-            feats.append(xfeat(s, sy * FIN_OUT, sy * GBF, z0, z1, P["tt_w"] / 2 + 0.15))
+            y_in = TSV_Y0 + 38.6 if (fin_end and z0 > 0) else FIN_OUT       # the upper stop starts beside the tail servo
+            feats.append(xfeat(s, sy * y_in, sy * GBF, z0, z1, P["tt_w"] / 2 + 0.15))
         feats.append(xfeat(s, sy * FIN_OUT, sy * GBF, -P["tt_below"] - 1.95, -P["tt_below"] - 0.2, 3.2))
         # shelf rails: S1 on the fins (above the battery), S2 on the side walls (above the motor cans)
         for z0, z1 in ((S1Z - 1.9, S1Z - 0.1), (S1Z + ST + 0.1, S1Z + ST + 1.7)):
-            feats.append(xfeat(s, sy * (FIN_IN - 3.0), sy * FIN_IN, z0, z1, 0.0))
+            rail = xfeat(s, sy * (FIN_IN - 3.0), sy * FIN_IN, z0, z1, 0.0)
+            feats.append(rail.common(box(-fin_end, fin_end, -BW, BW, ZB, ZT)) if fin_end else rail)
         for z0, z1 in ((S2Z - 1.9, S2Z - 0.1), (S2Z + ST + 0.1, S2Z + ST + 1.7)):
             feats.append(xfeat(s, sy * (GBF - 4.0), sy * GBF, z0, z1, 2.4 if s > 0 else 0.0))
-        # roof rail: thread for the neck base screws
-        feats.append(xfeat(s, sy * 27.0, sy * 35.0, ZT - T - 8.0, ZT - T, 14.0))
+        # (the pan servo screws into two ribs under the roof, added below)
+        pass
         # screw bosses
         for by, bz in BOSSES:
             feats.append(cyl_x(4.6, 0.0, s * (BD + 1), sy * by, bz).common(CAV[s]))
+    # pan servo: its tabs lie on the roof, one M2 self-tapping screw into a rib under the roof in each half
+    PSX = NX - 5.5 + s * 13.9
+    feats.append(xfeat(s, -3.2, 3.2, ZT - T - 7.0, ZT - T, abs(PSX) - 2.2))
     if s < 0:
-        # tail servo: two posts; its tabs lie on them and are screwed on from the open (seam) side
-        feats += [xfeat(s, 6.2, 10.6, P["tail_z"] - 3.0, P["tail_z"] + 3.0, 33.1),
-                  xfeat(s, -21.6, -17.2, P["tail_z"] - 3.0, P["tail_z"] + 3.0, 33.1)]
+        # tail servo: two ribs behind its mounting tabs (4 screws along y), and the channel the leg lies in
+        feats += [xfeat(s, TSV_TAB_Y + 2.5, TSV_TAB_Y + 7.5, z0, z1, -TPX - 10.2) for z0, z1 in TSV_RIBS]
+        feats.append(box(-BD + 0.5, -BD + TD + 2.6, -TW / 2 - 2.6, TW / 2 + 2.6, TPZ + 13.0, ZT).common(OUT[s]))
         # alignment tongue: steps 2 mm across the seam inside the front half (top and bottom corners only: the motors
         # and the battery lie against the walls in between)
         tg = ring(T + 0.15, T + 1.35, -3.0, 2.0)
@@ -306,23 +318,21 @@ def shell_half(s):
         cuts.append(box(-tw / 2 - 0.6, tw / 2 + 0.6, sy * (GBF - P["tt_t"] / 2 - 2.2), sy * (GBF - P["tt_t"] / 2 + 2.2),
                         -P["tt_below"] - tl - 0.8, -P["tt_below"] + 0.2))                           # motor screw tab
         for by, bz in BOSSES:
-            if s > 0:   # screw from the front: M3 x 20, head in a well
-                cuts += [cyl_x(1.7, -0.1, 10.0, sy * by, bz), cyl_x(3.2, 10.0, BD + 2, sy * by, bz)]
-            else:       # captive M3 nut, slid in from the inside
-                cuts += [cyl_x(1.7, -13.0, 0.1, sy * by, bz),
-                         box(-8.8, -6.2, sy * (by - 9.0), sy * (by + 3.3), bz - 2.85, bz + 2.85)]
-    for x, y in ROOF_HOLES:
-        if x * s > 0:
-            cuts.append(cyl_z(1.3, ZT - T - 8.5, ZT + 1, x, y))
-    cuts.append(box(NX - 17.7, NX + 6.7, -6.6, 6.6, ZT - T - 3, ZT + 1))                                     # pan servo hangs through
+            if s < 0:   # screw from the BACK: M3 x 20, head in a well (the front face stays clean)
+                cuts += [cyl_x(1.7, -10.0, 0.1, sy * by, bz), cyl_x(3.2, -BD - 2, -10.0, sy * by, bz)]
+            else:       # captive M3 nut in the front half, slid in from the inside
+                cuts += [cyl_x(1.7, -0.1, 13.0, sy * by, bz),
+                         box(6.2, 8.8, sy * (by - 9.0), sy * (by + 3.3), bz - 2.85, bz + 2.85)]
+    cuts.append(cyl_z(0.85, ZT - T - 7.5, ZT + 1, PSX, 0.0))                                                 # pan servo screw
+    cuts.append(box(NX - 17.2, NX + 6.2, -6.4, 6.4, ZT - T - 8, ZT + 1))                                     # pan servo drops in from above
     if s > 0:
         cuts.append(fuse([box(30, BD + 1, -23, 23, 69, 79)] + [cyl_x(5.0, 30, BD + 1, sy * 23.0, 74.0) for sy in (1, -1)]))  # visor
         cuts.append(ring(T - 0.02, T + 1.55, -0.1, 2.3))                                            # room for the tongue
         cuts.append(ring(-1.0, 0.5, -0.1, 0.6))                                                     # shadow gap on the seam
     else:
-        tz = P["tail_z"]
-        cuts.append(cyl_x(6.3, -BD - 1, -FACE_IN + 1, 0.0, tz))                                     # tail servo boss
-        cuts += [cyl_x(0.8, -FACE_IN + 0.8, -32.0, y, tz) for y in (8.4, -19.4)]                          # servo screws
+        cuts.append(box(-BD - 1, -BD + TD + 0.6, -TW / 2 - 0.6, TW / 2 + 0.6, TPZ + 12.0, ZT + 1.0))   # recess: the stowed leg lies flush, its tip stands above the roof
+        cuts.append(box(-BD - 1, -FACE_IN + 1, -TW / 2 - 0.6, TW / 2 + 0.6, -24.0, TPZ + 13.5))              # slot: the leg swings out and down
+        cuts += [cyl_y(1.25, TSV_TAB_Y + 2.0, TSV_TAB_Y + 8.0, x=TPX + sx * 5.0, z=zc) for zc in TSV_HOLES for sx in (-1, 1)]
         cuts.append(box(-BD - 1, -BD + 3, -44.5, -31.5, 64.4, 83.6))                                # KCD1 rocker 19.2 x 13
         cuts.append(box(-BD + 1.6, -FACE_IN + 0.1, -46.5, -29.5, 62.9, 85.1))                       # 1.6 mm panel for its clips
         cuts.append(box(-BD - 1, -BD + 3, USB_Y - 11.5, USB_Y + 11.5, S2Z + ST + 0.9, S2Z + ST + 5.6))   # ESP32 USB (below the PCB: pins up)
@@ -339,7 +349,7 @@ REAR = shell_half(-1)
 add("shell_front", FRONT, C["shell"], rho=PETG, explode=(75, 0, 0), printed="face_down_front",
     note="front half; 4 screw wells (2 left, 2 right), visor window")
 add("shell_rear", REAR, C["shell"], rho=PETG, explode=(-75, 0, 0), printed="face_down_rear",
-    note="rear half; captive M3 nuts, tail servo, switch, USB and charge openings")
+    note="rear half; 4 screw wells, tail servo ribs and leg slot, switch, USB and charge openings")
 
 # visor: dark insert plugged in from the inside (flange), ready for a status LED or a distance sensor
 vis = fuse([box(FACE_IN - 0.2, BD - 0.4, -22.85, 22.85, 69.15, 78.85)] + [cyl_x(4.85, FACE_IN - 0.2, BD - 0.4, sy * 22.85, 74.0) for sy in (1, -1)] +
@@ -395,7 +405,7 @@ IMU_L, IMU_W = BOARD["imu"][1], BOARD["imu"][0]              # long side across 
 BK_L, BK_W = BOARD["buck"][1], BOARD["buck"][0]
 IMU_C, BK_C = (0.0, 0.0), (FACE_IN - 4.0 - BK_L / 2.0, 0.0)
 s1 = box(-FACE_IN + 0.4, FACE_IN - 0.4, -FIN_IN + 0.2, FIN_IN - 0.2, S1Z, z1t)
-s1 = cut(s1, [box(-FACE_IN, -30.0, -8, 8, S1Z - 1, z1t + 1), cyl_z(5.0, S1Z - 1, z1t + 1, 0, 28.0), cyl_z(5.0, S1Z - 1, z1t + 1, 0, -28.0)] +
+s1 = cut(s1, [box(-FACE_IN, -30.0, -8, 8, S1Z - 1, z1t + 1), box(-FACE_IN, TPX + 11.0, -TW / 2 - 3.5, FIN_IN + 1, S1Z - 1, z1t + 1), cyl_z(5.0, S1Z - 1, z1t + 1, 0, 28.0), cyl_z(5.0, S1Z - 1, z1t + 1, 0, -28.0)] +
          tie_slots(IMU_C[0], IMU_C[1], IMU_L, IMU_W, S1Z - 1, z1t + 1) + tie_slots(BK_C[0], BK_C[1], BK_L, BK_W, S1Z - 1, z1t + 1))
 s1 = s1.common(CAVC)
 s1 = fuse([s1] + cradle(IMU_C[0], IMU_C[1], IMU_L, IMU_W, z1t, 2.5) + cradle(BK_C[0], BK_C[1], BK_L, BK_W, z1t, 2.5))
@@ -409,12 +419,12 @@ add("buck_5v", fuse([pcb(BK_C[0], BK_C[1], BK_L, BK_W, z1t + 2.5), box(BK_C[0] -
 MCU_L, MCU_W = BOARD["mcu"]
 DRV_L, DRV_W = BOARD["driver"]
 MCU_LIFT = 5.0                                                 # room under the PCB for the module can and the USB socket
-MCU_C = (-FACE_IN + 1.4 + MCU_L / 2.0, 9.0 + MCU_W / 2.0)        # USB end against the rear wall
+MCU_C = (-FACE_IN + 1.4 + MCU_L / 2.0, 10.6 + MCU_W / 2.0)        # USB end against the rear wall
 DRV_C = (FACE_IN - 8.0 - DRV_L / 2.0, -12.0 - DRV_W / 2.0)
 s2 = box(-FACE_IN + 0.4, FACE_IN - 0.4, -GBF + 0.4, GBF - 0.4, S2Z, z2t)
 s2 = cut(s2, [box(-3.4, 2.6, sy * (GBF - 1.7), sy * GBF, S2Z - 1, z2t + 1) for sy in (1, -1)] +                 # tongue
          [box(-6, 6, sy * 44.0, sy * 55.0, S2Z - 1, z2t + 1) for sy in (1, -1)] +                               # motor leads
-         [box(-FACE_IN, -32.0, -10, 6, S2Z - 1, z2t + 1), box(26.0, FACE_IN, -8, 8, S2Z - 1, z2t + 1)] +        # risers to the neck / visor
+         [box(-FACE_IN, -30.5, -10, 7.2, S2Z - 1, z2t + 1), box(26.0, FACE_IN, -8, 8, S2Z - 1, z2t + 1)] +      # leg channel, risers to the neck / visor
          tie_slots(MCU_C[0] - 12.0, MCU_C[1], MCU_L, MCU_W, S2Z - 1, z2t + 1) + tie_slots(DRV_C[0], DRV_C[1], DRV_L, DRV_W, S2Z - 1, z2t + 1))
 s2 = s2.common(CAVC)
 mcu_cr = [c_.cut(box(-FACE_IN - 1, -FACE_IN + 3.2, MCU_C[1] - MCU_W / 2.0 + 3.2, MCU_C[1] + MCU_W / 2.0 - 3.2, z2t, z2t + 20))
@@ -504,30 +514,62 @@ for sy, nm in ((1, "left"), (-1, "right")):
     add(f"{nm}_cap", f(CAP), C["ember"], rho=PETG, k=1.0, explode=(0, sy * 105, 0), group="drive", link=f"{nm}_wheel",
         printed="cap" if sy > 0 else None, note="press-in cap over the shaft screw; print 2")
 
-# =========================================================================== tail (parking leg) + its servo
-TZ, TL = P["tail_z"], P["tail_len"]
-sv, spl = mg90s()
+# =========================================================================== tail (centre leg on the back) + its servo
+def std_servo():
+    """Standard-size servo (DS3218MG / MG996R class): spline along -y, axis at x = z = 0, case towards +y from y = 0."""
+    case = box(-10.0, 10.0, 0.0, 38.0, -10.0, 30.5)
+    tabs = cut(box(-10.0, 10.0, 7.5, 10.0, -17.0, 37.5), [cyl_y(2.2, 7.0, 10.5, x=sx * 5.0, z=zc) for zc in (-13.6, 34.1) for sx in (-1, 1)])
+    return fuse([case, tabs]), cyl_y(3.0, -4.5, 0.0)
+
+
+sv, spl = std_servo()
 for s_ in (sv, spl):
-    s_.rotate(V(0, 0, 0), V(0, 1, 0), -90.0)
-    s_.rotate(V(0, 0, 0), V(1, 0, 0), -90.0)
-    s_.translate(V(-30.6, 0.0, TZ))
-add("tail_servo", sv, C["servo"], mass=12.6, explode=(-38, 0, 0), group="inside", note="MG90S, screwed to two posts in the rear half")
-add("tail_servo_spline", spl, "#B89B5E", mass=0.8, explode=(-38, 0, 0), group="inside")
-XT0, XT1 = -BD - 0.3, -BD - 3.8
-leg = fuse([cyl_x(9.0, XT1, XT0, 0, TZ), box(XT1, XT0, -4.5, 4.5, TZ, TZ + TL - 4.5), cyl_x(4.5, XT1, XT0, 0, TZ + TL - 4.5)])
-leg = cut(leg, [cyl_x(2.45, XT1 - 1, XT0 + 1, 0, TZ), cyl_x(3.6, XT1 - 1, XT1 + 1.2, 0, TZ)])
-foot = fuse([box(XT1 - 1.2, XT0 + 0.1, -6.0, 6.0, TZ + TL - 13.0, TZ + TL + 1.4)]).cut(leg).cut(box(XT1, XT0, -4.5, 4.5, TZ, TZ + TL))
-TAIL_REACH = TL + 1.4                                            # pivot -> floor contact
+    s_.translate(V(TPX, TSV_Y0, TPZ))
+add("tail_servo", sv, C["servo"], mass=60.0, explode=(-38, 0, 0), group="inside",
+    note="DS3218MG-class standard servo (20 kg.cm), 4 screws into two ribs of the rear half; axis parallel to the wheel axle")
+add("tail_servo_spline", spl, "#B89B5E", mass=0.5, explode=(-38, 0, 0), group="inside")
+LEGX0, LEGX1 = -BD, -BD + TD                                     # the stowed leg: flush with the back
+ZTOP = TPZ + TL
+leg = fuse([cyl_y(10.5, -TW / 2, TW / 2, x=TPX, z=TPZ),                                                  # hub on the horn
+            box(LEGX0, TPX, -TW / 2, TW / 2, TPZ - 5.0, TPZ + 5.0),                                      # crank arm back to the leg
+            box(LEGX0, LEGX1, -TW / 2, TW / 2, TPZ - 5.0, ZTOP - TD / 2),                                # the leg, up the back
+            cyl_y(TD / 2, -TW / 2, TW / 2, x=(LEGX0 + LEGX1) / 2, z=ZTOP - TD / 2)])
+leg = cut(leg, [cyl_y(3.1, -TW, TW, x=TPX, z=TPZ)] + [cyl_y(1.1, -TW, TW, x=TPX + 7.0 * math.cos(a_), z=TPZ + 7.0 * math.sin(a_))
+                                                       for a_ in (math.radians(k * 90.0 + 45.0) for k in range(4))])
+FOOT_R = TD / 2 + 1.2
+FOOT_C = ((LEGX0 + LEGX1) / 2, ZTOP - TD / 2)                    # foot centre (x, z), stowed
+foot = cyl_y(FOOT_R, -TW / 2 - 1.2, TW / 2 + 1.2, x=FOOT_C[0], z=FOOT_C[1]).fuse(
+    box(LEGX0 - 1.2, LEGX1 + 1.2, -TW / 2 - 1.2, TW / 2 + 1.2, ZTOP - TD / 2 - 9.0, ZTOP - TD / 2)).cut(leg).cut(
+    box(LEGX0, LEGX1, -TW / 2, TW / 2, TPZ, ZTOP - TD / 2)).cut(box(LEGX1 + 0.2, LEGX1 + 5, -TW, TW, TPZ, ZTOP + 5))
+horn = cyl_y(10.0, TW / 2, TW / 2 + 2.4, x=TPX, z=TPZ)
+
+
+def tail_geometry():
+    """lib/skills StandGeometry numbers (side -1): leg = pivot -> foot centre, phi0 = its angle from +z at q = 0."""
+    vx, vz = FOOT_C[0] - TPX, FOOT_C[1] - TPZ
+    return math.hypot(vx, vz), math.atan2(-vx, vz)
+
+
+def q_touch(pitch_deg):
+    L_, phi0 = tail_geometry()
+    pr = math.radians(pitch_deg)
+    c = (FOOT_R - RW + TPX * math.sin(pr) - TPZ * math.cos(pr)) / L_
+    return math.degrees(pr + math.acos(max(-1.0, min(1.0, c))) - phi0)
+
+
+REST_PITCH = -(90.0 - P["tail_rest_deg"])
+Q_REST = q_touch(REST_PITCH)
 if TAIL == "down":
-    for s_ in (leg, foot):
-        s_.rotate(V(0, 0, TZ), V(1, 0, 0), 180.0)
-add("tail_leg", leg, C["ember"], rho=PETG, k=1.0, explode=(-110, 0, 0), printed="flat_x", link="tail",
-    note="parking leg; pushed on the servo spline, held by the horn screw")
-add("tail_foot", foot, C["tyre"], rho=TPU, k=1.0, explode=(-125, 0, 0), printed="flat_x", link="tail", note="TPU slip-on foot")
+    for s_ in (leg, foot, horn):
+        s_.rotate(V(TPX, 0, TPZ), V(0, 1, 0), -Q_REST)           # + = the leg swings back and down
+add("tail_horn", horn, C["metal"], mass=6.0, explode=(-70, 0, 0), group="inside", link="tail", note="25T aluminium servo horn (disc), 4 x M2 into the leg hub")
+add("tail_leg", leg, C["ember"], rho=PETG, k=1.0, explode=(-110, 0, 0), printed="side_y", link="tail",
+    note="tail: hub on the servo horn, crank arm, 8 x 8 mm leg that lies flush in the back slot; print solid, on its side")
+add("tail_foot", foot, C["tyre"], rho=TPU, k=1.0, explode=(-125, 0, 0), printed="side_y", link="tail", note="TPU slip-on foot")
 
 # =========================================================================== head: read from the current Flamy 1 model
 REF_MASS = json.load(open(REF_MP))["parts_g"] if os.path.exists(REF_MP) else {}
-REF_NECK = ["neck_base001", "neck_retainer", "pan_servo", "pan_servo_spline", "pan_turntable", "neck_mast", "tilt_servo",
+REF_NECK = ["pan_servo", "pan_servo_spline", "neck_mast", "tilt_servo",
             "tilt_servo_spline", "tilt_idler_screw", "pan_horn", "tilt_block", "tilt_horn", "case_mount", "neck_servo_leads"]
 REF_LOCK = ["holder_cradle", "holder_cap", "phone_cover", "iphone13", "iphone13_screen", "iphone13_cam_bump", "face_eyes"]
 REF_PHONE = ["iphone13", "iphone13_screen", "iphone13_cam_bump", "face_eyes"]
@@ -538,7 +580,7 @@ REF_COL = dict(neck_base001=C["stalk"], neck_retainer=C["stalk"], pan_servo=C["s
                iphone13_cam_bump="#0E0F12", face_eyes=C["eye"])
 TILT_PARTS = {"tilt_block", "tilt_horn", "case_mount", "holder_cradle", "holder_cap", "phone_cover", "iphone13", "iphone13_screen",
               "iphone13_cam_bump", "face_eyes", "mag_back", "mag_face", "mag_ledge", "mag_ring"}
-PAN_PARTS = {"pan_turntable", "neck_mast", "tilt_servo", "tilt_servo_spline", "tilt_idler_screw", "pan_horn", "neck_servo_leads"}
+PAN_PARTS = {"neck_mast", "tilt_servo", "tilt_servo_spline", "tilt_idler_screw", "pan_horn", "neck_servo_leads"}
 TILT_AXIS = (NX, 212.5)                       # tilt axis (x, z) after the shift
 BAY_AXIS_Z = 222.5                                               # bayonet axis height
 MAG_FACE_X = 7.0 + 4.0 + 3.5                                     # reference frame: puck back, back plate, magnet plate
@@ -554,11 +596,18 @@ else:
     print("WARNING: %s not found - the head is left out" % REF_FCSTD)
 
 
+PAN_DROP = 5.0                                # the pan servo sits straight in the roof, 5 mm lower than in the reference
+TURRET_Z0, TURRET_Z1, TURRET_R = ZT + 0.4, 117.5, 35.5
+MAST_SCREWS = [(-30.0 + P["head_dx"], sy * 11.0) for sy in (-1, 1)]
+
+
 def ref_add(nm, dx=0.0, group="head"):
     if nm not in ref:
         return
     s_ = ref[nm]
-    s_.translate(V(P["head_dx"] + dx, 0, 0))
+    s_.translate(V(P["head_dx"] + dx, 0, -PAN_DROP if nm in ("pan_servo", "pan_servo_spline", "pan_horn") else 0.0))
+    if nm == "neck_mast":                      # two pilot holes in its foot: screwed to the turret from below
+        s_ = cut(s_, [cyl_z(1.25, TURRET_Z1 - 1, TURRET_Z1 + 9.0, x, y) for x, y in MAST_SCREWS])
     key = "neck_base" if nm == "neck_base001" else nm
     add(key, s_, REF_COL.get(nm, C["neck"]), mass=REF_MASS.get(key, 0.0), explode=(0, 0, 60), group=group,
         render_only=(nm == "face_eyes"), note="from build_flamy.py (unchanged)",
@@ -568,42 +617,30 @@ def ref_add(nm, dx=0.0, group="head"):
 for nm in REF_NECK:
     ref_add(nm)
 
-# neck collar: a smooth ring that hides the neck base plate, the posts and the retainer.  It drops over the retainer
-# and four small beads snap under its rim; the lower edge is cut to the curve of the roof.
+# neck turret: one round drum that turns with the pan and hides the servo, its horn and the mast foot.  It is
+# pressed onto the servo horn (cross recess + centre screw from above) and rides 0.4 mm above the roof; the mast
+# screws to its top from below with 2 x M3.  Printed upside down: top plate on the bed, wall up, no supports.
 if ref:
-    Z_NB = ZT
-    low = box(NX - 31.8, NX + 31.8, -37.8, 37.8, Z_NB - 6.0, Z_NB + 6.6)
+    tur = cyl_z(TURRET_R, TURRET_Z0, TURRET_Z1, NX, 0.0)
     try:
-        low = low.makeFillet(9.0, [e for e in low.Edges if abs(e.BoundBox.ZLength - 12.6) < 1e-6])
+        tur = tur.makeFillet(2.5, [e for e in tur.Edges if abs(e.BoundBox.ZMin - TURRET_Z1) < 1e-6 and abs(e.BoundBox.ZMax - TURRET_Z1) < 1e-6])
     except Exception:
         pass
-    up = cyl_z(39.6, Z_NB - 6.0, Z_NB + 18.7, NX, 0.0)
-    col = low.fuse(up)
-    try:
-        col = col.removeSplitter()
-        col = col.makeFillet(1.0, [e for e in col.Edges if abs(e.BoundBox.ZMin - (Z_NB + 6.6)) < 1e-6 and abs(e.BoundBox.ZMax - (Z_NB + 6.6)) < 1e-6])
-    except Exception:
-        pass
-    inner_low = box(NX - 30.5, NX + 30.5, -36.5, 36.5, Z_NB - 7.0, Z_NB + 5.4)
-    try:
-        inner_low = inner_low.makeFillet(6.4, [e for e in inner_low.Edges if abs(e.BoundBox.ZLength - 12.4) < 1e-6])
-    except Exception:
-        pass
-    col = cut(col, [inner_low, cyl_z(38.0, Z_NB - 7.0, Z_NB + 20.0, NX, 0.0), OUT[1], OUT[-1]])
-    beads = []
-    for a in (0, 90, 180, 270):
-        b_ = cyl_z(38.2, Z_NB + 15.3, Z_NB + 16.0, NX, 0.0).cut(cyl_z(37.1, Z_NB + 15, Z_NB + 17, NX, 0.0))
-        wedge = box(NX, NX + 60, -10, 10, Z_NB + 15, Z_NB + 17); wedge.rotate(V(NX, 0, 0), V(0, 0, 1), a)
-        beads.append(b_.common(wedge))
-    col = fuse([col] + beads)
-    add("neck_collar", col, C["shell"], rho=PETG, k=1.0, explode=(0, 0, 105), group="collar", printed="top_down",
-        note="snap-on ring over the neck base; 4 beads catch under the retainer rim")
+    HORN_Z = ZT + 13.9 - 3.2                                    # horn seat: 3.2 mm of spline engagement
+    tur = cut(tur, [cyl_z(TURRET_R - 1.8, TURRET_Z0 - 1, TURRET_Z1 - 3.0, NX, 0.0)])
+    tur = fuse([tur, cyl_z(9.0, HORN_Z, TURRET_Z1 - 2.0, NX, 0.0)])                                # hub over the spline
+    tur = cut(tur, [cyl_z(2.6, HORN_Z - 1, HORN_Z + 3.4, NX, 0.0), cyl_z(1.3, HORN_Z, TURRET_Z1 + 1, NX, 0.0),
+                    cyl_z(2.6, TURRET_Z1 - 1.6, TURRET_Z1 + 1, NX, 0.0),                             # spline socket, horn screw + head
+                    box(NX - 8.5, NX + 8.5, -2.0, 2.0, HORN_Z - 1, HORN_Z + 1.6), box(NX - 2.0, NX + 2.0, -8.5, 8.5, HORN_Z - 1, HORN_Z + 1.6)] +   # cross horn
+               [cyl_z(1.7, TURRET_Z1 - 4, TURRET_Z1 + 1, x, y) for x, y in MAST_SCREWS])
+    add("neck_turret", tur, C["shell"], rho=PETG, k=1.0, explode=(0, 0, 45), group="head", printed="top_down", link="neck_pan",
+        note="round drum on the pan servo horn: hides the servo and the mast foot, rides just above the roof; print top down")
 # neck covers (both turn with the pan): a smooth stalk over the slotted mast, and a hood over the fork and the tilt
 # servo.  The stalk slides onto the mast from below before the mast is screwed to the turntable; the hood pushes on
 # from behind and two beads click in front of the servo body and the fork cheek.  No screws, no glue.
 if ref:
     HD = P["head_dx"]
-    SX0, SX1, SY, SZ0, SZ1 = -43.0 + HD, -21.6 + HD, 20.0, 118.0, 202.0
+    SX0, SX1, SY, SZ0, SZ1 = -43.0 + HD, -21.6 + HD, 20.0, 117.8, 202.0
     def stadium(x0, x1, hy, z0, z1):
         r = min((x1 - x0) / 2.0, hy) - 0.01
         b_ = box(x0, x1, -hy, hy, z0, z1)
@@ -687,7 +724,8 @@ def props(parts):
 add("wiring_fasteners", box(-3, 3, -3, 3, 30, 36), C["graphite"], mass=38.0, group="inside", render_only=False, note="wiring harness + screws (lumped)")
 body_parts = [p for p in PARTS if "wheel" not in p["link"]]
 m0, c0 = props(body_parts)
-xb = max(-TRIM_MAX, min(TRIM_MAX, -(m0 * c0[0] + BM * 0.0) / BM))   # battery fore-aft position that puts the CoM over the axle
+XB_MIN = max(-TRIM_MAX, -27.0 + BWD / 2.0 + 2.2)                    # the tail leg sweeps behind the cradle
+xb = max(XB_MIN, min(TRIM_MAX, -(m0 * c0[0] + BM * 0.0) / BM))   # battery fore-aft position that puts the CoM over the axle
 cradle, bat = battery_parts(xb)
 add("battery_cradle", cradle, C["shell2"], rho=PETG, explode=(0, 0, 0), printed="flat", group="inside",
     note="drop-in cradle for the %s holder (FLAMY_BATTERY); the pocket position trims the CoM" % BATTERY)
@@ -699,25 +737,13 @@ l_pend = math.hypot(cb[0], cb[2]) / 1000.0
 TAU = 2 * 0.8 * 0.0980665                                           # two TT motors at 6 V stall, N m
 lean_max = math.degrees(math.asin(min(1.0, TAU / (mb / 1000.0 * G * l_pend))))
 
-# tail: rest lean when the leg points straight down
-xf, zf = (XT0 + XT1) / 2.0, TZ - TAIL_REACH
-lo, hi = 0.0, 0.6
-for _ in range(60):
-    mid = (lo + hi) / 2
-    if zf * math.cos(mid) + xf * math.sin(mid) > -RW:
-        lo = mid
-    else:
-        hi = mid
-rest = lo
-com_rest_x = cb[0] * math.cos(rest) - cb[2] * math.sin(rest)        # body leaned back by `rest`
-foot_rest_x = xf * math.cos(rest) - zf * math.sin(rest)
-tail = dict(pivot_xyz_mm=[round(XT0, 1), 0.0, TZ], axis="x (the leg turns in the plane of the back, 180 deg from up to down)",
-            reach_mm=round(TAIL_REACH, 1), clearance_upright_mm=round(RW + zf, 1), rest_lean_back_deg=round(math.degrees(rest), 1),
-            com_x_at_rest_mm=round(com_rest_x, 1), foot_x_at_rest_mm=round(foot_rest_x, 1),
-            foot_load_n=round(mb / 1000.0 * G * abs(com_rest_x) / abs(foot_rest_x), 2),
-            stand_up_torque_nm=round(mb / 1000.0 * G * l_pend * math.sin(rest), 3), wheel_stall_torque_nm=round(TAU, 3),
-            stand_up_share_of_stall=round(mb / 1000.0 * G * l_pend * math.sin(rest) / TAU, 2),
-            servo_torque_at_rest_nm=0.0, note="leg straight down = the floor force runs through the servo axis: no holding torque")
+# tail: what the servo has to do
+L_T, PHI0_T = tail_geometry()
+tail = dict(pivot_xz_mm=[TPX, TPZ], axis="y (parallel to the wheel axle), + = the leg swings back and down", leg_mm=round(L_T, 2),
+            phi0_rad=round(PHI0_T, 5), foot_r_mm=FOOT_R, travel_deg=P["tail_max_deg"], rest_deg_from_ground=P["tail_rest_deg"],
+            q_rest_deg=round(Q_REST, 1), q_touch_upright_deg=round(q_touch(0.0), 1),
+            lift_torque_flat_nm=round(mb / 1000.0 * G * l_pend, 3), servo_stall_nm_6v=1.96, wheel_stall_torque_nm=round(TAU, 3),
+            note="lifting the body from flat takes lift_torque_flat_nm about the axle: 5 x what two TT motors give, so the tail servo does it")
 
 # tilt servo load: moment of everything on the tilt link about the tilt axis, head level
 tl_parts = [p for p in PARTS if p["name"] in TILT_PARTS and p["mass"] > 0]
@@ -729,7 +755,7 @@ if tl_parts:
                 share_of_mg90s_stall_4v8=round(mom / 0.1765, 2))
 
 # interference: every pair of solids, common volume (press fits and the reference head's own pairs are skipped)
-SKIP = [("wheel", "motor"), ("wheel", "tyre"), ("wheel", "cap"), ("tail_leg", "tail_foot"), ("tail_leg", "tail_servo_spline"),
+SKIP = [("wheel", "motor"), ("wheel", "tyre"), ("wheel", "cap"), ("tail_leg", "tail_foot"), ("tail_leg", "tail_servo_spline"), ("tail_horn", "tail_servo_spline"),
         ("mag_ring", "mag_face"), ("power_switch", "shell_rear")]
 clashes = []
 solid = [p for p in PARTS if not p["render_only"]]
@@ -794,8 +820,8 @@ report = dict(
     tail=tail, tilt_servo=tilt, clashes=clashes,
     boards=dict(pick=BOARD_PICK, size_mm={k_: list(v_) for k_, v_ in BOARD.items()}, mcu_centre_mm=[round(MCU_C[0], 1), round(MCU_C[1], 1)],
                 note="clip-in cradles sized from these; FLAMY_MCU / FLAMY_DRIVER / FLAMY_BUCK or FLAMY_BOARD_<NAME>=length,width"),
-    frames=dict(pan_axis_xy_mm=[NX, 0.0], tilt_axis_xz_mm=list(TILT_AXIS), tail_pivot_mm=[round((XT0 + XT1) / 2.0, 2), 0.0, TZ],
-                tail_reach_mm=TAIL_REACH, track_mm=round(Y_WIN + Y_WOUT, 2), wheel_r_mm=RW, wheel_w_mm=P["wheel_w"],
+    frames=dict(pan_axis_xy_mm=[NX, 0.0], tilt_axis_xz_mm=list(TILT_AXIS), tail_pivot_mm=[TPX, 0.0, TPZ], tail_foot_mm=[round(FOOT_C[0], 2), 0.0, round(FOOT_C[1], 2)], tail_foot_r_mm=FOOT_R,
+                tail_max_deg=P["tail_max_deg"], tail_w_mm=TW, track_mm=round(Y_WIN + Y_WOUT, 2), wheel_r_mm=RW, wheel_w_mm=P["wheel_w"],
                 body_box_mm=[-BD, BD, -BW, BW, ZB, ZT]),
     parts=[dict(name=p["name"], mass_g=round(p["mass"], 1), material=p["material"], note=p["note"]) for p in PARTS if not p["render_only"]],
 )
