@@ -28,7 +28,7 @@ void StandServo::update(float target_deg, float rate_dps, float trim_deg, float 
   if (pin_ < 0) return;
   float horn = cmd_ + trim_deg;
   if (horn < 0) horn = 0;
-  if (horn > 160.0f) horn = 160.0f;  // servo 180 deg - horn offset 20 deg
+  if (horn > horn_max_) horn = horn_max_;  // default 160: servo 180 deg - horn offset 20 deg
   const float us = pulse_min_ + horn * pulse_per_deg_;
   ledcWrite(pin_, (uint32_t)(us / PERIOD_US * ((1u << PWM_BITS) - 1)));
   driving_ = true;

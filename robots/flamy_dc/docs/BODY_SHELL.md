@@ -58,7 +58,8 @@ Two halves that meet on the plane through the wheel axis (front half, rear half)
 - **Openings**: a visor window on the front with a dark press-in insert (room for a status LED or distance sensor),
   and on the back a snap-in KCD1 rocker switch, the ESP32 USB port and a 5.5 x 2.1 charge jack.
 - **Neck**: the existing neck base screws to the roof with its own 4 x M3 (2 in each half, so it also ties the
-  halves together). A snap-on collar hides the base plate and retainer.
+  halves together). A snap-on collar hides the base plate and retainer; a stalk sleeve and a hood hide the mast
+  and the tilt servo (section 7).
 - **Parking tail**: an MG90S in the rear half turns a 60 mm leg on the back like a clock hand, from up (stowed) to
   down (parked). Parked, the robot leans back 6.4 deg onto it. The leg then points at the floor, so the load runs
   through the servo axis and the servo holds no torque. Standing up needs 0.10 N m at the wheels, 64 % of the two
@@ -143,19 +144,75 @@ Sources: [MacRumors on Apple's MagSafe accessory guidelines](https://www.macrumo
 [Notes on the TT gear motor](https://roger-random.github.io/newscrewdriver/2021/01/23/notes-on-tt-gear-motor),
 [Pololu on press-fit wheel hubs](https://www.pololu.com/blog/779/new-product-80x10mm-wheels-with-multi-hub-inserts-for-3mm-and-4mm-shafts).
 
-## 7. Not done yet
+## 7. The two robots in Studio
 
-- Nothing has been printed. The fits (wheel bore, motor pockets at 0.15 to 0.2 mm clearance, rails, snap beads)
-  are first guesses that the gauge and a test print have to confirm.
-- The simulation, URDF / MJCF, `robot.yaml` and firmware still describe the old chassis. The parking tail turns
-  about a different axis than the old kickstand, so the stand skill and `stand_feasibility.py` need redoing, and
-  stand-up from 6.4 deg has only been checked statically.
+The shell is two robot packages, generated from this CAD by `cad/body/export_models.py`:
+
+| | `robots/flamy_shell` | `robots/flamy_shell_mag` |
+|---|---|---|
+| name in Studio | Flamy 3 · Locked | Flamy 3 · MagSafe |
+| phone mount | cradle + latched cap | MagSafe puck + ledge |
+| mass | 1.13 kg | 1.07 kg |
+| firmware | `flamy_shell_esp32s3` / `_esp32dev` | `flamy_shell_mag_esp32s3` / `_esp32dev` |
+
+Both build the shared Flamy firmware with `-DFLAMY_ROBOT_SHELL` (100 mm wheels, 1291 mm/s at full duty, the
+parking tail) and run Flamy 1's TT-motor simulator on their own model. The old Flamy 1 (`robots/flamy_dc`,
+open-deck chassis with the DS3218 kickstand) is unchanged.
+
+**Parking tail in the firmware and the simulator.** The old kickstand swings in the pitch plane and can push the
+body up. The tail turns about the body x axis on the back face, so it is modelled as its own kind
+(`lib/skills` `StandGeometry` `TAIL`, twin in `robots/flamy/sim/skill_runtime.py`):
+
+- It is only ever stowed (0) or straight down (180 deg). Down, the floor force runs through the servo axis.
+- The robot parks at one lean, 6.3 deg back. `stand_rest_deg` has no effect.
+- Rest down: tail down while balancing, a short lean back, wheels free, the body settles on the foot.
+- Stand up: the balance loop takes over from the park lean and the wheels drive under the body; the tail stows
+  once the body is within 3 deg of upright. A robot switched on while leaning on its tail does the same.
+- It cannot lift a fallen robot or catch a fall. A fall ends in `FALLEN` and needs a hand. The tail is never
+  driven while the body leans back past the park lean, so it cannot stall against the floor.
+
+Simulator results (`studio/tests/test_flamy_shell.py`, training jobs `lqr` and `eval`): both robots pass the 11
+stand / push / drive scenarios with one set of gains; park and stand-up passed 28 of 28 runs per robot.
+
+**Neck covers.** The slotted mast and the tilt servo are hidden by two printed covers that turn with the pan:
+`neck_stalk` (a smooth sleeve, slid onto the mast from below before the mast is screwed to the turntable) and
+`neck_hood` (pushed on from behind over the fork and the servo, two beads click in). No screws, no glue.
+
+**Board cradles.** Boards no longer sit on posts with screw holes. Each clips into a cradle: corner fences, a
+ledge under each corner and sprung hooks, with a tie slot either side as a fallback. Cradles are sized from a
+table in `build_body.py`:
+
+| board | default | size used (mm) | other choices |
+|---|---|---|---|
+| MCU (`FLAMY_MCU`) | ESP32-S3-DevKitC-1 | 62.74 x 25.4 | `esp32` (DevKit V1, 51.6 x 28.3) |
+| driver (`FLAMY_DRIVER`) | DRV8833 module | 18.5 x 16.0 | `drv8833_pololu`, `drv8833_adafruit`, `tb6612` |
+| IMU | GY-521 | 21.0 x 16.0 | |
+| buck (`FLAMY_BUCK`) | LM2596 module | 43.2 x 21.0 | `mp1584` |
+
+Only the ESP32-S3 size comes from a manufacturer drawing; the others are typical listing sizes and clones differ
+by up to a millimetre. Measure your boards and rebuild with `FLAMY_BOARD_MCU=length,width` (same for `_DRIVER`,
+`_IMU`, `_BUCK`). The ESP32 sits pins up so jumper wires plug on from above, with its USB socket at the rear slot.
+
+## 8. Not done yet
+
+- Nothing has been printed. The fits (wheel bore, motor pockets at 0.15 to 0.2 mm clearance, rails, snap beads,
+  board cradles, neck covers) are first guesses that the gauge and a test print have to confirm.
+- Parking and stand-up are verified in the simulator only. The margin is small by design: parked, the centre of
+  mass sits about 8 mm behind the axle, so a firm push on the head tips the robot forward off its tail. Standing
+  up takes 60 to 69 % of the motors' 6 V stall torque.
+- The wheels cannot be held still without encoders, so the park relies on gearbox friction on a slope.
+- A forward fall lands on the phone holder (the old front bumper is gone).
+- The tail needs a servo with a true 180 deg of travel; many MG90S give 160 to 170. `stand_trim_deg` shifts it.
+- `pitch_trim_deg` defaults to -1.4 because the centre of mass sits 2 to 3 mm ahead of the axle with the 2-cell
+  pack; re-measure on the real robot.
 - The head is read from `cad/Flamy_TT.FCStd`; rebuild the body after any change to `build_flamy.py`.
-- No strength check on the 3.5 mm tail leg or the snap fences.
+- No strength check on the 3.5 mm tail leg, the snap fences or the hood beads.
+- MagSafe: ring position on the phone assumed centred; holding force through the 0.8 mm skin not measured.
 
 ## Build
 
-    freecadcmd robots/flamy_dc/cad/body/build_body.py                      # option A
-    FLAMY_HEAD=magsafe freecadcmd robots/flamy_dc/cad/body/build_body.py   # option B
+    freecadcmd robots/flamy_dc/cad/body/build_body.py                      # locked holder
+    FLAMY_HEAD=magsafe freecadcmd robots/flamy_dc/cad/body/build_body.py   # MagSafe
     FLAMY_TAIL=down freecadcmd robots/flamy_dc/cad/body/build_body.py      # parked pose, for the render only
     python3 robots/flamy_dc/cad/body/render_body.py
+    python3 robots/flamy_dc/cad/body/export_models.py                      # -> robots/flamy_shell, robots/flamy_shell_mag

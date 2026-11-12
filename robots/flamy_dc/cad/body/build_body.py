@@ -45,6 +45,24 @@ if HEAD not in ("lock", "magsafe"):
 FIT = float(os.environ.get("FLAMY_BORE_FIT", -0.05))
 BATTERY = os.environ.get("FLAMY_BATTERY", "2s18650").strip().lower()
 TAIL = os.environ.get("FLAMY_TAIL", "up").strip().lower()
+# Boards: PCB length x width in mm (sold modules differ by supplier: measure yours and override with
+# FLAMY_BOARD_MCU / _DRIVER / _IMU / _BUCK = "length,width").  Each board clips into a cradle sized from these.
+BOARD_SIZES = dict(
+    mcu=dict(esp32s3=(62.74, 25.4), esp32=(51.6, 28.3)),          # ESP32-S3-DevKitC-1 (Espressif drawing) | DevKit V1 30-pin
+    driver=dict(drv8833=(18.5, 16.0), drv8833_pololu=(20.3, 12.7), drv8833_adafruit=(26.7, 17.8), tb6612=(20.5, 20.5)),
+    imu=dict(gy521=(21.0, 16.0)),
+    buck=dict(lm2596=(43.2, 21.0), mp1584=(22.0, 17.0)),
+)
+BOARD_PICK = dict(mcu=os.environ.get("FLAMY_MCU", "esp32s3"), driver=os.environ.get("FLAMY_DRIVER", "drv8833"),
+                  imu="gy521", buck=os.environ.get("FLAMY_BUCK", "lm2596"))
+BOARD = {}
+for _k, _v in BOARD_PICK.items():
+    if _v not in BOARD_SIZES[_k]:
+        raise SystemExit("FLAMY_%s must be one of %s" % (_k.upper(), ", ".join(BOARD_SIZES[_k])))
+    BOARD[_k] = BOARD_SIZES[_k][_v]
+    _o = os.environ.get("FLAMY_BOARD_" + _k.upper())
+    if _o:
+        BOARD[_k] = tuple(float(x) for x in _o.split(","))
 BATTERIES = {   # holder length (y), width (x), height, mass g, label
     "2s18650": (77.0, 41.0, 21.0, 104.0, "2 x 18650 in a 77 x 41 x 21 holder, 7.4 V"),
     "3s18650": (77.0, 61.5, 21.0, 152.0, "3 x 18650 in a 77 x 61.5 x 21 holder, 11.1 V"),
@@ -87,7 +105,7 @@ Y_WIN = BW + P["wheel_gap"]; Y_WOUT = Y_WIN + P["wheel_w"]
 PETG, TPU = 1.27e-3, 1.21e-3                 # g/mm^3
 C = dict(shell="#F1EFEA", shell2="#E4E1DA", graphite="#34363A", tyre="#2B2A29", ember="#FF5B1F", metal="#A9AEB3",
          tt_yellow="#E8B420", pcb="#1F2A24", pcb_blue="#1D3557", pcb_green="#1E5B3A", battery="#2E4A6B",
-         servo="#27408B", phone="#2A2C31", screen="#070708", eye="#FFF4E8", neck="#C9C6BF", magnet="#8C9096", stalk="#4B4D52")
+         servo="#27408B", phone="#2A2C31", screen="#070708", eye="#FFF4E8", neck="#C9C6BF", magnet="#8C9096", stalk="#34363A")
 
 PARTS = []
 
@@ -236,6 +254,7 @@ CAV = {s: half_solid(s, T) for s in (1, -1)}
 CAVC = half_solid(1, T + 0.35).fuse(half_solid(-1, T + 0.35))   # what a loose part may fill
 NX = -10.0 + P["head_dx"]                      # pan axis x
 FACE_IN = BD - T                               # inner face |x|
+USB_Y = 9.0 + BOARD["mcu"][1] / 2.0            # ESP32 centre line (shelf_high)
 
 
 def xfeat(s, y0, y1, z0, z1, x_end):
@@ -306,7 +325,7 @@ def shell_half(s):
         cuts += [cyl_x(0.8, -FACE_IN + 0.8, -32.0, y, tz) for y in (8.4, -19.4)]                          # servo screws
         cuts.append(box(-BD - 1, -BD + 3, -44.5, -31.5, 64.4, 83.6))                                # KCD1 rocker 19.2 x 13
         cuts.append(box(-BD + 1.6, -FACE_IN + 0.1, -46.5, -29.5, 62.9, 85.1))                       # 1.6 mm panel for its clips
-        cuts.append(box(-BD - 1, -BD + 3, 16.0, 28.0, 65.0, 72.5))                                  # ESP32 USB
+        cuts.append(box(-BD - 1, -BD + 3, USB_Y - 11.5, USB_Y + 11.5, S2Z + ST + 0.9, S2Z + ST + 5.6))   # ESP32 USB (below the PCB: pins up)
         cuts.append(cyl_x(4.1, -BD - 1, -BD + 3, 40.0, 78.0))                                       # 5.5 x 2.1 charge jack
     sh = cut(sh, cuts)
     try:
@@ -328,35 +347,91 @@ vis = fuse([box(FACE_IN - 0.2, BD - 0.4, -22.85, 22.85, 69.15, 78.85)] + [cyl_x(
 add("visor", vis, C["graphite"], rho=PETG, explode=(40, 0, 0), printed="flange_down_x")
 
 # =========================================================================== shelves, electronics
-def posts(cx, cy, lx, ly, z, h=3.0):
-    return [cyl_z(2.6, z, z + h, cx + sx * (lx / 2 - 2.6), cy + sy * (ly / 2 - 2.6)).cut(cyl_z(0.9, z, z + h + 1, cx + sx * (lx / 2 - 2.6), cy + sy * (ly / 2 - 2.6)))
-            for sx in (-1, 1) for sy in (-1, 1)]
+# Every board clips into its own cradle: four corner fences, a ledge under each corner, and two sprung hooks on the
+# long sides.  No screws, no glue, and no reliance on mounting holes (the ESP32-S3 DevKitC has none; the others
+# differ by supplier).  A tie slot on each side of a cradle takes a cable tie for a board that fits loosely.
+# The ESP32 sits PINS UP (module down, `lift` clears it): jumper wires plug on from above.
+BOARD_GAP = 0.3
+
+
+def cradle(cx, cy, L, W, z, lift, hooks="side"):
+    """Cradle for a PCB L (x) by W (y) centred on (cx, cy); the PCB underside rests at z + lift.
+    hooks="side": a sprung hook on each long side.  hooks="end" (boards with pin rows along both long sides): fixed
+    lips over the two -x corners and one sprung hook at the +x end - tuck the -x end under the lips, press down."""
+    hx, hy = L / 2.0 + BOARD_GAP, W / 2.0 + BOARD_GAP
+    top = z + lift + 1.6
+    out = []
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            x0, y0 = cx + sx * hx, cy + sy * hy
+            out.append(box(x0, x0 + sx * 1.6, y0 - sy * 5.0, y0 + sy * 1.6, z, top + 0.8))       # fence along y
+            out.append(box(x0 - sx * 5.0, x0 + sx * 1.6, y0, y0 + sy * 1.6, z, top + 0.8))       # fence along x
+            out.append(box(x0 - sx * 2.6, x0, y0 - sy * 2.6, y0, z, z + lift))                   # ledge under the corner
+    if hooks == "end":
+        x0 = cx + hx
+        out.append(box(x0, x0 + 1.3, cy - 3.0, cy + 3.0, z, top + 1.6))
+        out.append(box(x0 - 0.6, x0, cy - 3.0, cy + 3.0, top + 0.25, top + 1.6))
+        for sy in (-1, 1):
+            y0 = cy + sy * hy
+            out.append(box(cx - hx - 1.6, cx - hx + 0.6, y0 - sy * 3.0, y0 + sy * 1.6, top + 0.25, top + 1.6))
+        return out
+    for sy in (-1, 1):                                                                           # sprung hooks, mid long side
+        y0 = cy + sy * hy
+        out.append(box(cx - 3.0, cx + 3.0, y0, y0 + sy * 1.3, z, top + 1.6))
+        out.append(box(cx - 3.0, cx + 3.0, y0 - sy * 0.6, y0, top + 0.25, top + 1.6))
+    return out
+
+
+def tie_slots(cx, cy, L, W, z0, z1):
+    return [box(cx - 2.0, cx + 2.0, cy + sy * (W / 2.0 + 2.4), cy + sy * (W / 2.0 + 4.0), z0, z1) for sy in (-1, 1)]
+
+
+def pcb(cx, cy, L, W, z, t=1.6):
+    return box(cx - L / 2.0, cx + L / 2.0, cy - W / 2.0, cy + W / 2.0, z, z + t)
 
 
 z1t, z2t = S1Z + ST, S2Z + ST
+IMU_L, IMU_W = BOARD["imu"][1], BOARD["imu"][0]              # long side across the body: the IMU sits on the axle line
+BK_L, BK_W = BOARD["buck"][1], BOARD["buck"][0]
+IMU_C, BK_C = (0.0, 0.0), (FACE_IN - 4.0 - BK_L / 2.0, 0.0)
 s1 = box(-FACE_IN + 0.4, FACE_IN - 0.4, -FIN_IN + 0.2, FIN_IN - 0.2, S1Z, z1t)
-s1 = cut(s1, [box(-FACE_IN, -30.0, -8, 8, S1Z - 1, z1t + 1), cyl_z(5.0, S1Z - 1, z1t + 1, 0, 28.0), cyl_z(5.0, S1Z - 1, z1t + 1, 0, -28.0)])
+s1 = cut(s1, [box(-FACE_IN, -30.0, -8, 8, S1Z - 1, z1t + 1), cyl_z(5.0, S1Z - 1, z1t + 1, 0, 28.0), cyl_z(5.0, S1Z - 1, z1t + 1, 0, -28.0)] +
+         tie_slots(IMU_C[0], IMU_C[1], IMU_L, IMU_W, S1Z - 1, z1t + 1) + tie_slots(BK_C[0], BK_C[1], BK_L, BK_W, S1Z - 1, z1t + 1))
 s1 = s1.common(CAVC)
-s1 = fuse([s1] + posts(0.0, 0.0, 16.0, 21.0, z1t) + posts(24.5, 0.0, 21.0, 43.0, z1t))
+s1 = fuse([s1] + cradle(IMU_C[0], IMU_C[1], IMU_L, IMU_W, z1t, 2.5) + cradle(BK_C[0], BK_C[1], BK_L, BK_W, z1t, 2.5))
 add("shelf_low", s1, C["shell2"], rho=PETG, explode=(0, 0, 0), printed="flat", group="inside",
-    note="slides into the rails above the battery: IMU on the axle line, 5 V buck")
-add("imu_gy521", box(-8, 8, -10.5, 10.5, z1t + 3.0, z1t + 4.6), C["pcb_blue"], mass=2.6, group="inside", note="MPU-6050")
-add("buck_5v", fuse([box(14, 35, -21.5, 21.5, z1t + 3.0, z1t + 4.6), box(18, 30, -6, 6, z1t + 4.6, z1t + 12.0),
-                     cyl_z(4.0, z1t + 4.6, z1t + 15.6, 24.5, -15.0), cyl_z(4.0, z1t + 4.6, z1t + 15.6, 24.5, 15.0)]),
-    C["pcb_blue"], mass=12.5, group="inside", note="LM2596 buck -> 5 V for the ESP32 and the three MG90S")
+    note="slides into the rails above the battery: IMU on the axle line, 5 V buck; boards clip into cradles")
+add("imu_gy521", pcb(IMU_C[0], IMU_C[1], IMU_L, IMU_W, z1t + 2.5), C["pcb_blue"], mass=2.6, group="inside", note="MPU-6050 (GY-521), %g x %g mm" % BOARD["imu"])
+add("buck_5v", fuse([pcb(BK_C[0], BK_C[1], BK_L, BK_W, z1t + 2.5), box(BK_C[0] - 6, BK_C[0] + 6, -6, 6, z1t + 4.1, z1t + 11.5)] +
+                    ([cyl_z(4.0, z1t + 4.1, z1t + 15.1, BK_C[0], sy * 15.0) for sy in (-1, 1)] if BOARD["buck"][0] > 40 else [])),
+    C["pcb_blue"], mass=12.5, group="inside", note="%s buck -> 5 V for the ESP32 and the three MG90S, %g x %g mm" % ((BOARD_PICK["buck"],) + BOARD["buck"]))
 
+MCU_L, MCU_W = BOARD["mcu"]
+DRV_L, DRV_W = BOARD["driver"]
+MCU_LIFT = 5.0                                                 # room under the PCB for the module can and the USB socket
+MCU_C = (-FACE_IN + 1.4 + MCU_L / 2.0, 9.0 + MCU_W / 2.0)        # USB end against the rear wall
+DRV_C = (FACE_IN - 8.0 - DRV_L / 2.0, -12.0 - DRV_W / 2.0)
 s2 = box(-FACE_IN + 0.4, FACE_IN - 0.4, -GBF + 0.4, GBF - 0.4, S2Z, z2t)
 s2 = cut(s2, [box(-3.4, 2.6, sy * (GBF - 1.7), sy * GBF, S2Z - 1, z2t + 1) for sy in (1, -1)] +                 # tongue
          [box(-6, 6, sy * 44.0, sy * 55.0, S2Z - 1, z2t + 1) for sy in (1, -1)] +                               # motor leads
-         [box(-FACE_IN, -32.0, -10, 6, S2Z - 1, z2t + 1), box(26.0, FACE_IN, -8, 8, S2Z - 1, z2t + 1)])         # risers to the neck / visor
+         [box(-FACE_IN, -32.0, -10, 6, S2Z - 1, z2t + 1), box(26.0, FACE_IN, -8, 8, S2Z - 1, z2t + 1)] +        # risers to the neck / visor
+         tie_slots(MCU_C[0] - 12.0, MCU_C[1], MCU_L, MCU_W, S2Z - 1, z2t + 1) + tie_slots(DRV_C[0], DRV_C[1], DRV_L, DRV_W, S2Z - 1, z2t + 1))
 s2 = s2.common(CAVC)
-s2 = fuse([s2] + posts(-12.25, 22.15, 51.5, 28.3, z2t) + posts(19.35, -21.1, 26.7, 17.8, z2t))
+mcu_cr = [c_.cut(box(-FACE_IN - 1, -FACE_IN + 3.2, MCU_C[1] - MCU_W / 2.0 + 3.2, MCU_C[1] + MCU_W / 2.0 - 3.2, z2t, z2t + 20))
+          for c_ in cradle(MCU_C[0], MCU_C[1], MCU_L, MCU_W, z2t, MCU_LIFT, hooks="end")]                                   # open towards the USB slot
+s2 = fuse([s2] + mcu_cr + cradle(DRV_C[0], DRV_C[1], DRV_L, DRV_W, z2t, 2.5)).common(CAVC.fuse(box(-FACE_IN, FACE_IN, -GBF, GBF, z2t, z2t + 12)).common(CAVC))
+zm = z2t + MCU_LIFT
 add("shelf_high", s2, C["shell2"], rho=PETG, explode=(0, 0, 0), printed="flat", group="inside",
-    note="slides into the rails above the motors: ESP32 and motor driver")
-add("esp32_devkit", fuse([box(-38.0, 13.5, 8.0, 36.3, z2t + 3.0, z2t + 4.6), box(-14, 4, 13, 31, z2t + 4.6, z2t + 7.7),
-                          box(-38.9, -32.5, 18.2, 26.2, z2t + 4.6, z2t + 7.6)]), C["pcb"], mass=10.3, group="inside", note="ESP32 DevKit V1, USB to the rear")
-add("drv8833", fuse([box(6.0, 32.7, -30.0, -12.2, z2t + 3.0, z2t + 4.6), box(16, 22.5, -23.6, -18.6, z2t + 4.6, z2t + 5.8),
-                     cyl_z(4.0, z2t, z2t + 12.0, 30.0, 0.0)]), C["pcb_green"], mass=5.7, group="inside", note="DRV8833 dual H-bridge + 100 uF")
+    note="slides into the rails above the motors: ESP32 (pins up) and motor driver; boards clip into cradles")
+add("esp32_devkit", fuse([pcb(MCU_C[0], MCU_C[1], MCU_L, MCU_W, zm),
+                          box(MCU_C[0] + MCU_L / 2.0 - 26.0, MCU_C[0] + MCU_L / 2.0 - 1.0, MCU_C[1] - 9.0, MCU_C[1] + 9.0, zm - 3.2, zm),      # module can
+                          box(MCU_C[0] - MCU_L / 2.0 - 0.6, MCU_C[0] - MCU_L / 2.0 + 6.8, MCU_C[1] - 9.3, MCU_C[1] + 9.3, zm - 3.3, zm)] +   # USB socket(s)
+                         [box(MCU_C[0] - MCU_L / 2.0 + 3.5, MCU_C[0] + MCU_L / 2.0 - 3.5, MCU_C[1] + sy * (MCU_W / 2.0 - 1.3) - 1.25,
+                              MCU_C[1] + sy * (MCU_W / 2.0 - 1.3) + 1.25, zm + 1.6, zm + 10.1) for sy in (-1, 1)]),                             # header pins, up
+    C["pcb"], mass=10.3, group="inside", note="%s, %g x %g mm, pins up, USB to the rear" % ((BOARD_PICK["mcu"],) + BOARD["mcu"]))
+add("drv8833", fuse([pcb(DRV_C[0], DRV_C[1], DRV_L, DRV_W, z2t + 2.5), box(DRV_C[0] - 3.2, DRV_C[0] + 3.2, DRV_C[1] - 2.5, DRV_C[1] + 2.5, z2t + 4.1, z2t + 5.3),
+                     cyl_z(4.0, z2t, z2t + 12.0, 30.0, 0.0)]), C["pcb_green"], mass=5.7, group="inside",
+    note="%s motor driver + 100 uF, %g x %g mm" % ((BOARD_PICK["driver"],) + BOARD["driver"]))
 add("power_switch", fuse([box(-BD - 1.5, -BD + 2.0, -45.5, -30.5, 63.4, 84.6), box(-BD + 2.0, -22.0, -44.3, -31.7, 64.6, 83.4)]).cut(REAR),
     C["ember"], mass=4.0, group="inside", note="KCD1 rocker, snaps into the rear panel")
 
@@ -463,6 +538,7 @@ REF_COL = dict(neck_base001=C["stalk"], neck_retainer=C["stalk"], pan_servo=C["s
                iphone13_cam_bump="#0E0F12", face_eyes=C["eye"])
 TILT_PARTS = {"tilt_block", "tilt_horn", "case_mount", "holder_cradle", "holder_cap", "phone_cover", "iphone13", "iphone13_screen",
               "iphone13_cam_bump", "face_eyes", "mag_back", "mag_face", "mag_ledge", "mag_ring"}
+PAN_PARTS = {"pan_turntable", "neck_mast", "tilt_servo", "tilt_servo_spline", "tilt_idler_screw", "pan_horn", "neck_servo_leads"}
 TILT_AXIS = (NX, 212.5)                       # tilt axis (x, z) after the shift
 BAY_AXIS_Z = 222.5                                               # bayonet axis height
 MAG_FACE_X = 7.0 + 4.0 + 3.5                                     # reference frame: puck back, back plate, magnet plate
@@ -485,7 +561,8 @@ def ref_add(nm, dx=0.0, group="head"):
     s_.translate(V(P["head_dx"] + dx, 0, 0))
     key = "neck_base" if nm == "neck_base001" else nm
     add(key, s_, REF_COL.get(nm, C["neck"]), mass=REF_MASS.get(key, 0.0), explode=(0, 0, 60), group=group,
-        render_only=(nm == "face_eyes"), note="from build_flamy.py (unchanged)")
+        render_only=(nm == "face_eyes"), note="from build_flamy.py (unchanged)",
+        link="neck_tilt" if nm in TILT_PARTS else ("neck_pan" if nm in PAN_PARTS else "base_link"))
 
 
 for nm in REF_NECK:
@@ -521,6 +598,39 @@ if ref:
     col = fuse([col] + beads)
     add("neck_collar", col, C["shell"], rho=PETG, k=1.0, explode=(0, 0, 105), group="collar", printed="top_down",
         note="snap-on ring over the neck base; 4 beads catch under the retainer rim")
+# neck covers (both turn with the pan): a smooth stalk over the slotted mast, and a hood over the fork and the tilt
+# servo.  The stalk slides onto the mast from below before the mast is screwed to the turntable; the hood pushes on
+# from behind and two beads click in front of the servo body and the fork cheek.  No screws, no glue.
+if ref:
+    HD = P["head_dx"]
+    SX0, SX1, SY, SZ0, SZ1 = -43.0 + HD, -21.6 + HD, 20.0, 118.0, 202.0
+    def stadium(x0, x1, hy, z0, z1):
+        r = min((x1 - x0) / 2.0, hy) - 0.01
+        b_ = box(x0, x1, -hy, hy, z0, z1)
+        try:
+            return b_.makeFillet(r, [e for e in b_.Edges if abs(e.BoundBox.ZLength - (z1 - z0)) < 1e-6])
+        except Exception:
+            return b_
+    stalk = stadium(SX0, SX1, SY, SZ0, SZ1).cut(stadium(SX0 + 1.6, SX1 - 1.6, SY - 1.6, SZ0 - 1, SZ1 + 1))
+    add("neck_stalk", stalk, C["shell"], rho=PETG, k=1.0, explode=(0, 0, 60), group="head", printed="flat", link="neck_pan",
+        note="smooth sleeve over the mast; slides on from below before the mast is screwed to the turntable")
+    HY, HX1, HZ0, HZ1 = 38.4, 1.5 + HD, SZ1, 223.6
+    hood = box(SX0, HX1, -HY, HY, HZ0, HZ1)
+    try:
+        hood = hood.makeFillet(6.0, [e for e in hood.Edges if abs(e.BoundBox.XLength - (HX1 - SX0)) < 1e-6])
+        hood = hood.makeChamfer(2.0, [e for e in hood.Edges if abs(e.BoundBox.XMin - SX0) < 1e-6 and abs(e.BoundBox.XMax - SX0) < 1e-6])
+    except Exception:
+        pass
+    inner = fuse([box(SX0 + 1.7, HX1 + 1, -18.6, 18.6, HZ0 - 1, HZ1 + 1),                               # fork, tilt block: open front and top
+                  box(-32.4 + HD, HX1 + 1, 18.0, HY - 1.6, 205.9, 219.1),                             # tilt servo body
+                  box(SX0 + 1.7, -32.4 + HD + 0.1, 18.0, HY - 1.6, 204.0, 213.0),                     # its lead
+                  box(SX0 + 1.7, HX1 + 1, -(HY - 1.6), -18.0, 204.0, 221.0)])                         # idler side (hollow)
+    hood = hood.cut(inner)
+    beads = [box(HX1 - 0.9, HX1, HY - 2.3, HY - 1.5, 208.0, 217.0),                                   # in front of the servo body
+             box(HX1 - 2.2, HX1 - 0.9, -(HY - 1.5), -17.3, 209.0, 216.0)]                             # hooks the right fork cheek
+    hood = fuse([hood] + beads)
+    add("neck_hood", hood, C["shell"], rho=PETG, k=1.0, explode=(-45, 0, 60), group="head", printed="face_down_rear", link="neck_pan",
+        note="hood over the fork and the tilt servo; pushes on from behind, two beads click in")
 if HEAD == "lock":
     for nm in REF_LOCK:
         ref_add(nm)
@@ -553,7 +663,7 @@ else:
                             ("mag_ledge", ledge, C["graphite"], dict(rho=PETG, k=1.0, printed="side_y", note="ledge under the phone: carries its weight, 2 x M2 in slots")),
                             ("mag_ring", mring, C["magnet"], dict(mass=11.0, note="MagSafe-pattern magnet ring 54 x 46 x 2.5 with clocking magnet"))):
         s_.translate(V(P["head_dx"], 0, BAY_AXIS_Z))
-        add(nm, s_, col, explode=(0, 0, 60), group="head", **kw)
+        add(nm, s_, col, explode=(0, 0, 60), group="head", link="neck_tilt", **kw)
     for nm in REF_PHONE:
         ref_add(nm, dx=MAG_FACE_X - 12.83)
 
@@ -653,8 +763,23 @@ man = []
 for i, p in enumerate(PARTS):
     fn = "%03d_%s.stl" % (i, p["name"])
     mesh(p["shape"]).write(os.path.join(bdir, fn))
+    com, inert = [0.0, 0.0, 0.0], [[0.0] * 3 for _ in range(3)]
+    sols = p["shape"].Solids
+    if p["mass"] > 0 and sols:                     # uniform density over the part's solids; inertia about its own CoM, g mm^2
+        vt = sum(q.Volume for q in sols)
+        com = [sum(q.Volume * getattr(q.CenterOfMass, a_) for q in sols) / vt for a_ in "xyz"]
+        rho_ = p["mass"] / vt
+        for q in sols:
+            mi, c_ = q.MatrixOfInertia, q.CenterOfMass
+            dq = [c_.x - com[0], c_.y - com[1], c_.z - com[2]]
+            mq = rho_ * q.Volume
+            rows = [[mi.A11, mi.A12, mi.A13], [mi.A21, mi.A22, mi.A23], [mi.A31, mi.A32, mi.A33]]
+            for r_ in range(3):
+                for c2 in range(3):
+                    inert[r_][c2] += rho_ * rows[r_][c2] + mq * ((sum(v * v for v in dq) if r_ == c2 else 0.0) - dq[r_] * dq[c2])
     man.append(dict(file=fn, name=p["name"], link=p["link"], sub="", color=p["color"], explode=list(p["explode"]),
-                    mass_g=round(p["mass"], 2), render_only=p["render_only"]))
+                    mass_g=round(p["mass"], 2), render_only=p["render_only"], com_mm=[round(v, 3) for v in com],
+                    inertia_g_mm2=[[round(v, 2) for v in r_] for r_ in inert]))
 json.dump(man, open(bdir + ".json", "w"), indent=1)
 
 report = dict(
@@ -667,6 +792,11 @@ report = dict(
     com_body_mm=[round(v, 1) for v in cb], com_total_mm=[round(v, 1) for v in ct], pendulum_length_mm=round(l_pend * 1000, 1),
     battery_x_mm=round(xb, 1), battery_trim_range_mm=round(TRIM_MAX, 1), max_static_lean_deg=round(lean_max, 1),
     tail=tail, tilt_servo=tilt, clashes=clashes,
+    boards=dict(pick=BOARD_PICK, size_mm={k_: list(v_) for k_, v_ in BOARD.items()}, mcu_centre_mm=[round(MCU_C[0], 1), round(MCU_C[1], 1)],
+                note="clip-in cradles sized from these; FLAMY_MCU / FLAMY_DRIVER / FLAMY_BUCK or FLAMY_BOARD_<NAME>=length,width"),
+    frames=dict(pan_axis_xy_mm=[NX, 0.0], tilt_axis_xz_mm=list(TILT_AXIS), tail_pivot_mm=[round((XT0 + XT1) / 2.0, 2), 0.0, TZ],
+                tail_reach_mm=TAIL_REACH, track_mm=round(Y_WIN + Y_WOUT, 2), wheel_r_mm=RW, wheel_w_mm=P["wheel_w"],
+                body_box_mm=[-BD, BD, -BW, BW, ZB, ZT]),
     parts=[dict(name=p["name"], mass_g=round(p["mass"], 1), material=p["material"], note=p["note"]) for p in PARTS if not p["render_only"]],
 )
 

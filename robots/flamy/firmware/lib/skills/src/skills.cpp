@@ -81,13 +81,38 @@ bool Tuning::set(const char* name, float value) {
 
 // ---------------------------------------------------------------- geometry
 float StandGeometry::foot_height(float q_rad, float pitch_rad) const {
-  const float phi = phi0 + q_rad;
-  const float fx = pivot_x + side * leg * sinf(phi), fz = pivot_z + leg * cosf(phi);
+  float fx, fz;
+  if (kind == TAIL) {
+    fx = pivot_x;
+    fz = pivot_z - leg * cosf(q_down - q_rad);
+  } else {
+    const float phi = phi0 + q_rad;
+    fx = pivot_x + side * leg * sinf(phi);
+    fz = pivot_z + leg * cosf(phi);
+  }
   return wheel_r - fx * sinf(pitch_rad) + fz * cosf(pitch_rad) - foot_r;
 }
 
+// tail straight down: fx sin p - fz cos p = wheel_r - foot_r
+float StandGeometry::park_pitch_deg() const {
+  if (kind != TAIL) return 0.0f;
+  const float fx = pivot_x, fz = pivot_z - leg;
+  const float r = sqrtf(fx * fx + fz * fz);
+  if (r < 1e-6f) return 0.0f;
+  float p = atan2f(fz, fx) + 3.14159265358979f - asinf(clampf((wheel_r - foot_r) / r, -1.0f, 1.0f));
+  p = atan2f(sinf(p), cosf(p)) * RAD;
+  return clampf(p, -45.0f, 0.0f);
+}
+
+float StandGeometry::rest_pitch(float rest_deg) const {
+  return kind == TAIL ? park_pitch_deg() : rest_pitch_deg(rest_deg);
+}
+
+bool StandGeometry::tail_clear(float pitch_deg) const { return pitch_deg > park_pitch_deg() - TAIL_CLEAR_DEG; }
+
 // foot on the floor: leg * cos(phi + side * p) = c * leg  ->  phi = -side * p + acos(c)
 float StandGeometry::q_touch_deg(float pitch_deg) const {
+  if (kind == TAIL) return q_down * RAD;
   const float p = pitch_deg * DEG;
   float c = (foot_r - wheel_r + pivot_x * sinf(p) - pivot_z * cosf(p)) / leg;
   c = clampf(c, -1.0f, 1.0f);
@@ -112,6 +137,7 @@ void GetUp::start(const Obs& o) {
   face_down_ = o.pitch - o.pitch_trim > o.fall_angle * 0.5f;
   front_ = face_down_ && o.has_front && fgeom != nullptr;
   thrown_ = false;
+  stow_ = false;
 }
 
 Action GetUp::step(const Obs& o) {
@@ -123,19 +149,26 @@ Action GetUp::step(const Obs& o) {
     a.status = FAILED;
     return a;
   }
+  const bool tail = geom->kind == TAIL;
   if (phase_ == PH_DETECT) {
     a.wheels = W_OFF;
     a.has_stand = true;
-    a.stand = face_down_ ? 0.0f : maxf(o.stand_cmd, geom->q_touch_deg(minf(o.pitch, 0.0f)));
+    if (face_down_) a.stand = 0.0f;
+    else if (tail) a.stand = geom->tail_clear(o.pitch) ? geom->q_touch_deg(0.0f) : o.stand_cmd;  // down if its path is clear
+    else a.stand = maxf(o.stand_cmd, geom->q_touch_deg(minf(o.pitch, 0.0f)));
     if (front_) {  // front leg down to the floor at the current lean (props the nose, no lift yet)
       a.has_front = true;
       a.front = maxf(o.front_cmd, fgeom->q_touch_deg(maxf(o.pitch, 0.0f)));
     }
     still_t_ = fabsf(o.pitch_rate) < k.GETUP_SETTLE_RATE_DPS ? still_t_ + o.dt : 0.0f;
-    if (fabsf(tilt) < k.GETUP_HANDOVER_DEG) {
+    const bool parked = tail && tilt > -(TAIL_HANDOVER_DEG - geom->park_pitch_deg()) && tilt <= 0.0f;
+    const bool settled = still_t_ >= k.GETUP_SETTLE_S || phase_t_ > k.GETUP_SETTLE_MAX_S;
+    if (fabsf(tilt) < k.GETUP_HANDOVER_DEG || parked) {  // already (held) upright, or parked on the tail
       go(PH_BALANCE);
       a.reset_balance = true;
-    } else if (still_t_ >= k.GETUP_SETTLE_S || phase_t_ > k.GETUP_SETTLE_MAX_S) {
+    } else if (tail && !face_down_ && settled) {
+      a.status = FAILED;  // on its back: a tail cannot push the body up
+    } else if (settled) {
       go(front_ || !face_down_ ? PH_STAND_PUSH : PH_SWING_UP);
       if (phase_ == PH_SWING_UP) thrown_ = true;
     }
@@ -202,6 +235,10 @@ Action GetUp::step(const Obs& o) {
     a.has_stand = true;
     a.stand = 0;
     a.stand_rate = k.STAND_FAST_DPS;
+    if (tail && !stow_) {  // the tail stays down until the body is nearly upright (it catches a failed start again)
+      stow_ = tilt > -TAIL_STOW_DEG || !geom->tail_clear(o.pitch);
+      if (!stow_) a.stand = geom->q_touch_deg(0.0f);
+    }
     if (o.has_front) {
       a.has_front = true;
       a.front = 0;
@@ -221,20 +258,23 @@ Action GetUp::step(const Obs& o) {
 void RestDown::start(const Obs&) {
   stage_ = 0;
   stage_t_ = ok_t_ = 0;
-  q_touch_ = geom->q_touch_deg(-k.REST_TOUCH_DEG);
+  tail_ = geom->kind == TAIL;
+  touch_ = tail_ ? -geom->park_pitch_deg() : k.REST_TOUCH_DEG;
+  q_touch_ = geom->q_touch_deg(-touch_);
 }
 
 Action RestDown::step(const Obs& o) {
   Action a;
   stage_t_ += o.dt;
   const float tilt = o.pitch - o.pitch_trim;
-  const float target = rest_pitch_deg(o.rest_deg);
+  const float target = geom->rest_pitch(o.rest_deg);
+  const float ok_deg = tail_ ? TAIL_OK_DEG : k.REST_OK_DEG;
   if (tilt > o.fall_angle) {
     a.status = FAILED;
     return a;
   }
   if (o.t > k.REST_TIMEOUT_S) {
-    a.status = fabsf(o.pitch - target) < 3 * k.REST_OK_DEG ? DONE : FAILED;
+    a.status = fabsf(o.pitch - target) < 3 * ok_deg ? DONE : FAILED;
     return a;
   }
   a.has_stand = true;
@@ -248,18 +288,21 @@ Action RestDown::step(const Obs& o) {
     a.wheels = W_BALANCE;
     a.stand = q_touch_;
     a.trim = -k.REST_LEAN_DEG * minf(1.0f, stage_t_ / k.REST_LEAN_S);
-    if (tilt < -0.6f * k.REST_LEAN_DEG || stage_t_ > 2 * k.REST_LEAN_S) { stage_ = 2; stage_t_ = 0; }
+    // tail: hand over early in the lean, while the base has barely moved (later the loop swings back upright)
+    if (tilt < -(tail_ ? TAIL_LEAN_FRAC : 0.6f) * k.REST_LEAN_DEG || stage_t_ > 2 * k.REST_LEAN_S) { stage_ = 2; stage_t_ = 0; }
   } else if (stage_ == 2) {
     a.phase = PH_LOWER;
-    a.wheels = W_HOLD;
+    a.wheels = tail_ ? W_OFF : W_HOLD;  // tail: wheels free, the body settles onto the foot instead of being thrown at it
     a.stand = q_touch_;
-    if (tilt < -(k.REST_TOUCH_DEG - 1.5f) || stage_t_ > 1.5f) { stage_ = 3; stage_t_ = 0; }
+    if (tilt < -(touch_ - 1.5f) || stage_t_ > 1.5f) { stage_ = 3; stage_t_ = 0; }
   } else {
     a.phase = PH_SETTLE;
     a.wheels = W_OFF;
     a.stand = geom->q_touch_deg(target);
-    const bool ok = fabsf(o.pitch - target) < k.REST_OK_DEG && fabsf(o.pitch_rate) < k.REST_OK_RATE_DPS &&
-                    fabsf(o.stand - a.stand) < 2.0f;
+    const bool braking = tail_ && stage_t_ < TAIL_BRAKE_S;  // tail: wheels held while the body settles on the foot
+    if (braking) a.wheels = W_HOLD;
+    const bool ok = fabsf(o.pitch - target) < ok_deg && fabsf(o.pitch_rate) < k.REST_OK_RATE_DPS &&
+                    fabsf(o.stand - a.stand) < 2.0f && !braking;
     ok_t_ = ok ? ok_t_ + o.dt : 0.0f;
     if (ok_t_ >= k.REST_OK_S) a.status = DONE;
   }
@@ -273,7 +316,29 @@ void Catch::start(const Obs& o) {
   front_ = !back_ && o.has_front && fgeom != nullptr;
 }
 
+// Tail: it only helps if it gets down before the body passes the park lean (a slow tip back, an aborted get-up).
+// Past that the foot would sweep into the floor, so it stays where it is and the catch fails.
+Action Catch::tail_step(const Obs& o) {
+  const float target = geom->park_pitch_deg();
+  const float q_down = geom->q_touch_deg(0.0f);
+  Action a;
+  a.phase = PH_CATCH;
+  a.has_stand = true;
+  a.stand_rate = k.STAND_FAST_DPS;
+  if (!back_) a.stand = 0;
+  else if (geom->tail_clear(o.pitch)) a.stand = q_down;
+  else a.stand = o.stand_cmd;
+  a.wheels = (o.t < k.CATCH_HOLD_S && back_) ? W_HOLD : W_OFF;
+  if (o.t > k.CATCH_HOLD_S) a.phase = PH_SETTLE;
+  const bool on_stand = o.pitch < 0 && fabsf(o.pitch - target) < TAIL_OK_DEG && o.stand > q_down - 5.0f;
+  const bool still = fabsf(o.pitch_rate) < k.REST_OK_RATE_DPS;
+  ok_t_ = (still && o.t > 0.2f) ? ok_t_ + o.dt : 0.0f;
+  if (ok_t_ >= k.REST_OK_S || o.t > k.CATCH_TIMEOUT_S) a.status = on_stand ? DONE : FAILED;
+  return a;
+}
+
 Action Catch::step(const Obs& o) {
+  if (geom->kind == TAIL) return tail_step(o);
   const float target = rest_pitch_deg(o.rest_deg);
   Action a;
   a.phase = PH_CATCH;
@@ -611,6 +676,18 @@ Action Runtime::step(Obs o) {
 // ---------------------------------------------------------------- stand manager
 float StandManager::target(uint8_t state, uint8_t override_mode, float override_rest, const Obs& o,
                            float prev) {
+  if (geom_->kind == TAIL) {
+    // Tail: down when resting / ESTOP / asked to deploy, but only while its path is clear; stowed while
+    // balancing; otherwise it stays where it is (never driven into the floor under a lying robot).
+    trim_ = 0;
+    const float q_down = geom_->q_touch_deg(0.0f);
+    const bool clear = geom_->tail_clear(o.pitch);
+    if (state == ST_ESTOP || state == ST_RESTING) return clear ? q_down : prev;
+    if (override_mode == 0) return 0;
+    if (override_mode == 1) return clear ? q_down : prev;
+    if (state == ST_ARMED_WAIT || state == ST_BALANCING || state == ST_WHEELS_TEST) return 0;
+    return prev;
+  }
   const float rest = override_rest > 0 ? override_rest : o.rest_deg;
   const float q_rest = geom_->q_touch_deg(rest_pitch_deg(rest));
   const float tilt = o.pitch - o.pitch_trim;

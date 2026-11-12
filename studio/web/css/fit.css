@@ -54,6 +54,16 @@
 .ws-card { min-height: 0; container-type: inline-size; }
 .ws-stage { aspect-ratio: auto; flex: none; height: clamp(150px, calc(100dvh - var(--home-chrome, 632px)), 86cqw); }
 .ws-info { flex: none; }
+/* more than three robots (views/home.js fit()): columns and render height are set from the window, text is tighter */
+.ws-grid.is-many { grid-template-columns: repeat(var(--ws-cols, 3), minmax(0, 1fr)); gap: var(--s-4); overflow: hidden; }
+.ws-grid.is-many .ws-stage { height: var(--ws-stage-h, 150px); }
+.ws-grid.is-many .ws-stage img { object-fit: contain; }   /* short, wide stages: show the whole robot, not a cropped band */
+.ws-grid.is-many .ws-info { padding: 12px 14px 0; gap: 2px; }
+.ws-grid.is-many .ws-title h2 { font-size: var(--fs-17); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-grid.is-many .ws-kind { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-grid.is-many .ws-facts { margin: 8px 0 10px; gap: 4px 10px; flex-wrap: nowrap; overflow: hidden; }
+.ws-grid.is-many .ws-fact.is-quiet, .ws-grid.is-many .ws-fact:nth-child(3) { display: none; }
+.ws-grid.is-many .ws-session { padding: 8px 0 12px; }
 .add-robot { margin: 0; padding: var(--s-4) var(--s-6); gap: var(--s-6); grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.25fr); }
 .add-copy { gap: 4px; }
 .add-icon { display: none; }

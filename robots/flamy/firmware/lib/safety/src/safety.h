@@ -32,6 +32,7 @@
 namespace safety {
 
 constexpr float UPRIGHT_DEG = 5.0f;
+constexpr float PARK_WINDOW_DEG = 2.5f;     // parked on the tail = within this of Config.park_pitch_deg
 constexpr uint32_t ARM_UPRIGHT_MS = 500;    // ARMED_WAIT -> BALANCING
 constexpr uint32_t REARM_UPRIGHT_MS = 1000; // FALLEN -> BALANCING
 constexpr uint32_t PHONE_PRIORITY_MS = 1000;
@@ -58,6 +59,9 @@ struct Config {
   int getup_max_tries = 3;
   // front kickstand fitted and enabled (param 32 + servo present): STAND which=front is accepted
   bool front_stand = false;
+  // parking tail (the shell Flamys, lib/skills StandGeometry TAIL): body pitch (< 0) leaning on it, 0 = no tail.
+  // Leaning there in IDLE counts like lying: ARM / get_up start the get-up skill.
+  float park_pitch_deg = 0.0f;
 };
 
 // Which skills the runtime can run (ACK_UNKNOWN_SKILL otherwise). nullptr = the built-in set.
@@ -143,6 +147,7 @@ class Supervisor {
   void start_getup();
   void start_lowering(uint8_t skill, const char* why);
   bool lying() const;
+  bool parked() const;
   bool known(uint8_t id) const;
   bool owner_ok(uint32_t now, uint8_t src);
   RxResult do_arm(uint32_t now, uint8_t src, uint8_t on);

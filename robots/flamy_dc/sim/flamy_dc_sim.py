@@ -34,10 +34,10 @@ DEFAULTS_FILE = os.path.join(_PKG, "params", "flamy_dc_defaults.json")
 SKILLS_DIR = os.path.join(_PKG, "skills")
 
 
-def tt_defaults() -> dict:
+def tt_defaults(path: str = DEFAULTS_FILE) -> dict:
     """The FWP1 parameter values this robot needs instead of the table defaults (wheel size, track, 2S battery
     threshold, balance gains for the TT plant).  Same file the Tune page imports on the real robot."""
-    with open(DEFAULTS_FILE) as f:
+    with open(path) as f:
         return dict(json.load(f)["params"])
 
 
@@ -72,21 +72,27 @@ def dc_duty(a_cmd, v_target_mm_s, kp_motor_dc, deadband_dc, v_full_mm_s):
 
 class FlamyDcSim(_flamy.FlamySim):
     robot_id = "flamy_dc"  # protocol/SIM_INTERFACE.md
+    # a robot built on the same TT plant (robots/flamy_shell*) subclasses this and points these at its own package
+    MJCF = DEFAULT_MJCF
+    DEFAULTS = DEFAULTS_FILE
+    SKILLS = SKILLS_DIR
+    EXTRA: dict = {}             # overrides of TT_EXTRA (e.g. v_full_mm_s for another wheel size)
 
     def __init__(self, mjcf_path=None, params=None, seed: int = 0, realtime_render: bool = False):
         merged = dict(TT_SIM)
-        merged.update(tt_defaults())
+        merged.update(tt_defaults(self.DEFAULTS))
         extra = dict(TT_EXTRA)
+        extra.update(self.EXTRA)
         for k, v in (params or {}).items():
             (extra if k in extra else merged)[k] = v
         self._thm = [0.0, 0.0]          # motor-side shaft angle (rad, wheel frame) and speed
         self._wm = [0.0, 0.0]
         self.motor_duty = [0.0, 0.0]
-        super().__init__(mjcf_path=mjcf_path or DEFAULT_MJCF, params=merged, seed=seed, realtime_render=realtime_render)
+        super().__init__(mjcf_path=mjcf_path or self.MJCF, params=merged, seed=seed, realtime_render=realtime_render)
         self.sim_cfg.update({k: float(v) for k, v in extra.items()})
         # this robot's own promoted skills (none yet), not Flamy 2's stepper-trained packages
         SR = _flamy.SR
-        self.runtime = SR.SkillRuntime(self.geom, SKILLS_DIR, log=lambda t: self._log(2, t), front_geom=self.fgeom)
+        self.runtime = SR.SkillRuntime(self.geom, self.SKILLS, log=lambda t: self._log(2, t), front_geom=self.fgeom)
         self._set_motor(self._motor_on)
 
     def _set_motor(self, on: bool):

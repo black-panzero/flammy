@@ -64,6 +64,8 @@ export function homeView() {
   function render() {
     const list = cards();
     replace(grid, list.map(card));
+    grid.classList.toggle('is-many', list.length > 3);
+    fit();
     if (first && list.length && grid.animate && !reducedMotion()) {
       first = false;
       [...grid.children].forEach((el, i) => el.animate(
@@ -71,6 +73,21 @@ export function homeView() {
         { duration: 420, delay: 40 + i * 60, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'backwards' }));
     } else if (list.length) first = false;
   }
+  // More than three robots: as many columns as fit (>= 210 px each), rows share the height, and the render
+  // shrinks so the name and the Open row of every card stay on screen (no page scroll).
+  function fit() {
+    const n = grid.children.length;
+    if (!grid.classList.contains('is-many') || !grid.clientWidth) { grid.style.removeProperty('--ws-cols'); grid.style.removeProperty('--ws-stage-h'); return; }
+    const gap = parseFloat(getComputedStyle(grid).columnGap) || 16;
+    const cols = Math.max(2, Math.min(n, Math.floor((grid.clientWidth + gap) / (210 + gap))));
+    const rows = Math.ceil(n / cols);
+    grid.style.setProperty('--ws-cols', cols);
+    const colW = (grid.clientWidth - gap * (cols - 1)) / cols;
+    const info = Math.max(...[...grid.querySelectorAll('.ws-info')].map(e => e.offsetHeight), 0);
+    const room = (grid.clientHeight - 4 - gap * (rows - 1)) / rows - info;
+    grid.style.setProperty('--ws-stage-h', Math.round(Math.max(64, Math.min(room, colW * 0.95))) + 'px');
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => fit()).observe(grid);
   store.on('hello', render);
   store.on('robotId', render);
   store.on('cards', render);

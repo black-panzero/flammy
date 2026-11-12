@@ -942,6 +942,153 @@ static void test_installed_skills_load(void) {
   TEST_ASSERT_EQUAL_INT(skills::RUNNING, rt.step(o).status);
 }
 
+
+// ------------------------------------------------------------ parking tail (StandGeometry TAIL, the shell Flamys)
+static skills::StandGeometry tail_geometry(void) {
+  skills::StandGeometry g;  // flamy_config.h FLAMY_ROBOT_SHELL = robots/flamy_shell/mjcf/flamy.xml
+  g.kind = skills::TAIL;
+  g.pivot_x = -0.04405f;
+  g.pivot_z = 0.016f;
+  g.leg = 0.0584f;
+  g.foot_r = 0.003f;
+  g.wheel_r = 0.050f;
+  g.q_down = 3.14159265f;
+  g.max_deg = 180.0f;
+  return g;
+}
+
+static void test_tail_geometry_matches_python(void) {
+  const skills::StandGeometry g = tail_geometry();
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, -6.3326f, g.park_pitch_deg());                    // python
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.0046f, g.foot_height(3.14159265f, 0.0f));      // python: 4.6 mm clear upright
+  TEST_ASSERT_FLOAT_WITHIN(1e-5f, 0.092183f, g.foot_height(1.0f, -3.0f * 0.0174532925f));  // python
+  TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, g.foot_height(3.14159265f, g.park_pitch_deg() * 0.0174532925f));
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, g.q_touch_deg(-3.0f));                   // only ever stowed or fully down
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, g.park_pitch_deg(), g.rest_pitch(45.0f));        // one park lean, whatever stand_rest_deg says
+  TEST_ASSERT_TRUE(g.tail_clear(-7.0f));
+  TEST_ASSERT_FALSE(g.tail_clear(-8.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, skills::StandGeometry().park_pitch_deg()); // a swing leg has none
+}
+
+static void test_tail_skills(void) {
+  const skills::StandGeometry g = tail_geometry();
+  const float park = g.park_pitch_deg();
+  skills::Runtime rt;
+  rt.begin(g);
+  skills::Obs o;
+  o.dt = DT;
+  o.fall_angle = 40;
+  // parked on the tail: get_up goes straight to the balance loop and keeps the tail down until nearly upright
+  o.pitch = park;
+  o.stand = o.stand_cmd = 180;
+  rt.start(SK_GET_UP, o);
+  skills::Action a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(PH_BALANCE, a.phase);
+  TEST_ASSERT_EQUAL_INT(skills::W_BALANCE, a.wheels);
+  TEST_ASSERT_TRUE(a.reset_balance);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, a.stand);
+  o.pitch = -4.0f;
+  a = rt.step(o);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, a.stand);
+  o.pitch = -2.0f;
+  a = rt.step(o);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, a.stand);  // stows ...
+  o.pitch = -5.0f;
+  a = rt.step(o);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, a.stand);  // ... and stays stowed
+  o.pitch = 0.5f;
+  o.stand = o.stand_cmd = 0;
+  int st = skills::RUNNING;
+  for (int i = 0; i < 200 && st == skills::RUNNING; ++i) st = rt.step(o).status;
+  TEST_ASSERT_EQUAL_INT(skills::DONE, st);
+  // on its back: the tail cannot push, the skill fails without driving the tail into the floor
+  o.pitch = -70;
+  o.stand = o.stand_cmd = 0;
+  rt.start(SK_GET_UP, o);
+  st = skills::RUNNING;
+  for (int i = 0; i < 400 && st == skills::RUNNING; ++i) {
+    a = rt.step(o);
+    st = a.status;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, a.stand);
+  }
+  TEST_ASSERT_EQUAL_INT(skills::FAILED, st);
+  // a fall past the park lean: catch leaves the tail alone and fails
+  o.pitch = -45;
+  rt.start(SK_CATCH, o);
+  st = skills::RUNNING;
+  for (int i = 0; i < 400 && st == skills::RUNNING; ++i) {
+    a = rt.step(o);
+    st = a.status;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, a.stand);
+  }
+  TEST_ASSERT_EQUAL_INT(skills::FAILED, st);
+  // tipped back slowly (aborted get-up): the tail gets down first and the body lands on it
+  o.pitch = -2;
+  o.stand = o.stand_cmd = 0;
+  rt.start(SK_CATCH, o);
+  a = rt.step(o);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, a.stand);
+  o.pitch = park;
+  o.stand = o.stand_cmd = 180;
+  st = skills::RUNNING;
+  for (int i = 0; i < 400 && st == skills::RUNNING; ++i) st = rt.step(o).status;
+  TEST_ASSERT_EQUAL_INT(skills::DONE, st);
+  // rest_down: tail down while balancing, lean back, wheels off, done at the park lean
+  o.pitch = 0;
+  o.stand = o.stand_cmd = 0;
+  rt.start(SK_REST_DOWN, o);
+  a = rt.step(o);
+  TEST_ASSERT_EQUAL_INT(skills::W_BALANCE, a.wheels);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, a.stand);
+  o.stand = o.stand_cmd = 180;
+  o.pitch = park;
+  st = skills::RUNNING;
+  for (int i = 0; i < 1200 && st == skills::RUNNING; ++i) {
+    a = rt.step(o);
+    st = a.status;
+  }
+  TEST_ASSERT_EQUAL_INT(skills::DONE, st);
+  TEST_ASSERT_EQUAL_INT(skills::W_OFF, a.wheels);
+}
+
+static void test_tail_stand_manager_and_parked_arm(void) {
+  const skills::StandGeometry g = tail_geometry();
+  skills::StandManager m(&g);
+  skills::Obs o;
+  o.dt = DT;
+  o.fall_angle = 40;
+  o.pitch = g.park_pitch_deg();
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, m.target(ST_RESTING, STAND_AUTO, 0, o, 180));
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, m.target(ST_IDLE, STAND_AUTO, 0, o, 180));   // stays where it is
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, m.target(ST_IDLE, STAND_AUTO, 0, o, 0));
+  o.pitch = 0;
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, m.target(ST_BALANCING, STAND_AUTO, 0, o, 180));
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, m.target(ST_ESTOP, STAND_AUTO, 0, o, 0));    // ESTOP upright: tail down
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 180.0f, m.target(ST_IDLE, STAND_DEPLOY, 0, o, 0));
+  o.pitch = -60;  // on its back: never driven into the floor
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, m.target(ST_ESTOP, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, m.target(ST_FALLEN, STAND_AUTO, 0, o, 0));
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, m.target(ST_IDLE, STAND_DEPLOY, 0, o, 0));
+  // supervisor: leaning on the tail in IDLE (after a power cycle) counts like lying: ARM starts the get-up
+  Rig r;
+  safety::Config c;
+  c.stand_auto = c.getup_enable = true;
+  c.park_pitch_deg = g.park_pitch_deg();
+  r.s.set_config(c);
+  r.pitch = g.park_pitch_deg() + 0.8f;
+  r.tick(20);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+  r.u8(SRC_STUDIO, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ST_GETTING_UP, r.s.state());
+  TEST_ASSERT_EQUAL_INT(SK_GET_UP, r.s.skill_request());
+  // without a tail the same lean waits for an upright body
+  Rig r2;
+  r2.pitch = g.park_pitch_deg();
+  r2.tick(20);
+  r2.u8(SRC_STUDIO, T_ARM, 1);
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r2.s.state());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_fall_catch_resting);
@@ -967,5 +1114,8 @@ int main(int, char**) {
   RUN_TEST(test_front_get_up);
   RUN_TEST(test_front_stand_manager);
   RUN_TEST(test_front_stand_frames_and_supervisor);
+  RUN_TEST(test_tail_geometry_matches_python);
+  RUN_TEST(test_tail_skills);
+  RUN_TEST(test_tail_stand_manager_and_parked_arm);
   return UNITY_END();
 }

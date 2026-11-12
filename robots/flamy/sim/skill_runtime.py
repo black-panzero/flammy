@@ -45,6 +45,13 @@ SKILL_NAMES = {SK_BALANCE: "balance", SK_GET_UP: "get_up", SK_REST_DOWN: "rest_d
                SK_CATCH: "catch"}
 
 # ------------------------------------------------------------------ tuning (firmware lib/skills/src/skills.h)
+SWING, TAIL = 0, 1             # StandGeometry.kind
+TAIL_CLEAR_DEG = 1.5           # tail: swing it down only while the body leans back less than the park lean + this
+TAIL_HANDOVER_DEG = 3.0        # tail get-up: hand over to the balance loop from the park lean + this
+TAIL_STOW_DEG = 3.0            # tail get-up: stow once the body is within this of upright
+TAIL_LEAN_FRAC = 0.30          # tail rest-down: wheels go free once the body leans this share of REST_LEAN_DEG
+TAIL_BRAKE_S = 0.8             # tail rest-down: wheels held this long after touchdown (a rebound cannot roll away)
+TAIL_OK_DEG = 2.5              # tail rest / catch: on the tail = within this of the park lean
 STAND_MAX_DEG = 125.0          # mechanical travel used by the skills (model range is checked at load)
 STAND_FAST_DPS = 400.0         # catch / stow: the servo's own speed (MG996R ~0.15 s/60° at 6 V)
 GETUP_TIMEOUT_S = 9.0
@@ -116,14 +123,47 @@ class StandGeometry:
     foot_r: float = 0.008
     wheel_r: float = 0.045
     side: float = -1.0
+    # kind TAIL (the shell Flamys): a short parking leg on the back face that turns about the body x axis like a
+    # clock hand. pivot_x = the foot's x (it never changes), pivot_z = the servo axis height, leg = axis -> foot
+    # centre, q_down = joint angle at which the leg points straight down. Pointing down, the floor force runs
+    # through the servo axis (no holding torque), so the tail is only ever stowed (0) or fully down, the body
+    # parks at ONE lean (park_pitch_deg), and the tail cannot push the body up or catch a fall.
+    kind: int = 0
+    q_down: float = math.pi
+    max_deg: float = STAND_MAX_DEG      # travel the skills may command (TAIL: the joint range)
 
     def foot_height(self, q_rad: float, pitch_rad: float) -> float:
-        phi = self.phi0 + q_rad
-        fx, fz = self.pivot_x + self.side * self.leg * math.sin(phi), self.pivot_z + self.leg * math.cos(phi)
+        if self.kind == TAIL:
+            fx, fz = self.pivot_x, self.pivot_z - self.leg * math.cos(self.q_down - q_rad)
+        else:
+            phi = self.phi0 + q_rad
+            fx, fz = self.pivot_x + self.side * self.leg * math.sin(phi), self.pivot_z + self.leg * math.cos(phi)
         return self.wheel_r - fx * math.sin(pitch_rad) + fz * math.cos(pitch_rad) - self.foot_r
+
+    def park_pitch_deg(self) -> float:
+        """TAIL: the body pitch (<= 0) resting on the tail pointing straight down; 0 for a swing leg."""
+        if self.kind != TAIL:
+            return 0.0
+        fx, fz = self.pivot_x, self.pivot_z - self.leg       # fx sin p - fz cos p = wheel_r - foot_r
+        r = math.hypot(fx, fz)
+        if r < 1e-6:
+            return 0.0
+        p = math.atan2(fz, fx) + math.pi - math.asin(clampf((self.wheel_r - self.foot_r) / r, -1.0, 1.0))
+        p = math.degrees(math.atan2(math.sin(p), math.cos(p)))
+        return clampf(p, -45.0, 0.0)
+
+    def rest_pitch(self, rest_deg: float) -> float:
+        """Body pitch resting on this (rear) stand: the stand_rest_deg angle for a swing leg, fixed for a tail."""
+        return self.park_pitch_deg() if self.kind == TAIL else rest_pitch_deg(rest_deg)
+
+    def tail_clear(self, pitch_deg: float) -> bool:
+        """TAIL: the foot can swing down without hitting the floor (the body leans back no more than the park lean)."""
+        return pitch_deg > self.park_pitch_deg() - TAIL_CLEAR_DEG
 
     def q_touch_deg(self, pitch_deg: float) -> float:
         """Stand angle whose foot just touches the floor with the body at pitch_deg (clamped to travel)."""
+        if self.kind == TAIL:
+            return math.degrees(self.q_down)
         p = math.radians(pitch_deg)
         c = (self.foot_r - self.wheel_r + self.pivot_x * math.sin(p) - self.pivot_z * math.cos(p)) / self.leg
         c = clampf(c, -1.0, 1.0)
@@ -133,7 +173,8 @@ class StandGeometry:
     def mirrored(self) -> "StandGeometry":
         """The same leg mounted mirrored on the other side of the axle (the default front stand)."""
         return StandGeometry(pivot_x=-self.pivot_x, pivot_z=self.pivot_z, leg=self.leg, phi0=self.phi0,
-                             foot_r=self.foot_r, wheel_r=self.wheel_r, side=-self.side)
+                             foot_r=self.foot_r, wheel_r=self.wheel_r, side=-self.side, kind=self.kind,
+                             q_down=self.q_down, max_deg=self.max_deg)
 
     def pitch_on_stand_deg(self, q_deg: float) -> float:
         """Body pitch at which a stand held at q_deg carries the body: rear leaning back (<= 0), front leaning
@@ -255,6 +296,7 @@ class GetUp(Skill):
         self.face_down = o.pitch - o.pitch_trim > o.fall_angle * 0.5
         self.front = self.face_down and o.has_front and self.fgeom is not None
         self.thrown = False
+        self.stow = False
 
     def _goto(self, ph):
         self.phase, self.phase_t = ph, 0.0
@@ -266,18 +308,25 @@ class GetUp(Skill):
         if o.t > self.k("GETUP_TIMEOUT_S"):
             a.status = FAILED
             return a
+        tail = self.geom.kind == TAIL
         if self.phase == PH_DETECT:
             a.wheels = W_OFF
             if self.face_down:
                 a.stand = 0.0
+            elif tail:  # tail: down if its path is clear (parked or upright), else leave it where it is
+                a.stand = self.geom.q_touch_deg(0.0) if self.geom.tail_clear(o.pitch) else o.stand_cmd
             else:  # stand at least down to the floor at the current lean (props the body, no lift yet)
                 a.stand = max(o.stand_cmd, self.geom.q_touch_deg(min(o.pitch, 0.0)))
             if self.front:  # front leg down to the floor at the current lean (props the nose, no lift yet)
                 a.front = max(o.front_cmd, self.fgeom.q_touch_deg(max(o.pitch, 0.0)))
             self.still_t = self.still_t + o.dt if abs(o.pitch_rate) < self.k("GETUP_SETTLE_RATE_DPS") else 0.0
-            if abs(tilt) < self.k("GETUP_HANDOVER_DEG"):          # already (held) upright
+            parked = tail and -(TAIL_HANDOVER_DEG - self.geom.park_pitch_deg()) < tilt <= 0.0
+            if abs(tilt) < self.k("GETUP_HANDOVER_DEG") or parked:   # already (held) upright, or parked on the tail
                 self._goto(PH_BALANCE)
                 a.reset_balance = True
+            elif tail and not self.face_down and \
+                    (self.still_t >= self.k("GETUP_SETTLE_S") or self.phase_t > self.k("GETUP_SETTLE_MAX_S")):
+                a.status = FAILED                                 # on its back: a tail cannot push the body up
             elif self.still_t >= self.k("GETUP_SETTLE_S") or self.phase_t > self.k("GETUP_SETTLE_MAX_S"):
                 self._goto(PH_STAND_PUSH if (self.front or not self.face_down) else PH_SWING_UP)
                 if self.phase == PH_SWING_UP:
@@ -327,6 +376,10 @@ class GetUp(Skill):
             a.speed_limit = self.k("SWING_BALANCE_SPEED_LIMIT") if self.thrown else 0.0  # throw hands over at speed
             a.stand = 0.0
             a.stand_rate = self.k("STAND_FAST_DPS")
+            if tail and not self.stow:      # the tail stays down until the body is nearly upright (it catches a
+                self.stow = tilt > -TAIL_STOW_DEG or not self.geom.tail_clear(o.pitch)   # failed start again)
+                if not self.stow:
+                    a.stand = self.geom.q_touch_deg(0.0)
             if o.has_front:
                 a.front, a.front_rate = 0.0, self.k("STAND_FAST_DPS")
             if abs(tilt) > o.fall_angle and self.phase_t > 0.05:
@@ -349,18 +402,21 @@ class RestDown(Skill):
         self.stage = 0
         self.stage_t = 0.0
         self.ok_t = 0.0
-        self.q_touch = self.geom.q_touch_deg(-self.k("REST_TOUCH_DEG"))
+        self.tail = self.geom.kind == TAIL
+        self.touch = -self.geom.park_pitch_deg() if self.tail else self.k("REST_TOUCH_DEG")
+        self.q_touch = self.geom.q_touch_deg(-self.touch)
 
     def step(self, o: Obs) -> Action:
         a = Action()
         self.stage_t += o.dt
         tilt = o.pitch - o.pitch_trim
-        target = rest_pitch_deg(o.rest_deg)
+        target = self.geom.rest_pitch(o.rest_deg)
+        ok_deg = TAIL_OK_DEG if self.tail else self.k("REST_OK_DEG")
         if tilt > o.fall_angle:          # fell forward: let the supervisor catch / report it
             a.status = FAILED
             return a
         if o.t > self.k("REST_TIMEOUT_S"):
-            a.status = DONE if abs(o.pitch - target) < 3 * self.k("REST_OK_DEG") else FAILED
+            a.status = DONE if abs(o.pitch - target) < 3 * ok_deg else FAILED
             return a
         if self.stage == 0:                                   # stand out to the touch angle, keep balancing
             a.phase, a.wheels, a.stand = PH_LOWER, W_BALANCE, self.q_touch
@@ -369,17 +425,23 @@ class RestDown(Skill):
         elif self.stage == 1:                                 # lean back on the balance loop
             a.phase, a.wheels, a.stand = PH_LOWER, W_BALANCE, self.q_touch
             a.trim = -self.k("REST_LEAN_DEG") * min(1.0, self.stage_t / self.k("REST_LEAN_S"))
-            if tilt < -0.6 * self.k("REST_LEAN_DEG") or self.stage_t > 2 * self.k("REST_LEAN_S"):
+            # tail: hand over early in the lean, while the base has barely moved (later the loop swings back upright)
+            if tilt < -(TAIL_LEAN_FRAC if self.tail else 0.6) * self.k("REST_LEAN_DEG") or \
+                    self.stage_t > 2 * self.k("REST_LEAN_S"):
                 self.stage, self.stage_t = 2, 0.0
         elif self.stage == 2:                                 # wheels hold: body tips back onto the foot
-            a.phase, a.wheels, a.stand = PH_LOWER, W_HOLD, self.q_touch
-            if tilt < -(self.k("REST_TOUCH_DEG") - 1.5) or self.stage_t > 1.5:
+            # swing leg: wheels hold. tail: wheels free, so the body settles onto the foot instead of being thrown at it
+            a.phase, a.wheels, a.stand = PH_LOWER, (W_OFF if self.tail else W_HOLD), self.q_touch
+            if tilt < -(self.touch - 1.5) or self.stage_t > 1.5:
                 self.stage, self.stage_t = 3, 0.0
         else:                                                 # settle: lower to the rest angle, wheels free
             a.phase, a.wheels = PH_SETTLE, W_OFF
             a.stand = self.geom.q_touch_deg(target)
-            ok = abs(o.pitch - target) < self.k("REST_OK_DEG") and abs(o.pitch_rate) < self.k("REST_OK_RATE_DPS") \
-                and abs(o.stand - a.stand) < 2.0
+            braking = self.tail and self.stage_t < TAIL_BRAKE_S   # tail: wheels held while the body settles on the foot
+            if braking:
+                a.wheels = W_HOLD
+            ok = abs(o.pitch - target) < ok_deg and abs(o.pitch_rate) < self.k("REST_OK_RATE_DPS") \
+                and abs(o.stand - a.stand) < 2.0 and not braking
             self.ok_t = self.ok_t + o.dt if ok else 0.0
             if self.ok_t >= self.k("REST_OK_S"):
                 a.status = DONE
@@ -397,7 +459,31 @@ class Catch(Skill):
         self.back = o.pitch < 0
         self.front = (not self.back) and o.has_front and self.fgeom is not None
 
+    def _tail_step(self, o: Obs) -> Action:
+        """Tail: it only helps if it gets down before the body passes the park lean (a slow tip back, an aborted
+        get-up). Past that the foot would sweep into the floor, so it stays where it is and the catch fails."""
+        target = self.geom.park_pitch_deg()
+        q_down = self.geom.q_touch_deg(0.0)
+        a = Action(phase=PH_CATCH, stand_rate=self.k("STAND_FAST_DPS"))
+        if not self.back:
+            a.stand = 0.0
+        elif self.geom.tail_clear(o.pitch):
+            a.stand = q_down
+        else:
+            a.stand = o.stand_cmd
+        a.wheels = W_HOLD if (o.t < self.k("CATCH_HOLD_S") and self.back) else W_OFF
+        if o.t > self.k("CATCH_HOLD_S"):
+            a.phase = PH_SETTLE
+        on_stand = o.pitch < 0 and abs(o.pitch - target) < TAIL_OK_DEG and o.stand > q_down - 5.0
+        still = abs(o.pitch_rate) < self.k("REST_OK_RATE_DPS")
+        self.ok_t = self.ok_t + o.dt if (still and o.t > 0.2) else 0.0
+        if self.ok_t >= self.k("REST_OK_S") or o.t > self.k("CATCH_TIMEOUT_S"):
+            a.status = DONE if on_stand else FAILED
+        return a
+
     def step(self, o: Obs) -> Action:
+        if self.geom.kind == TAIL:
+            return self._tail_step(o)
         target = rest_pitch_deg(o.rest_deg)
         q_target = self.geom.q_touch_deg(target)
         q_cap = min(q_target, self.geom.q_touch_deg(rest_pitch_deg(self.k("CATCH_FAST_MAX_ALPHA"))))
@@ -766,6 +852,21 @@ class StandManager:
 
     def target(self, state: int, override: int, override_rest: float, o: Obs, prev: float) -> float:
         """Rear stand. state: supervisor state; override: STAND mode (0 stow, 1 deploy, 2 auto). Returns deg."""
+        if self.geom.kind == TAIL:
+            # Tail: down when resting / ESTOP / asked to deploy, but only while its path is clear; stowed while
+            # balancing; otherwise it stays where it is (never driven into the floor under a lying robot).
+            self.trim = 0.0
+            q_down = self.geom.q_touch_deg(0.0)
+            clear = self.geom.tail_clear(o.pitch)
+            if state in (5, 10):
+                return q_down if clear else prev
+            if override == 0:
+                return 0.0
+            if override == 1:
+                return q_down if clear else prev
+            if state in (2, 3, 6):
+                return 0.0
+            return prev
         rest = override_rest if override_rest > 0 else o.rest_deg
         q_rest = self.geom.q_touch_deg(rest_pitch_deg(rest))
         tilt = o.pitch - o.pitch_trim

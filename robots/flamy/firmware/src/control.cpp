@@ -68,6 +68,11 @@ skills::StandGeometry rear_geometry() {
   g.phi0 = STAND_PHI0_RAD;
   g.foot_r = STAND_FOOT_R_M;
   g.wheel_r = STAND_WHEEL_R_M;
+#if defined(STAND_TAIL)  // parking tail (flamy_config.h, the shell Flamys): turns about x on the back face
+  g.kind = skills::TAIL;
+  g.q_down = STAND_TAIL_DOWN_RAD;
+  g.max_deg = STAND_MAX_TRAVEL_DEG;
+#endif
   return g;
 }
 
@@ -116,6 +121,7 @@ safety::Config safety_from_params() {
   c.getup_enable = g_params.flag(params::GETUP_ENABLE) && g_stand.present();
   c.getup_max_tries = (int)(P(params::GETUP_MAX_TRIES) + 0.5f);
   c.front_stand = front_active();
+  c.park_pitch_deg = g_stand.present() ? g_skills.geometry().park_pitch_deg() : 0.0f;
   return c;
 }
 
@@ -269,6 +275,14 @@ void control_task(void*) {
     const MotorConfig mc = motor_from_params();
     float vl_meas = 0, vr_meas = 0;
     g_motors->get_speeds(mc, &vl_meas, &vr_meas);
+    // A tail robot that boots leaning on its tail: the servo is already down, so the first pulse must not stow it.
+    static bool tail_checked = false;
+    if (!tail_checked && g_filter.initialised()) {
+      tail_checked = true;
+      const skills::StandGeometry& tg = g_skills.geometry();
+      if (tg.kind == skills::TAIL && fabsf(pitch - tg.park_pitch_deg()) < safety::PARK_WINDOW_DEG)
+        g_stand.set_now(tg.q_touch_deg(0.0f));
+    }
     skills::Obs obs;
     obs.pitch = pitch;
     obs.pitch_rate = pitch_rate;

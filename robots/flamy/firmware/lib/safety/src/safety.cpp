@@ -65,6 +65,10 @@ bool Supervisor::lying() const {
   return fabsf(pitch_ - cfg_.pitch_trim_deg) > cfg_.fall_angle_deg;
 }
 
+bool Supervisor::parked() const {
+  return cfg_.park_pitch_deg < 0.0f && fabsf(pitch_ - cfg_.park_pitch_deg) < PARK_WINDOW_DEG;
+}
+
 bool Supervisor::known(uint8_t id) const {
   if (skill_known_) return skill_known_(id);
   return id >= SK_BALANCE && id <= SK_DRIVE_STRAIGHT;
@@ -187,7 +191,7 @@ RxResult Supervisor::do_arm(uint32_t now, uint8_t src, uint8_t on) {
   armed_ = true;
   if (state_ == ST_ESTOP) state_ = ST_IDLE;  // ARM is the only way out of ESTOP
   const bool lying_rest =
-      state_ == ST_RESTING || state_ == ST_FALLEN || (state_ == ST_IDLE && lying());
+      state_ == ST_RESTING || state_ == ST_FALLEN || (state_ == ST_IDLE && (lying() || parked()));
   if (mode_ == MODE_BALANCE && cfg_.getup_enable && lying_rest) {
     start_getup();
     return {true, ACK_OK};
@@ -284,7 +288,7 @@ RxResult Supervisor::do_skill(uint32_t now, uint8_t src, const uint8_t* p, size_
     if (state_ == ST_BALANCING || state_ == ST_GETTING_UP) return {true, ACK_OK};
     if (state_ == ST_ESTOP || state_ == ST_CALIBRATING || (faults_ & (F_IMU | F_MOTOR | F_LOW_BATT)))
       return {true, ACK_REFUSED};
-    if (state_ == ST_RESTING || state_ == ST_FALLEN || lying()) {
+    if (state_ == ST_RESTING || state_ == ST_FALLEN || lying() || (state_ == ST_IDLE && parked())) {
       armed_ = true;
       mode_ = MODE_BALANCE;
       start_getup();

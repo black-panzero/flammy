@@ -62,6 +62,45 @@
 #endif
 #endif
 
+// -DFLAMY_ROBOT_SHELL = the shell Flamys (robots/flamy_shell, robots/flamy_shell_mag): the same TT DC drive without
+// encoders in the two-half printed body, 100 mm wheels, and a PARKING TAIL instead of the kickstand: an MG90S on the
+// back face turns a short leg about the body x axis, 0 = stowed (up), 180 deg = straight down (lib/skills TAIL).
+// Numbers: robots/flamy_dc/cad/body/body_report_*.json `frames` (tail pivot, reach) and mjcf/flamy.xml.
+#if defined(FLAMY_ROBOT_SHELL)
+#ifndef DC_USE_ENCODERS
+#define DC_USE_ENCODERS 0
+#endif
+#ifndef DC_V_FULL_MM_S
+#define DC_V_FULL_MM_S 1291.0f  // no-load wheel speed at full duty on a 2S pack: 200 rpm x 7.4/6 x pi x 100 mm
+#endif
+#ifndef FLAMY_SKILLS_NONE
+#define FLAMY_SKILLS_NONE 1
+#endif
+#define STAND_TAIL 1
+#ifndef STAND_TAIL_DOWN_RAD
+#define STAND_TAIL_DOWN_RAD 3.14159265f
+#endif
+#ifndef STAND_PIVOT_X_M
+#define STAND_PIVOT_X_M -0.04405f  // the foot's x (TAIL: it does not change)
+#endif
+#ifndef STAND_PIVOT_Z_M
+#define STAND_PIVOT_Z_M 0.016f     // servo axis above the axle
+#endif
+#ifndef STAND_LEG_M
+#define STAND_LEG_M 0.0584f        // servo axis -> foot centre (reach 61.4 mm - foot radius)
+#endif
+#ifndef STAND_FOOT_R_M
+#define STAND_FOOT_R_M 0.003f
+#endif
+#ifndef STAND_WHEEL_R_M
+#define STAND_WHEEL_R_M 0.050f
+#endif
+// MG90S on the tail: 500..2500 us over its 180 deg, no horn offset
+#define STAND_PULSE_MIN_US 500.0f
+#define STAND_MAX_TRAVEL_DEG 180.0f
+#define STAND_HORN_MAX_DEG 180.0f
+#endif
+
 // --- rear kickstand geometry (lib/skills StandGeometry; defaults = Flamy 2's CAD)
 #ifndef STAND_PIVOT_X_M
 #define STAND_PIVOT_X_M -0.033f

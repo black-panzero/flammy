@@ -68,6 +68,7 @@ ACK_OK, ACK_REFUSED, ACK_BAD_PAYLOAD, ACK_NOT_OWNER, ACK_UNKNOWN_SKILL = 0, 1, 2
 
 # firmware constants (safety.h, controller.h, flamy_config.h, imu_mpu6050.h)
 UPRIGHT_DEG = 5.0
+PARK_WINDOW_DEG = 2.5
 ARM_UPRIGHT_MS = 500
 REARM_UPRIGHT_MS = 1000
 PHONE_PRIORITY_MS = 1000
@@ -229,11 +230,12 @@ class Supervisor:
     and skills". skill_known(id) -> bool says which skills the runtime can run (ACK 4 otherwise).
     front_fn() -> bool = Config.front_stand (front kickstand fitted and enabled: STAND which=front accepted)."""
 
-    def __init__(self, cfg_fn, skill_known=None, front_fn=None):
+    def __init__(self, cfg_fn, skill_known=None, front_fn=None, park_fn=None):
         self.cfg = cfg_fn          # callable -> dict of current params
         self.skill_known = skill_known or (lambda sid: sid in (SK_BALANCE, SK_GET_UP, SK_REST_DOWN, SK_TURN_LEFT,
                                                                   SK_TURN_RIGHT, SK_SPIN, SK_DRIVE_STRAIGHT))
         self.front_fn = front_fn or (lambda: False)
+        self.park_fn = park_fn or (lambda: 0.0)   # Config.park_pitch_deg: lean (< 0) parked on a tail, 0 = none
         self.begin(0)
 
     def begin(self, now):
@@ -304,6 +306,12 @@ class Supervisor:
     def lying(self):
         c = self.cfg()
         return abs(self.pitch - c["pitch_trim_deg"]) > c["fall_angle_deg"]
+
+    def parked(self):
+        """Leaning on the parking tail (Config.park_pitch_deg, the shell Flamys): like lying, ARM / get_up start
+        the get-up skill instead of waiting for an upright body."""
+        park = self.park_fn()
+        return park < 0.0 and abs(self.pitch - park) < PARK_WINDOW_DEG
 
     def seen_recently(self, now, src, window):
         if src > 5 or not self.seen[src]:
@@ -383,7 +391,8 @@ class Supervisor:
         self.armed = True
         if self.state == S_ESTOP:
             self.state = S_IDLE
-        lying_rest = self.state in (S_RESTING, S_FALLEN) or (self.state == S_IDLE and self.lying())
+        lying_rest = self.state in (S_RESTING, S_FALLEN) or \
+            (self.state == S_IDLE and (self.lying() or self.parked()))
         if self.mode == M_BALANCE and c["getup_enable"] >= 0.5 and lying_rest:
             self.start_getup()
             return True, ACK_OK
@@ -483,7 +492,7 @@ class Supervisor:
                 return True, ACK_OK
             if self.state in (S_ESTOP, S_CALIBRATING) or self.faults & (F_IMU | F_MOTOR | F_LOW_BATT):
                 return True, ACK_REFUSED
-            if self.state in (S_RESTING, S_FALLEN) or self.lying():
+            if self.state in (S_RESTING, S_FALLEN) or self.lying() or (self.state == S_IDLE and self.parked()):
                 self.armed = True
                 self.mode = M_BALANCE
                 self.start_getup()
@@ -815,6 +824,12 @@ class FlamySim:
         out, self._logs = self._logs, []
         return out
 
+    def _park_pitch(self) -> float:
+        """safety Config.park_pitch_deg: the park lean of a tail (getup_enable + a fitted tail), else 0."""
+        if self.has_stand and self.geom.kind == SR.TAIL:
+            return self.geom.park_pitch_deg()
+        return 0.0
+
     def _stand_geometry(self, jnt, side: float = -1.0) -> "SR.StandGeometry":
         """Fit the 2-D stand model (skill_runtime.StandGeometry) of the leg on `jnt` (stand_joint: side -1,
         front_stand_joint: side +1) to the MJCF by forward kinematics."""
@@ -854,6 +869,20 @@ class FlamySim:
         R = d.xmat[self._bid].reshape(3, 3)
         piv = R.T @ (d.xanchor[jnt.id] - d.xpos[self._bid])
         f0, f1 = foot_in_base(0.0), foot_in_base(0.5)
+        wheel_r = float(m.geom_size[self._tire_geoms[0], 0])
+        axis = R.T @ d.xaxis[jnt.id]
+        if abs(axis[0]) > 0.9:      # parking tail: turns about the body x axis on the back face (skill_runtime TAIL)
+            v0, v1 = f0 - piv, f1 - piv
+            a0, a1 = math.atan2(v0[1], -v0[2]), math.atan2(v1[1], -v1[2])       # leg angle from straight down
+            s = 1.0 if wrap180(math.degrees(a1 - a0)) > 0 else -1.0
+            q_down = (-a0 * s) % (2.0 * math.pi)
+            rng = m.jnt_range[jnt.id]
+            top = float(rng[1]) if m.jnt_limited[jnt.id] else math.pi
+            if q_down > top + 0.02:
+                raise ValueError(f"{jnt.name}: the tail never points down inside its joint range")
+            return SR.StandGeometry(pivot_x=float(f0[0]), pivot_z=float(piv[2]), leg=float(math.hypot(v0[1], v0[2])),
+                                    foot_r=foot_r, wheel_r=wheel_r, side=side, kind=SR.TAIL,
+                                    q_down=min(q_down, top), max_deg=math.degrees(top))
         v0 = f0 - piv
         L = float(math.hypot(v0[0], v0[2]))
         phi0 = math.atan2(side * v0[0], v0[2])
@@ -862,7 +891,6 @@ class FlamySim:
         if wrap180(math.degrees(phi1 - phi0)) < 0:
             raise ValueError(f"{jnt.name}: positive angle must swing the leg {'forward' if side > 0 else 'back'} "
                              "(PLAN §3.1)")
-        wheel_r = float(m.geom_size[self._tire_geoms[0], 0])
         return SR.StandGeometry(pivot_x=float(piv[0]), pivot_z=float(piv[2]), leg=L, phi0=phi0, foot_r=foot_r,
                                 wheel_r=wheel_r, side=side)
 
@@ -971,7 +999,7 @@ class FlamySim:
         self.time = 0.0
         self._tick = 0
         # firmware objects
-        self.sup = Supervisor(self._cfg, front_fn=self.front_available)
+        self.sup = Supervisor(self._cfg, front_fn=self.front_available, park_fn=self._park_pitch)
         self.ctrl = BalanceController()
         self.filt = ComplementaryFilter()
         self.cal = GyroCalibrator()
@@ -1316,7 +1344,7 @@ class FlamySim:
                 tgt = self.stand_mgr.target(state, self.sup.stand_override, self.sup.stand_rest_override, obs,
                                             self.stand_cmd)
                 rate = SR.STAND_FAST_DPS if state == S_ESTOP else cfg["stand_speed_dps"]
-            tgt = clampf(tgt, 0.0, min(self._stand_max, SR.STAND_MAX_DEG))
+            tgt = clampf(tgt, 0.0, min(self._stand_max, self.geom.max_deg))
             self.stand_cmd = approach(self.stand_cmd, tgt, rate * dt)
         if self.has_front_stand:   # front kickstand (stowed when front_stand_enable = 0)
             if obs.has_front and act is not None and act.front is not None:
@@ -1419,7 +1447,7 @@ class FlamySim:
             q = self.fgeom.q_touch_deg(pitch)
         else:
             rest = self.p("stand_rest_deg") if rest_deg is None else rest_deg
-            pitch = SR.rest_pitch_deg(rest)
+            pitch = self.geom.rest_pitch(rest)
             q = self.geom.q_touch_deg(pitch)
         d = self.d
         th = math.radians(pitch)

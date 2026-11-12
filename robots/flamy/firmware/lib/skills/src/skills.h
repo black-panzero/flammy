@@ -21,6 +21,13 @@
 namespace skills {
 
 // ---------------------------------------------------------------- tuning (skill_runtime.py)
+enum StandKind : uint8_t { SWING = 0, TAIL = 1 };  // StandGeometry.kind
+constexpr float TAIL_CLEAR_DEG = 1.5f;     // tail: swing it down only while the body leans back less than the park lean + this
+constexpr float TAIL_HANDOVER_DEG = 3.0f;  // tail get-up: hand over to the balance loop from the park lean + this
+constexpr float TAIL_STOW_DEG = 3.0f;      // tail get-up: stow once the body is within this of upright
+constexpr float TAIL_LEAN_FRAC = 0.30f;     // tail rest-down: wheels go free once the body leans this share of REST_LEAN_DEG
+constexpr float TAIL_BRAKE_S = 0.8f;       // tail rest-down: wheels held this long after touchdown (a rebound cannot roll away)
+constexpr float TAIL_OK_DEG = 2.5f;        // tail rest / catch: on the tail = within this of the park lean
 constexpr float STAND_MAX_DEG = 125.0f;
 constexpr float STAND_FAST_DPS = 400.0f;
 constexpr float GETUP_TIMEOUT_S = 9.0f;
@@ -122,8 +129,18 @@ struct StandGeometry {
   float foot_r = 0.006f;
   float wheel_r = 0.045f;
   float side = -1.0f;
+  // kind TAIL (the shell Flamys): a short parking leg on the back face that turns about the body x axis like a
+  // clock hand. pivot_x = the foot's x, pivot_z = the servo axis height, leg = axis -> foot centre, q_down = joint
+  // angle at which the leg points straight down. The tail is only ever stowed (0) or fully down, the body parks
+  // at one lean (park_pitch_deg), and the tail cannot push the body up or catch a fall.
+  uint8_t kind = SWING;
+  float q_down = 3.14159265f;
+  float max_deg = STAND_MAX_DEG;  // travel the skills may command (TAIL: the joint range)
   float foot_height(float q_rad, float pitch_rad) const;
   float q_touch_deg(float pitch_deg) const;
+  float park_pitch_deg() const;             // TAIL: body pitch (<= 0) resting on the tail; 0 for a swing leg
+  float rest_pitch(float rest_deg) const;   // body pitch resting on this (rear) stand
+  bool tail_clear(float pitch_deg) const;   // TAIL: the foot can swing down without hitting the floor
   // The same leg mounted mirrored on the other side of the axle (the default front stand).
   StandGeometry mirrored() const;
 };
@@ -194,6 +211,7 @@ class GetUp : public Skill {
   bool face_down_ = false;
   bool front_ = false;   // face down with a front stand: push with it instead of the wheel throw
   bool thrown_ = false;  // the wheel throw ran: the balance loop catches at speed
+  bool stow_ = false;    // tail: the body is nearly upright, the tail goes up
 };
 
 class RestDown : public Skill {
@@ -202,7 +220,8 @@ class RestDown : public Skill {
   Action step(const Obs& o) override;
  private:
   int stage_ = 0;
-  float stage_t_ = 0, ok_t_ = 0, q_touch_ = 0;
+  float stage_t_ = 0, ok_t_ = 0, q_touch_ = 0, touch_ = 0;
+  bool tail_ = false;
 };
 
 class Catch : public Skill {
@@ -210,6 +229,7 @@ class Catch : public Skill {
   void start(const Obs& o) override;
   Action step(const Obs& o) override;
  private:
+  Action tail_step(const Obs& o);
   float ok_t_ = 0;
   bool back_ = true;
   bool front_ = false;  // forward fall caught by the front stand
