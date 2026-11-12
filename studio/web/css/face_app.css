@@ -41,3 +41,16 @@ button, .sh-link { font: inherit; color: inherit; border: 0; margin: 0; cursor: 
 .sh-note[hidden] { display: none; }
 button:focus-visible, .sh-link:focus-visible { outline: 2px solid #FF6A2B; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { #sheet, .sh-b { transition: none; } #lost i { animation: none; } }
+
+#nudge { position: absolute; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%); height: 30px; padding: 0 13px; display: flex; align-items: center;
+  border-radius: 999px; background: rgba(28, 28, 30, .86); color: #C9C6BF; font-size: 13px; white-space: nowrap; pointer-events: none; }
+#nudge[hidden] { display: none; }
+.sh-b:disabled { opacity: .45; }
+.sh-row .sh-b[aria-pressed="true"] { background: rgba(255, 255, 255, .92); color: #111; }
+.sh-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sh-chips:empty { display: none; }
+.sh-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: #9A968D; font-size: 12.5px; white-space: nowrap; }
+.sh-chip.is-on { color: #D8F5E6; background: rgba(61, 214, 140, .16); }
+.sh-chip.is-bad { color: #FFD2CC; background: rgba(255, 69, 58, .18); }
+.sh-steps ol { margin: 6px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.sh-steps a { color: #FF9A6B; }

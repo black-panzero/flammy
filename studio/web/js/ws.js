@@ -4,7 +4,8 @@ import { store } from './store.js';
 
 const qs = new URLSearchParams(location.search);
 // ?ws= wins; otherwise the serving Studio tells us its WebSocket port (/api/config), else 8765.
-export let WS_URL = qs.get('ws') || `ws://${location.hostname || 'localhost'}:8765/ui`;
+const SCHEME = location.protocol === 'https:' ? 'wss' : 'ws';
+export let WS_URL = qs.get('ws') || `${SCHEME}://${location.hostname || 'localhost'}:8765/ui`;
 const FORCE_DEMO = qs.get('demo') === '1';
 const FALLBACK_MS = 3000;
 
@@ -24,7 +25,7 @@ async function resolveUrl() {
   try {
     const ctl = new AbortController(); setTimeout(() => ctl.abort(), 5000);  // generous: under load a short timeout fell back to the default port (another Studio)
     const cfg = await (await fetch('/api/config', { signal: ctl.signal, cache: 'no-store' })).json();
-    if (cfg?.ws_port) WS_URL = `ws://${location.hostname || 'localhost'}:${cfg.ws_port}${cfg.ws_ui || '/ui'}`;
+    if (cfg?.ws_port) WS_URL = `${cfg.ws_scheme || SCHEME}://${location.hostname || 'localhost'}:${cfg.ws_port}${cfg.ws_ui || '/ui'}`;
   } catch { /* plain static server (no Studio): keep the default */ }
 }
 

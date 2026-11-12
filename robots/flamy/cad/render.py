@@ -7,7 +7,7 @@ No GPU / OpenGL needed.
     freecadcmd robots/flamy/cad/build_flamy.py    # first: writes build/parts/*.stl (scratch, ~2 MB)
     python3 robots/flamy/cad/render.py            # all views -> cad/renders/*.png (~40 s per view)
     python3 robots/flamy/cad/render.py front34    # one view
-    python3 robots/flamy/cad/render.py stand_side stand_front34 stand_resting   # posed on the kickstand
+    python3 robots/flamy/cad/render.py stand_side stand_resting stand_servo stand_servo_parked   # parked on the kickstand, close-ups of its servo
 """
 import json
 import os
@@ -133,12 +133,12 @@ def rot_y_back(pts, ang, centre):
     return np.stack([x + centre[0], d[..., 1] + centre[1], z + centre[2]], -1)
 
 
-def stand_pose(alpha_deg):
-    """(q_deg, lean_back_deg) for resting on the deployed stand at alpha_deg from the ground (CAD table)."""
+def stand_pose(parked=True):
+    """(q_deg, lean_back_deg): parked = the leg on its hard stop and the body leaning back on it (the only rest
+    pose of the MG90S parking leg); not parked = leg down on the stop with the body still upright."""
     mp = json.load(open(MP_FILE))
-    tab = mp["stand"]["kinematics"]
-    a = np.array([r["alpha_deg"] for r in tab]); q = np.array([r["q_deg"] for r in tab])
-    return float(np.interp(alpha_deg, a, q)), 90.0 - alpha_deg
+    q = float(np.degrees(mp["joints"]["stand_joint"]["limit_rad"][1]))
+    return q, (float(mp["stand"]["park_lean_deg"]) if parked else 0.0)
 
 
 def load_scene(explode=0.0, pose=None):
@@ -168,8 +168,8 @@ def load_scene(explode=0.0, pose=None):
 
 def render(view, explode=0.0, fname=None):
     pose = None
-    if "rest_alpha" in view:
-        q, back = stand_pose(view["rest_alpha"]); pose = dict(q_deg=q, back_deg=back)
+    if "parked" in view:
+        q, back = stand_pose(view["parked"]); pose = dict(q_deg=q, back_deg=back)
     elif "q_deg" in view:
         pose = dict(q_deg=view["q_deg"], back_deg=view.get("back_deg", 0.0))
     tris, cols, spec = load_scene(explode, pose)
@@ -192,7 +192,14 @@ def render(view, explode=0.0, fname=None):
     vn[nf:] = [0, 0, 1]
 
     az, el, dist, fov = view["az"], view["el"], view["dist"], view.get("fov", 24.0)
-    tgt = np.array(view.get("target", [ctr[0], ctr[1], ctr[2] - 5]))
+    tgt = view.get("target", [ctr[0], ctr[1], ctr[2] - 5])
+    if isinstance(tgt, str) and tgt == "stand":         # close-up of the kickstand: aim at the servo axis
+        mp_ = json.load(open(MP_FILE))
+        tgt = np.array(mp_["joints"]["stand_joint"]["xyz_m"]) * 1000.0
+        if pose and pose.get("back_deg"):
+            tgt = rot_y_back(tgt[None], np.radians(pose["back_deg"]), np.zeros(3))[0]
+        tgt = tgt + np.array([0.0, 0.0, -8.0 if pose else 12.0])
+    tgt = np.array(tgt, float)
     eye = tgt + dist * np.array([np.cos(np.radians(el)) * np.cos(np.radians(az)),
                                  np.cos(np.radians(el)) * np.sin(np.radians(az)), np.sin(np.radians(el))])
     R, e = look_at(eye, tgt)
@@ -298,11 +305,16 @@ VIEWS = {
     "top": dict(name="top", az=-25, el=58, dist=1050),
     "rear34": dict(name="rear34", az=215, el=18, dist=1080),
     "exploded": dict(name="exploded", az=35, el=12, dist=1650, explode=1.0),
-    # kickstand: resting on the deployed stand (alpha = body axis to ground), and the get-up end pose
-    "stand_side": dict(name="stand_side", az=90, el=4, dist=1250, rest_alpha=45.0),
-    "stand_front34": dict(name="stand_front34", az=40, el=16, dist=1250, rest_alpha=45.0),
-    "stand_resting": dict(name="stand_resting", az=225, el=20, dist=1250, rest_alpha=20.0),
-    "stand_getup": dict(name="stand_getup", az=120, el=10, dist=1250, rest_alpha=84.0),
+    # kickstand (MG90S parking leg): parked on it, the leg down with the body still upright, and close-ups of the
+    # servo, bracket, stop bar and leg (stowed and parked)
+    "stand_side": dict(name="stand_side", az=90, el=4, dist=1250, parked=True),
+    "stand_front34": dict(name="stand_front34", az=40, el=16, dist=1250, parked=True),
+    "stand_resting": dict(name="stand_resting", az=225, el=20, dist=1250, parked=True),
+    "stand_down_upright": dict(name="stand_down_upright", az=90, el=4, dist=1250, parked=False),
+    "stand_servo": dict(name="stand_servo", az=215, el=14, dist=420, fov=22.0, target="stand"),
+    "stand_servo_side": dict(name="stand_servo_side", az=90, el=2, dist=420, fov=22.0, target="stand"),
+    "stand_servo_parked": dict(name="stand_servo_parked", az=215, el=10, dist=420, fov=22.0, target="stand", parked=True),
+    "stand_servo_parked_side": dict(name="stand_servo_parked_side", az=90, el=2, dist=420, fov=22.0, target="stand", parked=True),
     # the phone case close up (target in the axle frame, mm)
     "head_front34": dict(name="head_front34", az=28, el=12, dist=560, target=[20.0, 0.0, 250.0]),
     "head_rear34": dict(name="head_rear34", az=208, el=16, dist=560, target=[10.0, 0.0, 245.0]),

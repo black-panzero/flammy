@@ -1,0 +1,30 @@
+# Flamy skill package (docs/FLAMY_SKILLS_PLAN.md §3.4), written by training/skillpack.py
+id: 3
+name: rest_down
+title: Rest down
+kind: gains
+version: 0
+obs: []
+act: []
+rate_hz: 200
+requires: [stand]
+status: candidate
+timeout_s: 9.0
+trained: {job_id: t12-20261113-rest_down, algo: cma-es, steps: 224, episodes: 224, iters: 8, pop: 6, wall_s: 87.9,
+  seed: 0, date: '2026-11-13'}
+baseline:
+  algo: hand-written built-in (skill_runtime)
+  values: {REST_LEAN_DEG: 4.0, REST_LEAN_S: 0.6}
+  eval:
+    rest_down@flat: {n: 50, success_pct: 100.0, alpha: 77.0, alpha_meas: 76.886, drift_m: 0.0796, peak_servo_nm: 0.092,
+      phone_clear_mm: 278.266, reward: 85.8569, t_rest_s: 3.0818, phone_clear_min_mm: 275.7, peak_servo_max_nm: 0.121}
+    rest_down@rough: {n: 50, success_pct: 92.0, alpha: 77.0, alpha_meas: 70.374, drift_m: 0.0872, peak_servo_nm: 0.0923,
+      phone_clear_mm: 261.468, reward: 61.674, t_rest_s: 3.8202, phone_clear_min_mm: 77.3, peak_servo_max_nm: 0.14}
+verdict: {candidate_success: 95.0, baseline_success: 96.0, candidate_reward: 71.864, baseline_reward: 73.765, worst_scenario_delta_pct: -2.0,
+  beats_or_matches: false, beats: false}
+runtime_ready: true
+eval:
+  rest_down@flat: {n: 50, success_pct: 100.0, alpha: 77.0, alpha_meas: 76.886, drift_m: 0.0574, peak_servo_nm: 0.0916,
+    phone_clear_mm: 278.458, reward: 87.0583, t_rest_s: 2.8929, phone_clear_min_mm: 278.3, peak_servo_max_nm: 0.099}
+  rest_down@rough: {n: 50, success_pct: 90.0, alpha: 77.0, alpha_meas: 68.828, drift_m: 0.0724, peak_servo_nm: 0.0919,
+    phone_clear_mm: 257.672, reward: 56.67, t_rest_s: 3.8813, phone_clear_min_mm: 73.4, peak_servo_max_nm: 0.111}

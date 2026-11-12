@@ -11,6 +11,10 @@ drive:
   max_speed_m_s: 0.35           # no-load wheel speed is 0.85 m/s on 2S; the rest is balance headroom (sim: 0.4 m/s holds)
   max_turn_rad_s: 2.5
 capabilities: [drive, balance, imu, battery, phone_brain, camera_via_phone, speech_via_phone, face_display]
+limits:                         # what the MG90S kickstand cannot do (every servo on this robot is an MG90S)
+  self_righting: false          # no get-up from its back (the leg cannot lift the body; armed there it tries 3 times and logs "help me up"); face down the wheel throw rarely works in the sim
+  fall_catch: false             # the leg does not catch a fall: a backward fall lands on the rear guard and the stowed foot pad
+  park: stand                   # disarm = leg down, lean back 9 deg onto it; arm = the wheels stand it up from there
 
 physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy.py)
   wheel_diameter: 66
@@ -26,22 +30,22 @@ physical:                       # mm / g, from CAD (robots/flamy/cad/build_flamy
   phone_case_outer: [17.3, 84.6, 155.4]   # phone holder: rover-style cradle + snap-in top cap (depth, width, height mm); bayonet: portrait / landscape
   axle_height: 33                # = wheel radius
   ground_clearance: 19
-  stand_pivot: [-33, 40]         # x, z from the axle: servo axis of the rear kickstand
-  stand_leg_length: 121          # pivot -> foot pad centre
-  stand_max_deg: 135             # joint range 0 (stowed) .. max
-  stand_rest_min_deg: 12.3        # body-to-ground angle lying on the stowed leg
+  stand_pivot: [-52, 30]         # x, z from the axle: servo axis of the rear kickstand
+  stand_leg_length: 49          # pivot -> foot pad centre
+  stand_max_deg: 166             # joint range 0 (stowed) .. max (on the hard stop = parked)
+  stand_park_deg: 9              # body lean back when parked on the leg (the only rest pose)
   bumper_forward_rest_deg: 41.0  # forward lean at which the bumper nose + tires rest
 
 mass_properties:                # SI, generated from CAD by robots/flamy/cad/export_models.py
   source: robots/flamy_dc/cad/mass_properties.json
-  total_mass_kg: 0.9801
-  com_from_axle_m: [0.0004, -0.0002, 0.0996]
-  base_link:   {mass_kg: 0.8786, com_m: [0.0021, -0.0003, 0.1078], ixx: 8.7043e-03, iyy: 8.0972e-03, izz: 1.6338e-03}
+  total_mass_kg: 0.9486
+  com_from_axle_m: [-0.0000, -0.0002, 0.1027]
+  base_link:   {mass_kg: 0.8614, com_m: [0.0010, -0.0002, 0.1120], ixx: 8.4677e-03, iyy: 7.9341e-03, izz: 1.7482e-03}
   wheel:       {mass_kg: 0.0360, iyy_with_rotor: 1.8600e-04, ixx: 9.4783e-05}
-  stand:       {mass_kg: 0.0295, com_m: [-0.0160, 0.0028, 0.0580], iyy: 6.9570e-05, pivot_m: [-0.0330, 0.0000, 0.0400]}
-  stand_rest_map_deg: [[1, 0.0], [2, 0.0], [5, 0.0], [10, 0.0], [15, 3.68], [20, 10.68], [30, 24.87], [40, 39.23], [45, 46.45], [50, 53.67], [60, 68.07], [70, 82.32], [80, 96.29], [85, 103.13]]   # [alpha, q]: stand angle for a rest angle
-  pitch_inertia_about_axle_kg_m2: 1.8309e-02
-  equivalent_pendulum_length_m: 0.1933
+  stand:       {mass_kg: 0.0152, com_m: [-0.0061, -0.0003, 0.0314], iyy: 4.8155e-06, pivot_m: [-0.0520, 0.0000, 0.0300]}
+  stand_park:  {lean_deg: 9.00, foot_behind_axle_mm: 51, foot_force_n: 2.9, servo_holding_torque_nm: 0.000, stop_torque_nm: 0.015, tip_forward_margin_deg: 9.0, tip_back_margin_deg: 13.2}   # static, from the CAD (cad/mass_properties.json stand.parking)
+  pitch_inertia_about_axle_kg_m2: 1.8748e-02
+  equivalent_pendulum_length_m: 0.1943
   measured: null                # fill in from the knife-edge test (docs/ASSEMBLY.md)
 
 components:                     # mass in grams, used for inertia
@@ -62,18 +66,21 @@ components:                     # mass in grams, used for inertia
                 stall_torque_nm: 0.216, pan_deg: [-90, 90], tilt_deg: [-30, 60], tilt_static_load_nm: 0.062,
                 pins: {esp32: {pan: 14, tilt: 4}, esp32s3: {pan: 16, tilt: 17}},
                 note: "commanded by params neck_pan_deg / neck_tilt_deg / neck_speed_dps (Tune page, phone); head goes straight when the robot is down. Jointed and servo-driven in the sim"}
-  stand_servo: {type: "DS3218MG 20 kg.cm metal-gear servo, 180 deg (PWM 500-2500 us)", mass: 60, supply_v: 6.0,
-                stall_torque_nm: 1.96, no_load_speed_dps: 400, horn_offset_deg: 20,
+  stand_servo: {type: "MG90S metal-gear micro servo, 180 deg (PWM 500-2500 us), the same servo as the neck", mass: 13.4, supply_v: 6.0,
+                stall_torque_nm: 0.216, no_load_speed_dps: 600, horn_offset_deg: 7,   # servo angle = stand q + 7 (travel 166 deg, mid-range)
+                parked_holding_torque_nm: 0.0, parked_stop_torque_nm: 0.014, continuous_limit_nm: 0.072,
                 pins: {esp32: {pwm: 13, fb_adc: 35}, esp32s3: {pwm: 14, fb_adc: 2}},
-                note: "rear kickstand, 120 mm leg, servo hangs under the electronics deck; get-up and gentle backward falls pass in the sim (docs/BRINGUP.md)"}
-  servo_regulator: {type: "6.0 V >= 4 A step-down (XL4015 module / Pololu D24V50F6)", mass: 12, note: "stand + neck servos; drops out below ~6.6 V battery"}
-  stand_leg:   {type: "PETG leg, 120 mm (2 arms + brace + foot bar) + TPU 85A foot pad + 25T Al horn", mass: 30}
+                note: "rear kickstand = a parking leg. The servo only swings the 49 mm leg between stowed and down on the bracket's hard stop; parked (9 deg lean back) the floor pushes the leg into that stop and the servo holds about 0.002 N m in the sim. It cannot lift the body or catch a fall: the wheels lean the body onto the leg and stand it up again, and after a fall onto its back the robot has to be picked up (docs/BRINGUP.md)"}
+  servo_regulator: {type: "6.0 V >= 3 A step-down (LM2596 / MP1584 / XL4015 module)", mass: 12, note: "the three MG90S servos (stand + neck pan + neck tilt), 3 x 0.7 A stall = 2.1 A; drops out below ~6.6 V battery"}
+  stand_leg:   {type: "PETG leg, 49 mm (2 arms + brace + foot bar) + TPU 85A foot pad, on the MG90S single-arm horn; M3 x 14 idler screw + printed C-clip spacer", mass: 15}
+  stand_bracket: {type: "PETG servo bracket: tab cheek + idler cheek + stop bar (parked) + stow rest fingers; hangs under the electronics deck (2 x M3 + nuts)", mass: 22}
+  rear_guard:  {type: "PETG arms + bar with a TPU 95A sleeve, behind and 50 mm above the top deck, under the two rear standoff screws", mass: 20, note: "softens a backward fall; a hard one still rolls over it onto the back of the phone holder"}
   bumper:      {type: "PETG struts + bar, TPU 95A nose sleeve", mass: 42}
   wheels:      {type: "65 mm TT wheel (rubber tyre on a plastic rim, double-D hub)", mass: 36}
 
 param_defaults: params/flamy_dc_defaults.json   # this robot's defaults on top of the shared FWP1 table (also built into its firmware)
 
-joints: [stand_joint]           # relayed as JOINTS (<= 20 Hz); 0 = stowed, + = leg swings back/down (rad)
+joints: [stand_joint]           # relayed as JOINTS (<= 20 Hz); 0 = stowed, + = leg swings back/down, max = down on the hard stop (rad)
 
 firmware:                       # signals of the DC build (no STEP/DIR): two PWM inputs per motor + one enable
   boards:
@@ -81,7 +88,7 @@ firmware:                       # signals of the DC build (no STEP/DIR): two PWM
     esp32s3:  {pio_env: flamy_dc_esp32s3,  i2c_sda: 8,  i2c_scl: 9,  l_in1: 4,  l_in2: 5,  r_in1: 6,  r_in2: 7,  en: 15, vbat_adc: 1,  led: 48, stand: 14, neck_pan: 16, neck_tilt: 17, enc_la: 10, enc_lb: 11, enc_ra: 12, enc_rb: 13, note: "enc_* unused unless built with encoders"}
   vbat_divider: {r_top_k: 30, r_bottom_k: 10}   # ratio 4.0, 8.4 V -> 2.1 V
   control_hz: 200
-  build_flags: {FLAMY_MOTOR_DC: 1, FLAMY_ROBOT_DC: 1}   # profile: no encoders, 853 mm/s at full duty, TT defaults, 81 mm stand leg, no Flamy 2 skill packages
+  build_flags: {FLAMY_MOTOR_DC: 1, FLAMY_ROBOT_DC: 1}   # profile: no encoders, 853 mm/s at full duty, TT defaults, 49 mm MG90S parking leg (STAND_TAIL), no Flamy 2 skill packages
 
 sim:                            # robot package files (paths relative to robots/flamy_dc/)
   file: sim/flamy_dc_sim.py
@@ -101,6 +108,7 @@ workspace:
     - {id: imu,       title: Calibrate the IMU (robot still), action: mode.calibrate_imu}
     - {id: wheels,    title: Wheels test on a stand,        action: mode.wheels_test}
     - {id: balance,   title: First balance (hand ready),    doc: docs/BRINGUP.md}
+    - {id: park,      title: Park on the kickstand and stand up again, doc: docs/BRINGUP.md}
     - {id: phone,     title: Clamp the phone and pair,      doc: docs/BRINGUP.md}
   firmware: {project: firmware, envs: [flamy_dc_esp32s3, flamy_dc_esp32dev], default_env: flamy_dc_esp32s3, monitor_baud: 115200}
   training: {module: training/jobs.py}
@@ -113,7 +121,7 @@ workspace:
       - {title: Filters,    params: [comp_alpha]}
       - {title: DC motors,  params: [kp_motor_dc, deadband_dc, invert_left, invert_right]}
       - {title: Hardware,   params: [wheel_diameter_mm, track_mm, vbat_scale, vbat_low_mv, telem_hz]}
-      - {title: Kickstand,  params: [stand_rest_deg, stand_auto, getup_enable, stand_speed_dps, getup_max_tries, stand_trim_deg]}
+      - {title: Kickstand,  params: [stand_auto, getup_enable, stand_speed_dps, getup_max_tries, stand_trim_deg]}   # no stand_rest_deg: the parking leg has one lean
       - {title: Neck,       params: [neck_pan_deg, neck_tilt_deg, neck_speed_dps]}
   missions: {skills: [go_to, check_place, come_here, follow, turn_around, patrol]}
   sim: {scenarios: [flat_floor], terrains: []}

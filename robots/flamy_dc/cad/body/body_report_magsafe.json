@@ -20,41 +20,63 @@
   "hub_to_collar_gap_mm": 0.4
  },
  "mass_g": {
-  "total": 1107.2,
-  "body": 969.2,
-  "printed": 526.7
+  "total": 1044.6,
+  "body": 906.6,
+  "printed": 529.2
  },
  "com_body_mm": [
-  3.4,
-  1.4,
-  88.3
+  5.3,
+  0.5,
+  91.8
  ],
  "com_total_mm": [
-  2.9,
-  1.2,
-  77.3
+  4.6,
+  0.4,
+  79.7
  ],
- "pendulum_length_mm": 88.4,
- "battery_x_mm": -4.3,
+ "pendulum_length_mm": 91.9,
+ "battery_x_mm": -3.0,
  "battery_trim_range_mm": 7.9,
- "max_static_lean_deg": 10.8,
+ "max_static_lean_deg": 11.1,
  "tail": {
+  "servo": "MG90S",
   "pivot_xz_mm": [
-   -29.0,
+   -33.0,
    18.0
   ],
   "axis": "y (parallel to the wheel axle), + = the leg swings back and down",
-  "leg_mm": 94.98,
-  "phi0_rad": 0.10019,
+  "leg_mm": 57.04,
+  "phi0_rad": 0.09658,
   "foot_r_mm": 5.1,
-  "travel_deg": 135.0,
-  "rest_deg_from_ground": 60.0,
-  "q_rest_deg": 83.2,
-  "q_touch_upright_deg": 125.7,
-  "lift_torque_flat_nm": 0.84,
-  "servo_stall_nm_6v": 1.96,
+  "q_down_deg": 168.47,
+  "q_stop_deg": 171.47,
+  "park_pitch_deg": -10.0,
+  "foot_down_xz_mm": [
+   -38.96,
+   -38.72
+  ],
+  "foot_clearance_upright_mm": 6.2,
+  "stowed_top_mm": 79.9,
+  "floor_slot_end_x_mm": -29.99,
+  "park": {
+   "force_on_foot_n": 3.02,
+   "lever_arm_mm": 3.98,
+   "holding_torque_nm": 0.012,
+   "share_of_stall_5v": 0.067
+  },
+  "on_the_stop": {
+   "pitch_deg": -10.58,
+   "force_on_foot_n": 3.67,
+   "lever_arm_mm": 7.52,
+   "torque_taken_by_the_stop_nm": 0.0276,
+   "force_on_the_stop_n": 0.68
+  },
+  "swing_torque_nm": 0.0021,
+  "lift_torque_flat_nm": 0.818,
+  "servo_stall_nm_5v": 0.18,
+  "servo_stall_nm_6v": 0.216,
   "wheel_stall_torque_nm": 0.157,
-  "note": "lifting the body from flat takes lift_torque_flat_nm about the axle: 5 x what two TT motors give, so the tail servo does it"
+  "note": "parking only: lifting the body from flat takes lift_torque_flat_nm about the axle, 5 x the servo's stall torque, so the tail cannot stand the robot up. Stowed or fully down; the wheels lean the body onto it and stand it up again."
  },
  "tilt_servo": {
   "moving_mass_g": 230.6,
@@ -69,7 +91,6 @@
    "driver": "drv8833",
    "imu": "gy521",
    "buck": "lm2596",
-   "servo_reg": "lm2596",
    "bms": "hx2s"
   },
   "size_mm": {
@@ -86,10 +107,6 @@
     16.0
    ],
    "buck": [
-    43.2,
-    21.0
-   ],
-   "servo_reg": [
     43.2,
     21.0
    ],
@@ -114,17 +131,19 @@
    212.5
   ],
   "tail_pivot_mm": [
-   -29.0,
+   -33.0,
    0.0,
    18.0
   ],
   "tail_foot_mm": [
    -38.5,
    0.0,
-   112.5
+   74.77
   ],
   "tail_foot_r_mm": 5.1,
-  "tail_max_deg": 135.0,
+  "tail_max_deg": 171.47,
+  "tail_down_deg": 168.47,
+  "tail_park_pitch_deg": -10.0,
   "tail_w_mm": 8.0,
   "track_mm": 149.0,
   "wheel_r_mm": 50.0,
@@ -171,9 +190,9 @@
   },
   {
    "name": "shell_rear",
-   "mass_g": 109.8,
+   "mass_g": 112.3,
    "material": "PETG",
-   "note": "rear half; 4 screw wells, tail servo ribs and leg slot, switch, USB and charge openings"
+   "note": "rear half; 4 screw wells, two bosses for the tail servo mount, leg slot with its stop, switch, USB and charge openings"
   },
   {
    "name": "visor",
@@ -183,7 +202,7 @@
   },
   {
    "name": "shelf_low",
-   "mass_g": 14.9,
+   "mass_g": 15.8,
    "material": "PETG",
    "note": "slides into the rails above the battery: IMU on the axle line, 5 V buck; boards clip into cradles"
   },
@@ -201,7 +220,7 @@
   },
   {
    "name": "shelf_high",
-   "mass_g": 25.8,
+   "mass_g": 25.3,
    "material": "PETG",
    "note": "slides into the rails above the motors: ESP32 (pins up) and motor driver; boards clip into cradles"
   },
@@ -216,12 +235,6 @@
    "mass_g": 5.7,
    "material": "bought",
    "note": "drv8833 motor driver + 100 uF, 18.5 x 16 mm"
-  },
-  {
-   "name": "buck_6v",
-   "mass_g": 12.5,
-   "material": "bought",
-   "note": "lm2596 set to 6.0 V for the tail servo only, 43.2 x 21 mm"
   },
   {
    "name": "power_switch",
@@ -267,27 +280,33 @@
   },
   {
    "name": "tail_servo",
-   "mass_g": 60.0,
+   "mass_g": 12.6,
    "material": "bought",
-   "note": "DS3218MG-class standard servo (20 kg.cm), 4 screws into two ribs of the rear half; axis parallel to the wheel axle"
+   "note": "MG90S, axis parallel to the wheel axle; 2 tab screws into the tail_mount, 5 V rail with the two neck servos"
   },
   {
    "name": "tail_servo_spline",
-   "mass_g": 0.5,
+   "mass_g": 0.8,
    "material": "bought",
    "note": ""
   },
   {
+   "name": "tail_mount",
+   "mass_g": 2.7,
+   "material": "PETG",
+   "note": "C-shaped mount: the MG90S tabs screw to its arms (2 x M2 x 8), its ears screw to two bosses of the rear half (2 x M2 x 10, from the front)"
+  },
+  {
    "name": "tail_horn",
-   "mass_g": 6.0,
+   "mass_g": 0.5,
    "material": "bought",
-   "note": "25T aluminium servo horn (disc), 4 x M2 into the leg hub"
+   "note": "single-arm horn from the MG90S bag, in the leg's recess; centre screw from the other side of the leg"
   },
   {
    "name": "tail_leg",
-   "mass_g": 9.8,
+   "mass_g": 5.9,
    "material": "PETG",
-   "note": "tail: hub on the servo horn, crank arm, 8 x 8 mm leg that lies flush in the back slot; print solid, on its side"
+   "note": "parking leg: plate with a recess for the servo horn, 8 x 7 mm bar that lies flush in the back slot; print solid, on its side, recess up"
   },
   {
    "name": "tail_foot",
@@ -363,13 +382,13 @@
   },
   {
    "name": "neck_turret",
-   "mass_g": 25.6,
+   "mass_g": 25.7,
    "material": "PETG",
    "note": "round drum on the pan servo horn: hides the servo and the mast foot, rides just above the roof; print top down"
   },
   {
    "name": "neck_stalk",
-   "mass_g": 17.0,
+   "mass_g": 17.9,
    "material": "PETG",
    "note": "smooth sleeve over the mast; slides on from below before the mast is screwed to the turntable"
   },

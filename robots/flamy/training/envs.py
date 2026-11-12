@@ -20,10 +20,10 @@ speed 300-420 deg/s.
 Tasks (`TASKS`, each `run_episode(task, seed, policy)` -> metrics dict with `success` and `reward`):
   balance_push   balance 1.5 s, shove +-2..5 N for 0.2 s, recover 3 s
   balance_track  balance 1 s, drive 0.3 m/s for 4 s (DRIVE frames), stop 2.5 s
-  get_up_rest    resting on the stand at alpha 2.5-60 deg -> ARM -> GETTING_UP -> BALANCING
+  get_up_rest    parked on the leg (Flamy 2: 13 deg lean back) -> ARM -> GETTING_UP (wheels) -> BALANCING
   get_up_nose    face-down on the nose bumper (~47 deg) -> ARM -> wheel throw -> BALANCING
   get_up_guard   violent forward fall on nose + phone guard (~79 deg): NOT recoverable, must end FALLEN
-  rest_down      balancing -> DISARM -> LOWERING -> RESTING at stand_rest_deg 10-60
+  rest_down      balancing -> DISARM -> LOWERING -> RESTING parked on the leg
   catch          balancing, shoved backward 15-30 N -> fall -> catch -> RESTING
   turn_left / turn_right   SKILL turn by 30-180 deg in place while balancing
   drive_straight SKILL drive 0.3-0.8 m holding the heading
@@ -202,7 +202,7 @@ def terrain_scene(kind: str, seed: int = 0, max_cells: int = 4096) -> dict:
 
 
 # =========================================================================================== env
-DR_EXTRA = dict(servo_torque=(0.85, 1.05), servo_speed_dps=(300.0, 420.0))
+DR_EXTRA = dict(servo_torque=(0.80, 1.0), servo_speed_dps=(480.0, 660.0))   # MG90S: 0.8 = on a 5 V rail; 0.09-0.125 s/60 deg
 
 
 class FlamyEnv:
@@ -502,13 +502,26 @@ def _getup_common(env: FlamyEnv, r, timeout=14.0) -> dict:
     ok = (s.fsm == S_BALANCING and abs(_pitch(env)) < 6.0 and s.stand_deg() < 10.0 and t_up is not None)
     drift = float(np.linalg.norm(_xy(env) - x0))
     t_up_v = t_up if t_up is not None else timeout
-    reward = (100.0 if ok else 0.0) - 6.0 * t_up_v - 3.0 * max(0.0, env.peak_servo - 1.6) - 20.0 * drift \
+    reward = (100.0 if ok else 0.0) - 6.0 * t_up_v - 3.0 * max(0.0, env.peak_servo - SERVO_SOFT_NM) - 20.0 * drift \
         - (50.0 if env.min_phone <= 0 else 0.0) + env._ret
     return dict(success=ok and env.min_phone > 0, reward=reward, t_up_s=round(t_up_v, 3), tries=int(tries_seen),
                 drift_m=round(drift, 3), final_state=P.STATES[s.fsm] if s.fsm < len(P.STATES) else s.fsm)
 
 
+def _parking(env: FlamyEnv) -> bool:
+    """The stand is a parking leg (skill runtime kind TAIL, Flamy's MG90S stand): one rest pose, no push, no catch."""
+    return env.sim.geom.kind == SR.TAIL
+
+
+SERVO_SOFT_NM = 0.15   # reward: stand servo torque above this costs (MG90S stall is 0.216 N m at 6 V)
+
+
 def task_get_up_rest(env: FlamyEnv, r) -> dict:
+    if _parking(env):                                     # parked on the leg: the wheels stand the body up
+        env.sim.place_resting()
+        out = _getup_common(env, r)
+        out["alpha0"] = round(90.0 + env.sim.geom.park_pitch_deg(), 1)
+        return out
     alpha = float(r.uniform(2.5, 60.0))
     rest = SR.rest_pitch_deg(max(alpha, 1.0))
     q = env.sim.geom.q_touch_deg(rest) if alpha > 3.0 else 0.0
@@ -546,14 +559,17 @@ def _rest_ok(env, alpha, tol=6.0):
     c = env.contacts()
     # on the foot, never the nose / guard / phone; the chassis' rear-bottom edge brushing the floor near
     # alpha 31-34 deg (a CAD fact, see docs/SKILLS.md) still counts as resting
-    ok_set = {"left_tire", "right_tire", "stand_foot", "stand_arm_l2", "stand_arm_r2", "col_chassis", "col_servo"}
+    ok_set = {"left_tire", "right_tire", "stand_foot", "stand_arm_l", "stand_arm_r", "stand_arm_l2", "stand_arm_r2",
+              "col_chassis", "col_servo", "col_stand_bracket"}
     clean = c <= ok_set and "stand_foot" in c
     return s.fsm == S_RESTING and abs(a_meas - alpha) < tol and clean, a_meas, c
 
 
 def task_rest_down(env: FlamyEnv, r) -> dict:
     alpha = float(r.uniform(10.0, 60.0))
-    env.sim.set_param("stand_rest_deg", alpha)
+    env.sim.set_param("stand_rest_deg", alpha)             # a parking leg ignores it: it has one lean
+    if _parking(env):
+        alpha = 90.0 + env.sim.geom.park_pitch_deg()
     if not env.balance_start():
         return dict(success=False, reward=-100.0, note="never balanced")
     env.run_until(lambda: False, 1.0)
@@ -570,16 +586,18 @@ def task_rest_down(env: FlamyEnv, r) -> dict:
         return env.sim.fsm in (S_FALLEN, S_IDLE) or (t_rest is not None and env.sim.time - t0 > t_rest + 0.8)
 
     env.run_until(cond, 12.0)
-    ok, a_meas, c = _rest_ok(env, alpha)
+    ok, a_meas, c = _rest_ok(env, alpha, tol=2.5 if _parking(env) else 6.0)
     drift = float(np.linalg.norm(_xy(env) - x0))
     t_v = t_rest if t_rest is not None else 12.0
-    reward = (100.0 if ok else 0.0) - 4.0 * t_v - 2.0 * abs(a_meas - alpha) - 3.0 * max(0.0, env.peak_servo - 1.6) \
+    reward = (100.0 if ok else 0.0) - 4.0 * t_v - 2.0 * abs(a_meas - alpha) - 3.0 * max(0.0, env.peak_servo - SERVO_SOFT_NM) \
         - 20.0 * drift - (50.0 if env.min_phone <= 0 else 0.0)
     return dict(success=ok and env.min_phone > 0, reward=reward, alpha=round(alpha, 1), alpha_meas=round(a_meas, 1),
                 t_rest_s=round(t_v, 3), drift_m=round(drift, 3), contacts=sorted(c))
 
 
 def task_catch(env: FlamyEnv, r) -> dict:
+    if _parking(env):
+        return dict(success=False, reward=-100.0, note="not available: a parking leg cannot catch a fall")
     alpha = float(r.uniform(20.0, 60.0))
     env.sim.set_param("stand_rest_deg", alpha)
     if not env.balance_start():

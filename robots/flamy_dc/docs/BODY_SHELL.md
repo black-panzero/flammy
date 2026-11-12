@@ -51,7 +51,7 @@ Two halves that meet on the plane through the wheel axis (front half, rear half)
   an M3 x 25 through-bolt.
 - **Battery at the bottom**: the bay is 79 x 77.6 x 30 mm on the floor between the motors. A drop-in cradle holds
   the holder between two sprung fences. `FLAMY_BATTERY` builds the cradle for 2 x 18650 (default) or 2 x 21700. Three
-  cells no longer fit since the tail servo went in (and 12.6 V is above the DRV8833 limit). The cradle pocket is also the trim weight: the script moves the battery fore and aft to put the centre
+  cells do not fit: the parking leg stands behind the cradle when it is down (and 12.6 V is above the DRV8833 limit). The cradle pocket is also the trim weight: the script moves the battery fore and aft to put the centre
   of mass over the axle.
 - **Shelves**: two flat plates slide into rails and are trapped when the body closes. The low shelf (just above the
   battery) carries the IMU on the axle line and the 5 V converter. The high shelf (above the motor cans) carries
@@ -64,20 +64,36 @@ Two halves that meet on the plane through the wheel axis (front half, rear half)
   foot, and the mast screws to it from below. A stalk sleeve and a hood hide the mast and the tilt servo. From
   outside the neck is three plain turned shapes: drum, stalk, hood. Each prints without supports except small
   bridges in the hood.
-- **Tail**: a 99 mm leg in a centre slot on the back, on a standard-size servo (DS3218MG class, 20 kg.cm) whose
-  axis is parallel to the wheel axle, 29 mm behind and 14 mm above it. Stowed, the leg lies flush in a channel up
-  the back and its tip stands 21 mm above the roof behind the neck. It swings back and down up to 135 deg.
-  - Why a standard servo: lifting the body from flat takes 0.95 N m about the axle. Two TT motors give 0.19 N m
-    at full battery, whatever the wheel size, so the wheels cannot stand the robot up and the tail has to.
-  - Why it stands above the roof: flat on its back, the foot must touch the floor further from the axle than the
-    centre of mass (97 mm), or the body see-saws on the foot. A leg that fits inside the 125 mm body only reaches
-    86 mm, and in the simulator it failed exactly that way. This one reaches about 110 mm.
-  - The wheels (100 mm) are already larger than the body is deep (84 mm), so they touch the floor when the robot
-    lies on its back; they help only in the last few degrees.
+- **Tail (parking leg)**: a 57 mm leg in a centre slot on the back, on an MG90S micro servo whose axis is parallel
+  to the wheel axle, 33 mm behind and 18 mm above it. Every servo on the robot is now an MG90S. Stowed, the leg
+  lies flush in a channel up the back (its top is 80 mm above the axle, 15 mm below the roof). It has two
+  positions only: stowed, or swung back and all the way down (168.5 deg).
+  - What changed and what it costs: the tail used to be a standard-size servo (DS3218MG, 1.96 N m) that pushed
+    the body up from lying on its back. Lifting the body from flat takes 0.95 N m about the axle. An MG90S stalls
+    at 0.18 N m on 5 V (0.216 at 6 V) and the two TT motors give 0.16 N m, so nothing on the robot can stand it
+    up from its back any more. A fallen robot has to be picked up by hand. The tail now only props the parked
+    robot.
+  - Parked load goes into the body, not the servo: with the leg down the robot leans back 10 deg and the foot
+    stands 4 mm in front of the point under the servo axis. The floor pushes up on the foot with 3.4 N, so the
+    servo holds 3.4 N x 4 mm = 0.013 N m (7 % of stall). That small torque turns the leg further down, towards
+    a hard stop 3 deg on: the end of the slot in the body floor, with a printed collar round it. If the servo is
+    unpowered or gives way the leg settles on the stop (body at 10.6 deg, 0.03 N m taken by the stop as 0.8 N).
+    A fall backwards over the lowered leg also loads the stop, not the gears.
+  - The wheels do the tipping: to park, the leg swings down in the air while the robot balances (the foot
+    clears the floor by 6 mm upright), then the balance loop leans the body back until the foot touches. To
+    leave, the wheels drive back under the body, and the leg stows once it is within 3 deg of upright. The servo
+    only ever moves the leg's own weight (0.002 N m).
+  - Mount: the servo's tab screws lie along its shaft, across the body, where no screwdriver reaches inside
+    the half shell. So the servo is screwed to a small printed C-shaped mount on the bench (2 x M2 x 8
+    self-tapping through its tabs), and the mount is screwed to two bosses of the rear half from the front
+    (2 x M2 x 10). The case sits between the mount's arms. The leg has a recess for the servo's single-arm horn
+    and takes the horn screw from the other side.
+  - The wheels (100 mm) are larger than the body is deep (84 mm), so they touch the floor when the robot lies on
+    its back, but they cannot turn it upright.
 
-Weight 1.14 kg with the locked holder (1.08 kg MagSafe), centre of mass 97 mm above the axle and 4.4 mm forward of
-it: the battery cannot move further back because the tail sweeps behind its cradle. Largest lean the motors can
-hold statically: about 9 deg.
+Weight 1.10 kg with the locked holder (1.04 kg MagSafe), centre of mass 100 mm above the axle and 6.3 mm forward of
+it (92 mm and 5.3 mm MagSafe): the battery cannot move further back because the lowered leg stands behind its
+cradle. Largest lean the motors can hold statically: about 9.5 deg.
 
 ## 3. The wheel (priority: tight on the shaft)
 
@@ -103,14 +119,14 @@ unsupported area per part; on the shells it is nut slots, the 1.2 mm tongue ledg
 
 | File | Material | Mass | Bed size (mm) |
 |---|---|---|---|
-| shell_front | PETG | 112 g | 125 x 124 x 42 |
-| shell_rear | PETG | 117 g | 125 x 124 x 44 |
+| shell_front | PETG | 114 g | 125 x 124 x 42 |
+| shell_rear | PETG | 112 g | 125 x 124 x 44 |
 | wheel (print 2) | PETG | 47 g | 95 x 95 x 24 |
 | tyre (print 2) | TPU | 22 g | 100 x 100 x 17 |
-| shelf_high / shelf_low | PETG | 25 g / 17 g | 78 x 118 / 78 x 77 |
-| battery_cradle | PETG | 13 g | 79 x 60 x 23 |
+| shelf_high / shelf_low | PETG | 25 g / 16 g | 78 x 118 / 78 x 77 |
+| battery_cradle | PETG | 12 g | 79 x 60 x 23 |
 | neck_turret / neck_stalk / neck_hood / neck_mast | PETG | see `body_report_lock.json` | |
-| visor, cap (2), tail_leg, tail_foot (TPU), shaft_fit_gauge | | under 10 g each | |
+| visor, cap (2), tail_leg, tail_mount, tail_foot (TPU), shaft_fit_gauge | | under 10 g each | |
 | mag_back, mag_face, mag_ledge (option B) | PETG | 15 g, 13 g, 2 g | 68 x 68 x 4 and smaller |
 
 Masses are volume x density x a fill factor, so treat them as estimates.
@@ -163,31 +179,31 @@ The shell is two robot packages, generated from this CAD by `cad/body/export_mod
 |---|---|---|
 | name in Studio | Flamy 3 · Locked | Flamy 3 · MagSafe |
 | phone mount | cradle + latched cap | MagSafe puck + ledge |
-| mass | 1.13 kg | 1.07 kg |
+| mass | 1.10 kg | 1.04 kg |
 | firmware | `flamy_shell_esp32s3` / `_esp32dev` | `flamy_shell_mag_esp32s3` / `_esp32dev` |
 
 Both build the shared Flamy firmware with `-DFLAMY_ROBOT_SHELL` (100 mm wheels, 1291 mm/s at full duty, the
 parking tail) and run Flamy 1's TT-motor simulator on their own model. The old Flamy 1 (`robots/flamy_dc`,
-open-deck chassis with the DS3218 kickstand) is unchanged.
+open-deck chassis) is a separate package with its own stand and notes.
 
-**The tail in the firmware and the simulator.** It uses the same kickstand model and skills as the other Flamys
-(`lib/skills`, twin in `robots/flamy/sim/skill_runtime.py`), with this robot's geometry in `flamy_config.h`. One
-addition: if the robot lies flat on its back with the leg already out (a fall that went over it), get-up first
-folds the leg in and then pushes from zero.
+**The tail in the firmware and the simulator.** It runs as the skills' parking tail (`StandGeometry` kind `TAIL`
+in `lib/skills`, twin in `robots/flamy/sim/skill_runtime.py`): stowed or fully down, one park lean, the wheels
+lean the body onto it and stand it up again, the leg is never driven under a lying robot, and get-up from the
+back is refused. This robot's numbers are in the `FLAMY_ROBOT_SHELL` block of `flamy_config.h` and in the
+`stand_down_rad` entry of `mjcf/flamy.xml`. The tail servo in the simulator is an MG90S on the 5 V rail: stall
+0.18 N m, 600 deg/s with no load.
 
-Simulator results (`studio/tests/test_flamy_shell.py`, training jobs `lqr` and `eval`), both robots:
+Simulator results (`studio/tests/test_flamy_shell.py`, training job `eval`), both robots:
 
 | situation | result |
 |---|---|
 | stand, pushes up to 2 N, drive to 0.35 m/s | pass (10 of 11 scenarios) |
-| weak motors (75 % torque, 8 deg gear play) with a 1 N push | fails: the margin scenario no longer passes with the heavier body |
-| disarm: lean back onto the tail (30 deg), arm: stand up | pass |
-| flat on its back | gets up |
-| shoved hard backwards (6 N for 0.3 s) | falls faster than the tail swings out, lands flat, then gets up |
+| weak motors (75 % torque, 8 deg gear play) with a 1 N push | fails, as before the servo change |
+| disarm: tail down, lean back onto it (10 deg) | pass, about 3 s; the tail servo peaks at 0.09 N m for an instant and then holds 0.013 N m |
+| arm from the tail: the wheels stand it up, the tail stows | pass, about 2 s, if `pitch_trim_deg` is within about 1 deg of the true balance angle; with a trim 1.5 deg off it falls on its face |
+| flat on its back | stays down: 3 refused tries, then the log says "help me up" |
+| shoved hard backwards | falls flat on its back and stays there; the tail stays stowed |
 | face down | stays down |
-
-An earlier version of this tail turned sideways on the back like a clock hand on a micro servo
-(`StandGeometry` `TAIL` in the firmware, still there and tested). It could only park the robot.
 
 **Neck covers.** The slotted mast and the tilt servo are hidden by two printed covers that turn with the pan:
 `neck_stalk` (a smooth sleeve, slid onto the mast from below before the mast is screwed to the turntable) and
@@ -204,6 +220,12 @@ table in `build_body.py`:
 | IMU | GY-521 | 21.0 x 16.0 | |
 | buck (`FLAMY_BUCK`) | LM2596 module | 43.2 x 21.0 | `mp1584` |
 
+There is one converter now. The 6 V regulator for the old tail servo and its cradle on the high shelf are gone:
+the three MG90S run from the 5 V rail with the ESP32. Budget: ESP32 up to 0.5 A, an MG90S about 0.7 A stalled
+(0.1 to 0.25 A moving), so 2.6 A if all three stall at once against the LM2596's 3 A. That is inside the rating
+with little to spare; fit a 470 to 1000 uF capacitor across the servo supply so a servo start does not dip the
+ESP32. With the small `mp1584` buck (about 2 A in practice) the margin is gone.
+
 Only the ESP32-S3 size comes from a manufacturer drawing; the others are typical listing sizes and clones differ
 by up to a millimetre. Measure your boards and rebuild with `FLAMY_BOARD_MCU=length,width` (same for `_DRIVER`,
 `_IMU`, `_BUCK`). The ESP32 sits pins up so jumper wires plug on from above, with its USB socket at the rear slot.
@@ -214,12 +236,22 @@ inspection: `robots/flamy_shell/docs/PRINT_INSPECTION.md` (`cad/body/inspect_pri
 ## 8. Not done yet
 
 - Nothing has been printed. Every fit is a first guess that the gauge and a test print have to confirm.
-- Face down the robot cannot get up, and a forward fall lands on the phone holder (there is no front bumper).
-  With the motors off it tips forward, because the centre of mass is 3 to 4 mm ahead of the axle.
-- A fast backward fall is not caught; the robot lands on its back and then gets up.
-- The tail servo's 6 V regulator defaults to a second LM2596, which is at its 3 A limit when the servo stalls.
-- `pitch_trim_deg` defaults to -2.0 for the forward centre of mass; re-measure on the real robot.
-- Tail leg strength: 8 x 7 mm solid PETG sees about 25 MPa at servo stall by a hand estimate; not tested.
+- The robot cannot get up from any fall, on its back or on its face. A forward fall lands on the phone holder
+  (there is no front bumper). With the motors off and the tail stowed it tips forward, because the centre of
+  mass is 5 to 6 mm ahead of the axle.
+- No fall is caught by the tail. Parked, the body leans 10 deg back with its centre of mass about 10 mm behind
+  the axle, so a firm push on the back of the head tips a parked robot forward onto its face.
+- Standing up from the tail depends on `pitch_trim_deg` (default -3.5 for the forward centre of mass): in the
+  simulator it works with the trim within about 1 deg of the true balance angle and fails beyond. Set the trim
+  on the real robot while holding it upright before trusting the stand-up.
+- The MG90S spline has about 20 teeth, so the leg goes on in steps of about 18 deg and `stand_trim_deg` takes up
+  the rest. If the nearest tooth needs more than the servo's travel allows, the stowed leg stands a few
+  millimetres proud of the slot. The tooth count and the real travel of the servo were not measured.
+- The 4 mm offset of the foot and the 3 deg to the stop are small against printing and servo tolerances
+  (a servo is good to a few degrees). Outside them the servo holds more torque (0.03 N m at 5 deg of error,
+  still under the 0.07 N m aim) or rests the leg on the stop. Not tested.
+- The lead of the tail servo is assumed to reach the ESP32 through the left motor-lead opening of the high
+  shelf (about 110 mm of path on a 150 mm lead); not laid out in CAD.
 - The mast, tilt block and holder are read from `cad/Flamy_TT.FCStd`; rebuild after any change there.
 - MagSafe: ring position on the phone assumed centred; holding force through the 0.8 mm skin not measured.
 - Stand-alone "skeleton plus front and back covers" was not done (see Screws above).
@@ -229,5 +261,6 @@ inspection: `robots/flamy_shell/docs/PRINT_INSPECTION.md` (`cad/body/inspect_pri
     freecadcmd robots/flamy_dc/cad/body/build_body.py                      # locked holder
     FLAMY_HEAD=magsafe freecadcmd robots/flamy_dc/cad/body/build_body.py   # MagSafe
     FLAMY_TAIL=down freecadcmd robots/flamy_dc/cad/body/build_body.py      # parked pose, for the render only
+    python3 robots/flamy_dc/cad/body/inspect_print.py                      # -> robots/flamy_shell/docs/PRINT_INSPECTION.md
     python3 robots/flamy_dc/cad/body/render_body.py
     python3 robots/flamy_dc/cad/body/export_models.py                      # -> robots/flamy_shell, robots/flamy_shell_mag

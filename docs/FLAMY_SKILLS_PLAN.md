@@ -1,5 +1,15 @@
 # Flamy: kickstand, get-up, learned skills, training arena — plan + contracts
 
+**Update 2026-11-13: every servo is an MG90S.** The kickstand servo of Flamy 1, 2 and 3 is now an MG90S (0.216 N m
+stall), not the 20 kg.cm servo this plan sized in §2. It cannot lift the body (up to 0.8 N m lying flat) or stop a
+fall. So of §1 items 1 and 4 only this is left: disarm leans the robot back onto a parking leg (one lean: 13 deg on
+Flamy 2, 9 deg on Flamy 1, 10 deg on Flamy 3; the leg stands on a hard stop so the servo holds next to nothing) and
+arm stands it up again on the wheels. There is **no get-up after a fall onto its back, no catch, and no choice of rest
+angle**; armed on its back the robot tries, fails and logs "help me up". The skills below still exist in the shared
+code (swing leg, front stand) and are tested on a fake model, but no robot uses them. What changed where:
+`robots/flamy/docs/ASSEMBLY.md` "Rear kickstand", `protocol/PROTOCOL.md` "Parking leg", `robots/flamy/docs/SKILLS.md`.
+The rest of this file is the plan as written on 2026-11-10.
+
 Status: in progress (2026-11-10). Owner: main session; work split across agents A1, A2, C (phase 1) and B (phase 2).
 Every agent reads this file first. **Contracts in §3 are fixed**; if one is impossible, report back instead of
 changing it unilaterally.
@@ -34,6 +44,7 @@ changing it unilaterally.
   A1 must prove in MuJoCo which falls are recoverable and report honestly.
 - Servo sizing comes from the CAD mass properties (A1): torque needed to lift the body from the rest angle to
   near upright via the stand, with margin (likely MG996R-class metal-gear, 5–6 V from a buck).
+  (Superseded 2026-11-13: the stand servo is an MG90S and only parks the robot, see the update at the top.)
 
 ## 3. Contracts (fixed)
 

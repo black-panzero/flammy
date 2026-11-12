@@ -142,10 +142,26 @@ floor.
 2. Hold the robot upright, with fingers loosely around the top, and send `ARM 1`. The state becomes
    ARMED_WAIT. Once `|pitch − pitch_trim| < 5°` holds for 0.5 s, it switches to BALANCING and the
    motors engage.
-3. If it falls past `fall_angle_deg` (40°), the motors cut out (FALLEN). Stand it up again: after
-   1 s upright it re-engages by itself, as long as it is still armed.
+3. If it falls past `fall_angle_deg` (40°), the motors cut out (FALLEN). Nothing catches the fall. Stand it up
+   again by hand: after 1 s upright it re-engages by itself, as long as it is still armed.
 4. If it runs away or oscillates violently, use the kill switch, `ESTOP`, or just let it tip past
    40°.
+
+## 6b. Park on the kickstand and stand up again
+
+The kickstand is a parking leg on an MG90S (`ASSEMBLY.md`, "Rear kickstand"). It parks the robot. It does not
+catch a fall and it cannot lift the robot off the floor.
+
+1. Disarmed, robot held: Live page, Stand row, **Deploy**. The leg swings down until both arms sit on the stop
+   bar of the bracket. **Stow** brings the foot pad back to the two stow-rest fingers. If either end is short,
+   move the horn one spline tooth or set `stand_trim_deg` (Tune page, group Kickstand).
+2. Balancing, hand ready: **disarm** (`ARM 0`). The leg goes down, the robot leans back and settles on it at
+   13° (state LOWERING, then RESTING, motors off). There is no rest angle to choose.
+3. **Arm** (`ARM 1`). The wheels stand the robot up (GETTING_UP, about 1.5 s), the leg stows, it balances.
+4. Switch the robot off parked: it stays on the leg. Powered on there, `ARM 1` stands it up the same way.
+5. After a fall onto its back it lies on the rear guard bar and the kickstand bracket. Arming it there logs
+   "get-up failed after 3 tries: help me up" and it stays FALLEN: pick it up. Face down the wheels try to
+   throw the body upright; in the simulator that works about half the time.
 
 ## 7. Tuning order (reference deck: Kp → Kd → Ki, then the speed loop)
 

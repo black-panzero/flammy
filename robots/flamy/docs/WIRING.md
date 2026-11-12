@@ -178,6 +178,19 @@ a heatsink and some airflow.
   balancing.
 * A 5 A blade fuse right after the pack is cheap insurance.
 
+## 6b. Servos (three MG90S)
+
+| servo | ESP32 DevKit V1 | ESP32-S3-DevKitC-1 | note |
+|---|---|---|---|
+| kickstand | GPIO 13 | GPIO 14 | 500–2500 µs; stowed = 583 µs, down on the stop = 2417 µs |
+| neck pan | GPIO 14 | GPIO 16 | |
+| neck tilt | GPIO 4 | GPIO 17 | |
+
+All three run from the 6.0 V servo regulator on the top deck (IN from the switched battery bus, GND common with
+the ESP32). Three stalled MG90S draw 3 × 0.7 A = 2.1 A, so a 3 A module (LM2596 / MP1584 / XL4015) is enough;
+the 4 A one fitted for the old 20 kg·cm kickstand servo also works. Keep the servos off the ESP32's 5 V buck: a
+stalled servo must not brown out the controller. 470 µF across the servo supply.
+
 ## 7. From the Fritzing build (Arduino Due) to ESP32
 
 The original schematic is `280e7e46-fb41-44e8-ac27-7920a8d70b0e.jpg`: an Arduino Due, 2× A4988/MP6500,

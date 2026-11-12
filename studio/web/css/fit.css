@@ -125,6 +125,23 @@
 }
 .pane-swap { position: absolute; right: 6px; top: 6px; z-index: 2; --h: 26px; background: var(--cad-chip); box-shadow: 0 0 0 1px var(--line); }
 .pane-swap svg { transform: rotate(-45deg); }
+/* top bar: the devices indicator and its list (one row per connection, STUDIO_API.md "Sessions") */
+.devices-btn { border: 0; background: none; max-width: 300px; overflow: hidden; }
+.devices-btn:hover, .devices-btn[aria-expanded="true"] { background: var(--surface-2); }
+.devices-btn .faint { color: var(--text-2); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
+.devices-menu { min-width: 380px; max-width: 460px; max-height: calc(100vh - 80px); overflow: hidden; }
+.devices-menu .dev-item { cursor: default; }
+.devices-menu .item-text { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.devices-menu .item-text .desc { overflow: hidden; text-overflow: ellipsis; }
+.dev-meta { display: inline-flex; gap: 6px; flex: none; margin-left: auto; }
+/* the phone app's autopilot status on the camera (hidden in the small picture-in-picture camera) */
+.cam-nav {
+  position: absolute; left: 10px; bottom: 10px; z-index: 2; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 20px);
+  height: 28px; padding: 0 10px; border-radius: 999px; background: var(--cad-chip); box-shadow: 0 0 0 1px var(--line);
+  color: var(--text); font-size: var(--fs-12); font-weight: 500; white-space: nowrap; overflow: hidden; pointer-events: none;
+}
+.cam-nav[hidden], .live-stage[data-mode="cad"] .cam-nav { display: none; }
+.cam-nav .faint { color: var(--text-2); }
 .live-instr { height: clamp(176px, 27vh, 400px); }
 /* articulated robots: the joint diagram carries two big readouts, so it gets the widest tile */
 .live[data-robot="rover"] .live-instr, .live[data-robot="crab"] .live-instr { grid-template-columns: 1.9fr 1fr 136px; }
@@ -511,6 +528,12 @@
 .face-link-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #6E6B65; }
 .face-link.is-on { color: #D8D5CE; }
 .face-link.is-on .face-link-dot { background: #3DD68C; box-shadow: none; }
+.face-sense { position: absolute; right: 10px; top: 42px; z-index: 2; display: flex; flex-direction: column; gap: 3px; width: 236px; padding: 9px 11px;
+  border-radius: 12px; background: rgba(255, 255, 255, .07); color: #EDEBE7; font-size: var(--fs-115); pointer-events: none; }
+.face-sense[hidden] { display: none; }
+.fs-row { display: flex; justify-content: space-between; gap: 10px; min-width: 0; }
+.fs-row .faint { color: #9A968D; flex: none; }
+.fs-row .num { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .face-view-seg { position: absolute; right: 10px; top: 6px; z-index: 2; background: rgba(255, 255, 255, .08); }
 .face-view-seg button { height: 26px; padding: 0 12px; color: #C9C6BF; }
 .face-view-seg button[aria-pressed="true"] { background: rgba(255, 255, 255, .16); color: #fff; }

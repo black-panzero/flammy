@@ -33,7 +33,9 @@ export function liveView(ws) {
   const camEmpty = h('div.cam-wait', h('span', 'Waiting for the first frame…'));
   const cad = cadView(ws);
   const swap = (to, label) => h('button.btn.btn-icon.btn-sm.pane-swap', { title: `Show the ${label} large`, 'aria-label': `Show the ${label} large`, onclick: () => setMode(to) }, icon('arrowRight'));
-  const camPane = h('div.stage-pane.pane-cam', h('div.cam-well', camCanvas, camEmpty), h('span.pane-tag', 'Camera'), swap('cam', 'camera'));
+  // the phone app's autopilot, while it reports (`phone_nav`): mode, blocked, free space left / centre / right
+  const camNav = h('div.cam-nav', { hidden: true, role: 'status' });
+  const camPane = h('div.stage-pane.pane-cam', h('div.cam-well', camCanvas, camEmpty, camNav), h('span.pane-tag', 'Camera'), swap('cam', 'camera'));
   const cadPane = h('div.stage-pane.pane-cad', h('div.ov-stage.live-cad-stage', cad.el), h('span.pane-tag', 'CAD'), swap('cad', 'CAD'));
   // the face (every robot wears the phone as its face): a third pane, shown by the Face tab or the stage control
   const face = facePanel(ws);
@@ -62,7 +64,7 @@ export function liveView(ws) {
     h('div.card-head', stageTitle, stageSeg, camMeta),
     h('div.card-body.cam-body', stage));
   let camStats = '';
-  cameraView(camCanvas, { onStats: ({ w, h: hh, fps }) => { camEmpty.hidden = true; camStats = `Rear camera · ${w}×${hh} · ${fps} fps`; if (!root.classList.contains('no-phone')) setText(camMeta, camStats); } });
+  cameraView(camCanvas, { onStats: ({ w, h: hh, fps }) => { camEmpty.hidden = true; camStats = `${store.get('frame')?.camera === 'front' ? 'Front camera' : 'Rear camera'} · ${w}×${hh} · ${fps} fps`; if (!root.classList.contains('no-phone')) setText(camMeta, camStats); } });
 
   // ---------- speech line ----------
   const speechUser = h('p.say-user'), speechFlamy = h('p.say-flamy'), emote = h('span.tag', 'calm');
@@ -341,13 +343,33 @@ export function liveView(ws) {
   ws.on('descRev', ensureMoves);
   ensureMoves();
 
-  store.on('phone', (p) => {
-    const has = !!p?.connected;
+  let navTimer = 0;
+  const cap = (s) => { s = String(s || ''); return s ? s[0].toUpperCase() + s.slice(1) : ''; };
+  const offNav = store.on('phoneNav', (n) => {
+    clearTimeout(navTimer);
+    if (!n || !n.mode || n.mode === 'off') { camNav.hidden = true; return; }
+    const fr = Array.isArray(n.free) && n.free.length === 3 ? n.free : null;
+    replace(camNav,
+      h('span.faint', 'Autopilot'), h('span', cap(n.mode)),
+      n.blocked ? h('span.tag.danger', 'Blocked') : n.status ? h('span.faint', cap(String(n.status).replace(/_/g, ' '))) : null,
+      fr ? h('span.num', { title: 'How open the floor ahead looks to the phone: left, centre, right (100% = clear as far as it can see)' }, `Open L ${Math.round(fr[0] * 100)}% · C ${Math.round(fr[1] * 100)}% · R ${Math.round(fr[2] * 100)}%`) : null);
+    camNav.title = n.reason || '';
+    camNav.hidden = false;
+    navTimer = setTimeout(() => { camNav.hidden = true; }, 2500);   // stale: the phone stopped reporting
+  });
+
+  // a camera to show: the phone app (native or web), or the phone's face page with its camera on (web/face.html)
+  function applyPhone() {
+    const app = !!store.get('phone')?.connected;
+    const has = app || (store.get('faceDisplays')?.displays || []).some(d => d.sensors?.camera === 'on')
+      || (store.get('phone')?.web || []).some(d => d.sensors?.camera === 'on');
     root.classList.toggle('no-phone', !has);
-    speech.hidden = !has; stageTitle.hidden = true;
+    speech.hidden = !app; stageTitle.hidden = true;
     setText(camMeta, has ? camStats : 'Design, moving with the robot');
     renderMode();
-  }, { now: true });
+  }
+  store.on('phone', applyPhone, { now: true });
+  store.on('faceDisplays', applyPhone, { now: true });
 
-  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); head?.destroy(); mv?.destroy(); face.destroy(); } };
+  return { el: root, title: 'Live', destroy: () => { offNav?.(); clearTimeout(navTimer); host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); head?.destroy(); mv?.destroy(); face.destroy(); } };
 }

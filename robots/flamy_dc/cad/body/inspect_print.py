@@ -252,14 +252,18 @@ EXTRA = """## Not covered by this inspection
 
 - Fits. The wheel bore, motor pockets (0.15 to 0.2 mm clearance), shelf rails, board cradles and snap beads are
   first guesses. Print `shaft_fit_gauge` and one shelf before the shells.
-- Strength. The tail leg (8 x 7 mm solid PETG, about 25 MPa at servo stall by a hand estimate), the hood beads and
-  the cradle hooks are not analysed or tested.
+- Strength. The tail leg (8 x 7 mm solid PETG: about 3 MPa in the bar at the MG90S stall torque by a hand
+  estimate; the web behind the horn recess is 3.8 mm), the collar at the end of the floor slot that the leg
+  stops on, the two bosses of the tail servo mount, the hood beads and the cradle hooks are not analysed or
+  tested. A fall backwards over the lowered leg loads the leg and the collar with far more than the servo can.
 - The tilt block, case mount and phone holder come from the older Flamy 1 CAD and are not in `print/`; they are
   not inspected here.
 - Printer and slicer behaviour: warping of the 125 x 124 mm shells on the bed, stringing, elephant foot,
   seam placement, support removal.
-- Print settings assumed: 0.4 mm nozzle, 0.2 mm layers, PETG; `tail_leg` at 100 % infill; TPU for `tyre` and
-  `tail_foot`.
+- Print settings assumed: 0.4 mm nozzle, 0.2 mm layers, PETG; `tail_leg` and `tail_mount` at 100 % infill; TPU
+  for `tyre` and `tail_foot`.
+- `tail_mount` and the bosses in `shell_rear` have M2 pilot holes (1.7 mm) that print lying down; run a 1.6 mm
+  drill through them if the screws bind.
 
 ## Print order
 

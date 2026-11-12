@@ -3,10 +3,10 @@
  "obs": [],
  "act": [],
  "gains": {
-  "GETUP_HANDOVER_DEG": 4.8122651276508215,
-  "SWING_ACCEL": 19.631543855925322,
-  "SWING_CATCH_DEG": 10.893008565606312,
-  "GETUP_SETTLE_S": 0.19222248834016936
+  "GETUP_HANDOVER_DEG": 5.649598007156714,
+  "SWING_ACCEL": 18.871483280020705,
+  "SWING_CATCH_DEG": 24.13425351119637,
+  "GETUP_SETTLE_S": 0.334539676380484
  },
  "applies_to": "builtin",
  "note": "tuning-constant overrides for the built-in get_up controller"

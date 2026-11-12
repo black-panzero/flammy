@@ -62,13 +62,12 @@ _SKILL_JOBS = {
     "balance": ("Train balance gains (CMA-ES)", "CMA-ES over kp/kd pitch and kp/ki speed on push recovery and "
                 "speed tracking across flat, rough, ramp and step terrain; eval vs the current gains. ~10 min.",
                 {"iters": 8, "pop": 8, "episodes": 5}),
-    "get_up": ("Train get up (CMA-ES)", "CMA-ES over the get-up controller's handover / swing-up constants on "
-               "rest angles 2.5-60 deg, the nose bumper and the unrecoverable nose+guard pose. ~8 min.",
+    "get_up": ("Train get up (CMA-ES)", "CMA-ES over the get-up controller's handover / swing-up constants: standing up "
+               "from the parked lean on the wheels, the nose bumper and the unrecoverable nose+guard pose. The MG90S "
+               "leg cannot lift the body: there is no get-up from the back. ~8 min.",
                {"iters": 8, "pop": 8, "episodes": 8}),
-    "rest_down": ("Train rest down (CMA-ES)", "CMA-ES over the rest-down touch / lean constants, flat + rough. ~6 min.",
-                  {"iters": 8, "pop": 6, "episodes": 6}),
-    "catch": ("Train catch (CMA-ES)", "CMA-ES over the fall-catch stand schedule (fast cap, slow rate, wheel hold). ~5 min.",
-              {"iters": 8, "pop": 6, "episodes": 6}),
+    "rest_down": ("Train rest down (CMA-ES)", "CMA-ES over the rest-down lean constants (leaning back onto the parking "
+                  "leg), flat + rough. ~6 min.", {"iters": 8, "pop": 6, "episodes": 6}),
     "turn_left": ("Train turn left (CMA-ES -> MLP)", "CMA-ES over a structured turn controller compiled to a "
                   "2-hidden-layer MLP (policy.h); 30-180 deg turns, flat + rough. ~4 min.", {"iters": 10, "pop": 8}),
     "turn_right": ("Train turn right (CMA-ES -> MLP)", "Like turn left, mirrored. ~4 min.", {"iters": 10, "pop": 8}),

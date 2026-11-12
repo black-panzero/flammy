@@ -27,6 +27,7 @@ Options: `--http-port 8080 --ws-port 8765 --robot-addr <ip[:port]|auto|none> --s
 | `sims/__init__.py` | loads a robot's sim by file path from its manifest `sim: {file, class, mjcf}` (`sim_core.py`, `sims/rover.py`, `sims/crab.py` are deprecated re-export shims) |
 | `sim_robot.py` | `SimRobot`: runs the active robot's sim in real time in a thread, served as an FWP1 endpoint on `127.0.0.1:4211` (src 4) |
 | `phone.py` | `PhoneLink`: the connected iPhone app |
+| `sessions.py` | one record per connection: device and browser (User-Agent), network, derived role (STUDIO_API.md "Sessions") |
 | `recorder.py` | STATE + commands → `data/workspaces/<id>/recordings/<timestamp>.jsonl` |
 | `trainer.py`, `train_worker.py` | the active workspace's `robots/<id>/training/jobs.py` JOBS in a subprocess, progress streamed, results in `data/workspaces/<id>/train/` |
 | `missions.py` | places (`data/shared/places.json`, shared by all robots) + a small Studio-side planner used when no phone is connected |

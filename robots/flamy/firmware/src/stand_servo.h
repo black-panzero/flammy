@@ -1,9 +1,11 @@
-// Kickstand servo (DS3218MG-class hobby servo on PIN_STAND / PIN_FRONT_STAND):
+// Kickstand servo (hobby servo on PIN_STAND / PIN_FRONT_STAND; an MG90S on every Flamy):
 // LEDC 50 Hz PWM, slew-limited angle command. A hobby servo has no position
 // feedback, so the reported angle is an estimate: the command followed at the
 // servo's own speed. Angle convention = MJCF stand_joint / front_stand_joint:
 // 0 = stowed, + = leg swings out and down (rear: back, front: forward).
-// robot.yaml components.stand_servo: servo angle = stand q + horn_offset_deg (20).
+// robot.yaml components.stand_servo: servo angle = stand q + horn_offset_deg.
+// Each robot profile in flamy_config.h sets its own travel, horn offset and
+// speed; the values below are fallbacks for a build without a profile.
 // The front servo has its own pulse calibration (FRONT_STAND_*): a mirrored
 // mount turns the other way, i.e. a negative pulse-per-degree.
 #pragma once
@@ -16,7 +18,7 @@
 #define STAND_PULSE_MIN_US 722.2f     // pulse at q = 0 (stowed): 500 us + horn offset 20 deg
 #endif
 #ifndef STAND_PULSE_PER_DEG_US
-#define STAND_PULSE_PER_DEG_US 11.111f  // DS3218MG 180 deg version: 2000 us over 180 deg (robot.yaml)
+#define STAND_PULSE_PER_DEG_US 11.111f  // 180 deg servo: 2000 us over 180 deg (robot.yaml)
 #endif
 #ifndef STAND_SERVO_SPEED_DPS
 #define STAND_SERVO_SPEED_DPS 400.0f  // servo's own no-load speed at 6 V (estimate model)

@@ -211,6 +211,33 @@ class RobotLink:
             self.on_change()
         self.on_frame(fr, addr)
 
+    async def scan(self, timeout_s: float = 1.5) -> list:
+        """Ask "which robots are on this network": broadcast HELLO from a socket of its own (the current
+        link is left alone) and collect every INFO that comes back within `timeout_s`."""
+        found: Dict[Addr, Dict[str, Any]] = {}
+
+        class _Scan(asyncio.DatagramProtocol):
+            def datagram_received(self, data: bytes, addr: Any) -> None:
+                try:
+                    fr = P.decode(data)
+                    if fr.type == P.INFO:
+                        found.setdefault((addr[0], addr[1]), P.to_dict(fr))
+                except Exception as e:
+                    log.debug("scan: bad frame from %s: %s", addr, e)
+
+        loop = asyncio.get_running_loop()
+        tr, _ = await loop.create_datagram_endpoint(_Scan, local_addr=("0.0.0.0", 0), allow_broadcast=True)
+        try:
+            hello = P.encode(P.HELLO, P.hello(P.SRC_STUDIO, self.name), 0, P.SRC_STUDIO)
+            end = loop.time() + timeout_s
+            while loop.time() < end:
+                tr.sendto(hello, (self.broadcast_addr, self.robot_port))
+                await asyncio.sleep(min(0.5, max(0.0, end - loop.time())))
+        finally:
+            tr.close()
+        return [{"addr": f"{a[0]}:{a[1]}", "name": d.get("name"), "board": d.get("board"), "fw": d.get("fw")}
+                for a, d in found.items()]
+
     # ---------- loops ----------
     async def _discover(self) -> None:
         deadline = time.monotonic() + DISCOVERY_TIMEOUT_S

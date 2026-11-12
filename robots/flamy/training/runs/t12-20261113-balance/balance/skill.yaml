@@ -1,0 +1,42 @@
+# Flamy skill package (docs/FLAMY_SKILLS_PLAN.md §3.4), written by training/skillpack.py
+id: 1
+name: balance
+title: Balance
+kind: gains
+version: 0
+obs: []
+act: []
+rate_hz: 200
+requires: []
+status: candidate
+timeout_s: 9.0
+trained: {job_id: t12-20261113-balance, algo: cma-es, steps: 720, episodes: 720, iters: 8, pop: 8, wall_s: 375.4,
+  seed: 0, date: '2026-11-13'}
+baseline:
+  algo: hand-written built-in (skill_runtime)
+  values: {kp_pitch: 1.40657, kd_pitch: 0.05578, kp_speed: 0.01834, ki_speed: 0.00139}
+  eval:
+    balance_push@flat: {n: 50, success_pct: 86.0, drift_m: 0.23, peak_servo_nm: 0.0014, phone_clear_mm: 278.254,
+      push_dev_deg: 7.648, push_n: 0.3808, reward: 8.7515, settle_s: 1.7198, phone_clear_min_mm: 274.5, peak_servo_max_nm: 0.002}
+    balance_push@rough: {n: 50, success_pct: 90.0, drift_m: 0.2207, peak_servo_nm: 0.0013, phone_clear_mm: 277.396,
+      push_dev_deg: 7.587, push_n: -0.331, reward: 9.6051, settle_s: 1.7132, phone_clear_min_mm: 274.2, peak_servo_max_nm: 0.002}
+    balance_track@flat: {n: 50, success_pct: 74.0, peak_servo_nm: 0.001, phone_clear_mm: 275.69, pitch_std_deg: 2.0757,
+      reward: 13.0906, stop_v: 0.0247, v_err: 0.0349, v_ref: 0.2914, phone_clear_min_mm: 273.7, peak_servo_max_nm: 0.001}
+    balance_track@ramp: {n: 50, success_pct: 0.0, peak_servo_nm: 0.001, phone_clear_mm: 273.188, pitch_std_deg: 2.2945,
+      reward: -7.0123, stop_v: 0.0466, v_err: 0.2029, v_ref: 0.2983, phone_clear_min_mm: 270.7, peak_servo_max_nm: 0.001}
+    balance_track@step: {n: 50, success_pct: 0.0, peak_servo_nm: 0.0017, phone_clear_mm: 213.716, pitch_std_deg: 10.6233,
+      reward: -129.3609, stop_v: 1.0, v_err: 0.5745, v_ref: 0.3058, phone_clear_min_mm: 194.6, peak_servo_max_nm: 0.005}
+verdict: {candidate_success: 2.4, baseline_success: 50.0, candidate_reward: -16.384, baseline_reward: -20.985, worst_scenario_delta_pct: -86.0,
+  beats_or_matches: false, beats: false}
+runtime_ready: true
+eval:
+  balance_push@flat: {n: 50, success_pct: 2.0, drift_m: 0.5672, peak_servo_nm: 0.0024, phone_clear_mm: 279.724,
+    push_dev_deg: 4.0244, push_n: 0.3808, reward: -10.709, settle_s: 2.9774, phone_clear_min_mm: 275.6, peak_servo_max_nm: 0.008}
+  balance_push@rough: {n: 50, success_pct: 4.0, drift_m: 0.4621, peak_servo_nm: 0.0019, phone_clear_mm: 279.43,
+    push_dev_deg: 3.752, push_n: -0.331, reward: -10.0287, settle_s: 2.9553, phone_clear_min_mm: 276.5, peak_servo_max_nm: 0.004}
+  balance_track@flat: {n: 50, success_pct: 6.0, peak_servo_nm: 0.0017, phone_clear_mm: 279.816, pitch_std_deg: 1.1936,
+    reward: -4.3408, stop_v: 0.1083, v_err: 0.1406, v_ref: 0.2914, phone_clear_min_mm: 274.6, peak_servo_max_nm: 0.005}
+  balance_track@ramp: {n: 50, success_pct: 0.0, peak_servo_nm: 0.0016, phone_clear_mm: 276.878, pitch_std_deg: 0.8178,
+    reward: -12.7241, stop_v: 0.1149, v_err: 0.3804, v_ref: 0.2983, phone_clear_min_mm: 274.7, peak_servo_max_nm: 0.005}
+  balance_track@step: {n: 50, success_pct: 0.0, peak_servo_nm: 0.0023, phone_clear_mm: 247.028, pitch_std_deg: 3.9756,
+    reward: -44.116, stop_v: 0.3483, v_err: 0.4613, v_ref: 0.3058, phone_clear_min_mm: 193.4, peak_servo_max_nm: 0.007}

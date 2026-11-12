@@ -12,7 +12,7 @@ TT motors from two PWM inputs per motor, and the battery is 2S (7.4 V).
 | driver enable (active high) | 27 | 15 | DRV8833 nSLEEP (TB6612: STBY, with PWMA/PWMB tied high) |
 | I²C SDA / SCL | 21 / 22 | 8 / 9 | MPU-6050 (GY-521), 3.3 V |
 | battery sense (ADC) | 34 | 1 | divider 30 k / 10 k from the switched battery line |
-| kickstand servo PWM | 13 | 14 | DS3218MG signal |
+| kickstand servo PWM | 13 | 14 | MG90S signal (6 V from the servo regulator) |
 | neck pan / tilt servo PWM | 14 / 4 | 16 / 17 | MG90S signals (6 V from the servo regulator) |
 | status LED | 2 | 48 | on board |
 | encoders (unused) | 18 / 19, 16 / 17 | 10 / 11, 12 / 13 | only if you fit quadrature encoders and build with `-DDC_USE_ENCODERS=1` |
@@ -24,8 +24,9 @@ Forward = PWM on IN1 with IN2 low; reverse = IN1 low with PWM on IN2.
 - Battery + → kill switch → **battery bus** (6.4–8.4 V).
 - Battery bus → DRV8833 VM (add the 100 µF cap across VM/GND at the board).
 - Battery bus → LM2596 buck set to **5.1 V** → ESP32 VIN.
-- Battery bus → 6 V servo regulator → kickstand servo and the two neck servos. Below about 6.6 V of battery
-  the 6 V regulator drops out and the servos weaken first.
+- Battery bus → 6 V servo regulator → the three MG90S (kickstand, neck pan, neck tilt). Three stalled MG90S
+  draw 2.1 A, so a 3 A module is enough. Below about 6.6 V of battery the 6 V regulator drops out and the
+  servos weaken first. The servos stay off the ESP32's 5 V buck so a stalled servo cannot brown it out.
 - All grounds common.
 
 The TT motors are rated 6 V and run here from the 2S pack at up to 8.4 V, where they stall at about 2 A:

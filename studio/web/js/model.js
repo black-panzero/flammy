@@ -290,7 +290,13 @@ export function handle(msg) {
     }
     case 'emote': store.set('emote', { name: msg.name, t: Date.now() }); break;
     case 'face': store.set('face', { ...msg, t: Date.now() }); break;                  // the shared face (STUDIO_API.md "Face")
-    case 'face_displays': store.set('faceDisplays', { displays: msg.displays || [], urls: msg.urls || [] }); break;
+    case 'face_displays': store.set('faceDisplays', { displays: msg.displays || [], urls: msg.urls || [], secureUrls: msg.secure_urls || [] }); break;
+    case 'face_look': store.set('faceLook', { x: +msg.x || 0, y: +msg.y || 0 }); break;   // glances and blinks are decided by Studio,
+    case 'face_blink': store.set('faceBlink', Date.now()); break;                           // so every screen moves together
+    case 'face_react': store.set('faceReact', { ...msg, t: Date.now() }); break;
+    case 'phone_sensors': store.set('phoneSensors', { ...msg, rx: Date.now() }); break;
+    case 'sessions': store.set('sessions', msg); break;                                   // connected devices and who is the brain (STUDIO_API.md "Sessions")
+    case 'phone_nav': store.set('phoneNav', { ...msg, rx: Date.now() }); break;       // the phone app's autopilot (STUDIO_API.md "Phone app")
     case 'move': store.set('move', { ...msg, t: Date.now() }); break;   // expressive move status (STUDIO_API.md "Moves")
     case 'mission': {
       const list = store.get('missions').slice();

@@ -68,7 +68,7 @@ skills::StandGeometry rear_geometry() {
   g.phi0 = STAND_PHI0_RAD;
   g.foot_r = STAND_FOOT_R_M;
   g.wheel_r = STAND_WHEEL_R_M;
-#if defined(STAND_TAIL)  // parking tail (flamy_config.h, the shell Flamys): turns about x on the back face
+#if defined(STAND_TAIL)  // parking leg / tail (flamy_config.h, every Flamy with an MG90S stand): stowed or down on its stop
   g.kind = skills::TAIL;
   g.q_down = STAND_TAIL_DOWN_RAD;
   g.max_deg = STAND_MAX_TRAVEL_DEG;

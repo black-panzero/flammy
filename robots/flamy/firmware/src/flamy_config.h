@@ -36,8 +36,17 @@
 #define FLAMY_IMU_ADDR 0x68  // AD0 low; 0x69 if AD0 is tied high
 #endif
 
+// --- kickstand of Flamy 1 and Flamy 2: a PARKING LEG on an MG90S micro servo (0.216 N m stall at 6 V). The servo
+// cannot lift the body (up to 0.8 N m lying flat), so the leg is only ever stowed (0) or down on the hard stop of its
+// bracket (lib/skills StandGeometry TAIL): the wheels lean the body onto it and stand it up again, there is no stand
+// push, no catch of a fast fall and no get-up from the back (the skill fails and the supervisor asks for help).
+// The TAIL model wants the foot's position with the leg on the stop: STAND_PIVOT_X_M is the foot's x there and
+// STAND_PIVOT_Z_M - STAND_LEG_M its z. Numbers: <robot>/cad/mass_properties.json `stand.tail`, `stand.servo`
+// (robots/flamy/cad/build_flamy.py). Servo angle = stand q + horn offset, 2000 us over 180 deg.
+
 // --- robot profile. -DFLAMY_ROBOT_DC = Flamy 1 (robots/flamy_dc): TT DC gear motors without encoders on 66 mm
-// wheels, an 81 mm rear kickstand leg, no learned skill packages. Parameter defaults: lib/params PROFILE.
+// wheels, a 49 mm parking leg (servo axis at x -52, z 30 mm; parked lean 9 deg), no learned skill packages.
+// Parameter defaults: lib/params PROFILE.
 #if defined(FLAMY_ROBOT_DC)
 #ifndef DC_USE_ENCODERS
 #define DC_USE_ENCODERS 0
@@ -48,24 +57,77 @@
 #ifndef FLAMY_SKILLS_NONE
 #define FLAMY_SKILLS_NONE 1
 #endif
+#define STAND_TAIL 1
+#ifndef STAND_TAIL_DOWN_RAD
+#define STAND_TAIL_DOWN_RAD 2.897247f  // joint angle on the hard stop, 166 deg
+#endif
+#ifndef STAND_PIVOT_X_M
+#define STAND_PIVOT_X_M -0.054552f  // the foot's x with the leg on the stop
+#endif
 #ifndef STAND_PIVOT_Z_M
-#define STAND_PIVOT_Z_M 0.040f   // the stand servo hangs under the electronics deck (small wheels: floor clearance at a lean)
+#define STAND_PIVOT_Z_M 0.030067f   // the foot's z there (-18.70 mm) + STAND_LEG_M
 #endif
 #ifndef STAND_LEG_M
-#define STAND_LEG_M 0.120540f   // pivot (-33, 40) -> stowed foot (-62, 157) mm, robots/flamy_dc/cad/mass_properties.json
-#endif
-#ifndef STAND_PHI0_RAD
-#define STAND_PHI0_RAD 0.242967f
+#define STAND_LEG_M 0.048763f       // servo axis -> foot centre
 #endif
 #ifndef STAND_WHEEL_R_M
 #define STAND_WHEEL_R_M 0.033f
 #endif
+#ifndef STAND_MAX_TRAVEL_DEG
+#define STAND_MAX_TRAVEL_DEG 166.0f  // stand_joint range (mjcf/flamy.xml): 0 = stowed .. on the stop
+#endif
+#ifndef STAND_PULSE_MIN_US
+#define STAND_PULSE_MIN_US 577.8f    // pulse at q = 0: 500 us + horn offset 7 deg (the travel sits mid-range)
+#endif
+#ifndef STAND_HORN_MAX_DEG
+#define STAND_HORN_MAX_DEG 173.0f
+#endif
+#ifndef STAND_SERVO_SPEED_DPS
+#define STAND_SERVO_SPEED_DPS 600.0f  // MG90S no-load, 0.10 s/60 deg (estimate model)
+#endif
+#endif
+
+// --- robot profile, no -DFLAMY_ROBOT_*: Flamy 2 (robots/flamy): NEMA17 steppers on 90 mm wheels, a 47 mm parking
+// leg (servo axis at x -52, z 20 mm; parked lean 13 deg).
+#if !defined(FLAMY_ROBOT_DC) && !defined(FLAMY_ROBOT_SHELL)
+#define STAND_TAIL 1
+#ifndef STAND_TAIL_DOWN_RAD
+#define STAND_TAIL_DOWN_RAD 2.879793f  // joint angle on the hard stop, 165 deg
+#endif
+#ifndef STAND_PIVOT_X_M
+#define STAND_PIVOT_X_M -0.057734f  // the foot's x with the leg on the stop
+#endif
+#ifndef STAND_PIVOT_Z_M
+#define STAND_PIVOT_Z_M 0.020351f   // the foot's z there (-26.70 mm) + STAND_LEG_M
+#endif
+#ifndef STAND_LEG_M
+#define STAND_LEG_M 0.047048f       // servo axis -> foot centre
+#endif
+#ifndef STAND_WHEEL_R_M
+#define STAND_WHEEL_R_M 0.045f
+#endif
+#ifndef STAND_MAX_TRAVEL_DEG
+#define STAND_MAX_TRAVEL_DEG 165.0f  // stand_joint range (mjcf/flamy.xml): 0 = stowed .. on the stop
+#endif
+#ifndef STAND_PULSE_MIN_US
+#define STAND_PULSE_MIN_US 583.3f    // pulse at q = 0: 500 us + horn offset 7.5 deg (the travel sits mid-range)
+#endif
+#ifndef STAND_HORN_MAX_DEG
+#define STAND_HORN_MAX_DEG 172.5f
+#endif
+#ifndef STAND_SERVO_SPEED_DPS
+#define STAND_SERVO_SPEED_DPS 600.0f  // MG90S no-load, 0.10 s/60 deg (estimate model)
+#endif
 #endif
 
 // -DFLAMY_ROBOT_SHELL = the shell Flamys (robots/flamy_shell, robots/flamy_shell_mag): the same TT DC drive without
-// encoders in the two-half printed body, 100 mm wheels, and a TAIL: a leg in a centre slot on the back on a
-// DS3218MG-class servo whose axis is parallel to the wheel axle (same kickstand kinematics as the other Flamys).
-// Numbers: robots/flamy_dc/cad/body/body_report_*.json `tail` and mjcf/flamy.xml.
+// encoders in the two-half printed body, 100 mm wheels, and a PARKING TAIL instead of the kickstand: a leg in a centre
+// slot on the back on an MG90S whose axis is parallel to the wheel axle. An MG90S (0.18 N m at 5 V) cannot lift the
+// body (0.95 N m from flat), so the leg is only ever stowed (0) or fully down (lib/skills StandGeometry TAIL): the
+// wheels lean the body onto it and stand it up again, and there is no get-up from the back.
+// Numbers: robots/flamy_dc/cad/body/body_report_*.json `tail` (foot_down_xz_mm, leg_mm, q_down_deg, q_stop_deg) and
+// mjcf/flamy.xml. The TAIL model wants the foot's position with the leg down: STAND_PIVOT_X_M is the foot's x there
+// and STAND_PIVOT_Z_M - STAND_LEG_M its z (the servo axis itself is at x -33, z 18 mm).
 #if defined(FLAMY_ROBOT_SHELL)
 #ifndef DC_USE_ENCODERS
 #define DC_USE_ENCODERS 0
@@ -76,17 +138,18 @@
 #ifndef FLAMY_SKILLS_NONE
 #define FLAMY_SKILLS_NONE 1
 #endif
+#define STAND_TAIL 1
+#ifndef STAND_TAIL_DOWN_RAD
+#define STAND_TAIL_DOWN_RAD 2.94036f  // joint angle with the leg down, 168.47 deg (the hard stop is at 171.47)
+#endif
 #ifndef STAND_PIVOT_X_M
-#define STAND_PIVOT_X_M -0.029f
+#define STAND_PIVOT_X_M -0.03896f  // the foot's x with the leg down
 #endif
 #ifndef STAND_PIVOT_Z_M
-#define STAND_PIVOT_Z_M 0.018f
+#define STAND_PIVOT_Z_M 0.01832f   // the foot's z with the leg down + STAND_LEG_M
 #endif
 #ifndef STAND_LEG_M
-#define STAND_LEG_M 0.09498f     // pivot (-29, 18) -> stowed foot (-38.5, 112.5) mm
-#endif
-#ifndef STAND_PHI0_RAD
-#define STAND_PHI0_RAD 0.10019f
+#define STAND_LEG_M 0.05704f       // servo axis -> foot centre
 #endif
 #ifndef STAND_FOOT_R_M
 #define STAND_FOOT_R_M 0.0051f
@@ -94,9 +157,18 @@
 #ifndef STAND_WHEEL_R_M
 #define STAND_WHEEL_R_M 0.050f
 #endif
+// MG90S on the tail: 500..2500 us over its 180 deg; servo angle = joint angle + 2 deg, commands end at the leg-down
+// angle + 3 deg (the hard stop in the body), so the servo is never driven into the stop or past its own travel
+#define STAND_PULSE_MIN_US 522.2f
+#define STAND_MAX_TRAVEL_DEG 171.47f
+#define STAND_HORN_MAX_DEG 178.0f
+#ifndef STAND_SERVO_SPEED_DPS
+#define STAND_SERVO_SPEED_DPS 600.0f  // MG90S no-load, 0.10 s/60 deg (estimate model)
+#endif
 #endif
 
-// --- rear kickstand geometry (lib/skills StandGeometry; defaults = Flamy 2's CAD)
+// --- rear kickstand geometry (lib/skills StandGeometry). Every robot profile above sets its own numbers; these
+// fallbacks (a 161 mm swing leg on a strong servo, Flamy 2 before its MG90S parking leg) only fill what a profile leaves out.
 #ifndef STAND_PIVOT_X_M
 #define STAND_PIVOT_X_M -0.033f
 #endif

@@ -80,7 +80,7 @@
    "names": [
     "deck_electronics"
    ],
-   "volume_mm3": 24604.5
+   "volume_mm3": 24550.0
   },
   {
    "file": "esp32_sockets",
@@ -236,19 +236,21 @@
   },
   {
    "file": "pan_servo",
-   "count": 2,
+   "count": 3,
    "names": [
     "pan_servo",
-    "tilt_servo"
+    "tilt_servo",
+    "stand_servo"
    ],
    "volume_mm3": 6971.2
   },
   {
    "file": "pan_servo_spline",
-   "count": 2,
+   "count": 3,
    "names": [
     "pan_servo_spline",
-    "tilt_servo_spline"
+    "tilt_servo_spline",
+    "stand_servo_spline"
    ],
    "volume_mm3": 57.9
   },
@@ -389,28 +391,12 @@
    "volume_mm3": 530.1
   },
   {
-   "file": "stand_servo",
-   "count": 1,
-   "names": [
-    "stand_servo"
-   ],
-   "volume_mm3": 29422.3
-  },
-  {
-   "file": "stand_servo_spline",
-   "count": 1,
-   "names": [
-    "stand_servo_spline"
-   ],
-   "volume_mm3": 331.5
-  },
-  {
    "file": "stand_bracket",
    "count": 1,
    "names": [
     "stand_bracket"
    ],
-   "volume_mm3": 8738.7
+   "volume_mm3": 16939.2
   },
   {
    "file": "stand_idler_pin",
@@ -418,7 +404,15 @@
    "names": [
     "stand_idler_pin"
    ],
-   "volume_mm3": 136.2
+   "volume_mm3": 143.3
+  },
+  {
+   "file": "stand_spacer_clip",
+   "count": 1,
+   "names": [
+    "stand_spacer_clip"
+   ],
+   "volume_mm3": 126.2
   },
   {
    "file": "servo_buck_pcb",
@@ -450,7 +444,7 @@
    "names": [
     "stand_servo_lead"
    ],
-   "volume_mm3": 120.6
+   "volume_mm3": 257.5
   },
   {
    "file": "stand_leg",
@@ -458,7 +452,7 @@
    "names": [
     "stand_leg"
    ],
-   "volume_mm3": 16772.2
+   "volume_mm3": 9289.1
   },
   {
    "file": "stand_foot_pad",
@@ -466,7 +460,7 @@
    "names": [
     "stand_foot_pad"
    ],
-   "volume_mm3": 3520.8
+   "volume_mm3": 2493.0
   },
   {
    "file": "stand_horn",
@@ -474,15 +468,23 @@
    "names": [
     "stand_horn"
    ],
-   "volume_mm3": 740.2
+   "volume_mm3": 340.2
   },
   {
-   "file": "stand_bushing",
+   "file": "rear_guard_frame",
    "count": 1,
    "names": [
-    "stand_bushing"
+    "rear_guard_frame"
    ],
-   "volume_mm3": 50.6
+   "volume_mm3": 10678.4
+  },
+  {
+   "file": "rear_guard",
+   "count": 1,
+   "names": [
+    "rear_guard"
+   ],
+   "volume_mm3": 5909.5
   },
   {
    "file": "front_bumper",

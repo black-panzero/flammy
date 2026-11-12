@@ -5,9 +5,9 @@
   <xacro:property name="wheel_width" value="0.0265"/>
   <xacro:property name="wheel_y" value="0.07775"/>
   <!-- base_link = the body without the moving head; the head is neck_pan + neck_tilt -->
-  <xacro:property name="base_mass" value="0.526455"/>
-  <xacro:property name="base_com" value="-0.00187561 0.000506913 0.0378441"/>
-  <xacro:macro name="base_inertia"><inertia ixx="0.0012989" ixy="-5.74902e-06" ixz="-2.32963e-05" iyy="0.00112657" iyz="-3.05663e-05" izz="0.000986672"/></xacro:macro>
+  <xacro:property name="base_mass" value="0.509249"/>
+  <xacro:property name="base_com" value="-0.00388182 0.000593444 0.0426677"/>
+  <xacro:macro name="base_inertia"><inertia ixx="0.00149378" ixy="-5.41624e-06" ixz="9.7547e-05" iyy="0.00138604" iyz="-2.77869e-05" izz="0.00109214"/></xacro:macro>
   <xacro:property name="neck_pan_xyz" value="-0.01 0 0.1175"/>
   <xacro:property name="neck_tilt_xyz" value="0 0 0.095"/>
   <xacro:property name="neck_pan_min" value="-1.5708"/>
@@ -28,19 +28,19 @@
   <xacro:property name="phone_xyz" value="0.026655 0 0.01"/>  <!-- in the neck_tilt frame -->
   <xacro:property name="rear_cam_xyz" value="-0.005425 0.06415 -0.02655"/>
   <xacro:property name="front_cam_xyz" value="0.003825 0.06785 0.008"/>
-  <!-- rear kickstand: stand link frame = servo axis (pivot); 0 = stowed, + = leg swings back/down (axis -y) -->
-  <xacro:property name="stand_xyz" value="-0.033 0 0.04"/>
-  <xacro:property name="stand_max" value="2.35619"/>
-  <xacro:property name="stand_effort" value="1.96"/>
-  <xacro:property name="stand_velocity" value="6.98"/>
-  <xacro:property name="stand_damping" value="0.280802"/>
-  <xacro:property name="stand_friction" value="0.03"/>
-  <xacro:property name="stand_mass" value="0.0294781"/>
-  <xacro:property name="stand_com" value="-0.0159812 0.00276397 0.0579827"/>
-  <xacro:macro name="stand_inertia"><inertia ixx="8.21114e-05" ixy="-1.3021e-06" ixz="1.56376e-05" iyy="6.95696e-05" iyz="4.72424e-06" izz="2.08887e-05"/></xacro:macro>
-  <xacro:property name="stand_foot_xyz" value="-0.029 0 0.117"/>
+  <!-- rear kickstand (parking leg on an MG90S): stand link frame = servo axis (pivot); 0 = stowed, + = leg swings back/down (axis -y), max = on the hard stop -->
+  <xacro:property name="stand_xyz" value="-0.052 0 0.03"/>
+  <xacro:property name="stand_max" value="2.89725"/>
+  <xacro:property name="stand_effort" value="0.215746"/>
+  <xacro:property name="stand_velocity" value="13.09"/>
+  <xacro:property name="stand_damping" value="0.0164818"/>
+  <xacro:property name="stand_friction" value="0.004"/>
+  <xacro:property name="stand_mass" value="0.0151785"/>
+  <xacro:property name="stand_com" value="-0.00609939 -0.000324859 0.0313786"/>
+  <xacro:macro name="stand_inertia"><inertia ixx="9.14792e-06" ixy="1.86509e-08" ixz="8.58784e-07" iyy="4.81549e-06" iyz="-9.59506e-08" izz="4.89677e-06"/></xacro:macro>
+  <xacro:property name="stand_foot_xyz" value="-0.00930445 0 0.0478673"/>
   <xacro:property name="stand_foot_r" value="0.006"/>
-  <xacro:property name="stand_foot_len" value="0.062"/>
+  <xacro:property name="stand_foot_len" value="0.0483"/>
   <xacro:property name="bumper_xyz" value="0.11 0 0.06"/>
   <xacro:property name="bumper_r" value="0.006"/>
   <xacro:property name="bumper_w" value="0.104"/>

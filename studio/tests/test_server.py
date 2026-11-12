@@ -55,6 +55,48 @@ class Client:
         self.task.cancel()
 
 
+class TlsTest(unittest.IsolatedAsyncioTestCase):
+    """The secure address the phone needs for its sensors: https + wss with Studio's own CA."""
+
+    async def test_https_and_wss_with_own_ca(self) -> None:
+        import ssl
+        with tempfile.TemporaryDirectory() as d:
+            tmp = Path(d)
+            (tmp / "repo").mkdir()
+            os.symlink(REPO_ROOT / "robots", tmp / "repo" / "robots")
+            web = tmp / "web"
+            web.mkdir()
+            (web / "index.html").write_text("<!doctype html><title>t</title>")
+            studio = Studio(Config(http_port=0, ws_port=0, https_port=0, wss_port=0, host="127.0.0.1", robot_addr="none",
+                                   web_dir=web, data_dir=tmp / "data", repo_root=tmp / "repo", sim_port=free_udp_port()))
+            await studio.start()
+            try:
+                self.assertIsNotNone(studio.tls)
+                hp, wp = studio.tls["https_port"], studio.tls["wss_port"]
+                loop = asyncio.get_running_loop()
+                plain = f"http://127.0.0.1:{studio._http.port}"
+                ca_pem = await loop.run_in_executor(None, lambda: urllib.request.urlopen(plain + "/ca.crt", timeout=5).read())
+                self.assertIn(b"BEGIN CERTIFICATE", ca_pem)
+                self.assertNotIn(b"PRIVATE", ca_pem)
+                ctx = ssl.create_default_context(cadata=ca_pem.decode())       # trust only what the phone would install
+                cfg = json.loads(await loop.run_in_executor(
+                    None, lambda: urllib.request.urlopen(f"https://127.0.0.1:{hp}/api/config", timeout=5, context=ctx).read()))
+                self.assertEqual((cfg["ws_scheme"], cfg["ws_port"]), ("wss", wp))
+                cfg = json.loads(await loop.run_in_executor(
+                    None, lambda: urllib.request.urlopen(plain + "/api/config", timeout=5).read()))
+                self.assertEqual((cfg["ws_scheme"], cfg["https_port"]), ("ws", hp))
+                face = Client(await connect(f"wss://127.0.0.1:{wp}/face", ssl=ctx))
+                await face.wait(lambda m: m["type"] == "face")
+                await face.close()
+                with self.assertRaises(Exception):                              # an untrusting client is refused
+                    await connect(f"wss://127.0.0.1:{wp}/face", ssl=ssl.create_default_context())
+                self.assertEqual(oct((studio.shared_dir / "tls" / "ca.key").stat().st_mode)[-3:], "600")
+                d2 = studio.face_displays_message()
+                self.assertTrue(all(u.startswith("https://") for u in d2["secure_urls"]))
+            finally:
+                await studio.stop()
+
+
 class StudioApiTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -298,7 +340,7 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
             await face.send(type="ping")
             await face.wait(lambda m: m["type"] == "pong")
             self.assertEqual(self.studio.face["expr"], "sleepy")
-            self.assertEqual({m["type"] for m in face.msgs}, {"face", "pong"})
+            self.assertLessEqual({m["type"] for m in face.msgs}, {"face", "pong", "face_look", "face_blink"})
             # the phone app's own emote also drives the shared face
             phone = Client(await connect(self.url + "/phone"))
             await phone.send(type="hello", name="t")
@@ -311,6 +353,281 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
             await face.close()
         await self.ui.wait(lambda m: m["type"] == "face_displays" and not m["displays"]
                            and m is self.ui.of("face_displays")[-1])
+
+    async def test_face_eyes_move_together_and_phone_sensors(self) -> None:
+        face = Client(await connect(self.url + "/face"))
+        try:
+            await face.send(type="hello", name="iPhone", standalone=True, secure=True, w=844, h=390)
+            # glances and blinks are decided once by Studio and reach the window and the phone as the same message
+            b = await face.wait(lambda m: m["type"] == "face_blink", 12)
+            await self.ui.wait(lambda m: m["type"] == "face_blink", 2)
+            n = len(face.of("face_look"))
+            look = await face.wait(lambda m: m["type"] == "face_look" and m is not face.of("face_look")[0]
+                                   and len(face.of("face_look")) > n, 12)
+            same = await self.ui.wait(lambda m: m["type"] == "face_look" and (m["x"], m["y"]) == (look["x"], look["y"]), 2)
+            self.assertLessEqual(abs(same["x"]), 0.5)
+            # follow: the pointer of one window moves the eyes of the phone (not echoed to the sender)
+            await self.ui.send(type="face", look="follow")
+            await face.wait(lambda m: m["type"] == "face" and m.get("look") == "follow")
+            k = len(self.ui.of("face_look"))
+            await self.ui.send(type="face_look", x=0.77, y=-3)
+            got = await face.wait(lambda m: m["type"] == "face_look" and m["x"] == 0.77)
+            self.assertEqual(got["y"], -1.0)
+            await asyncio.sleep(0.2)
+            self.assertFalse([m for m in self.ui.of("face_look")[k:] if m["x"] == 0.77])
+            await self.ui.send(type="face", look="still")
+            await face.wait(lambda m: m["type"] == "face_look" and (m["x"], m["y"]) == (0, 0) and m is face.of("face_look")[-1])
+            await self.ui.send(type="face_blink")
+            c = len(face.of("face_blink"))
+            await face.wait(lambda m: m["type"] == "face_blink" and len(face.of("face_blink")) > c - 1)
+            await self.ui.send(type="face", look="wander")
+            # the phone reacts (shaken): shown everywhere, the shared face itself does not change
+            await face.send(type="face_react", expr="dizzy", ms=900)
+            r = await self.ui.wait(lambda m: m["type"] == "face_react")
+            self.assertEqual((r["expr"], r["ms"], r["from"]), ("dizzy", 900, "phone screen"))
+            await face.wait(lambda m: m["type"] == "face_react" and m["expr"] == "dizzy")
+            self.assertEqual(self.studio.face["expr"], "neutral")
+            # sensors: relayed as phone_sensors, the status shows on the display list, junk is dropped
+            await face.send(type="sensors", status={"motion": "on", "camera": "on", "mic": "denied"},
+                            motion={"ax": 0.01, "ay": -0.98, "az": 0.12, "shake": 0.03, "junk": [1, 2]},
+                            att={"beta": 88.5, "gamma": 1.0, "heading": 271.0}, mic={"db": -41.2, "level": 0.31},
+                            geo={"lat": 1.234567, "lon": 2.345678, "acc": 12.0}, evil={"x": 1})
+            ps = await self.ui.wait(lambda m: m["type"] == "phone_sensors")
+            self.assertEqual((ps["name"], ps["motion"]["ay"], ps["att"]["heading"], ps["mic"]["db"]),
+                             ("iPhone", -0.98, 271.0, -41.2))
+            self.assertIsNone(ps["motion"]["junk"])
+            self.assertNotIn("evil", ps)
+            d = await self.ui.wait(lambda m: m["type"] == "face_displays" and m["displays"]
+                                   and m["displays"][0]["sensors"].get("camera") == "on")
+            self.assertTrue(d["displays"][0]["secure"])
+            # its camera shows up as the phone camera; a broken frame is dropped
+            await face.send(type="frame", jpeg_b64="x" * 10, w=4, h=3)
+            await face.send(type="frame", jpeg_b64="A" * 400, w=480, h=360, camera="front")
+            fr = await self.ui.wait(lambda m: m["type"] == "phone_frame")
+            self.assertEqual((fr["w"], fr["camera"], fr["source"], len(self.ui.of("phone_frame"))), (480, "front", "iPhone", 1))
+            # say: with no phone app connected, the phone page speaks
+            await self.ui.send(type="say", text="hello there")
+            say = await face.wait(lambda m: m["type"] == "say")
+            self.assertEqual(say["text"], "hello there")
+            self.assertFalse((self.studio.shared_dir / "sensors.json").exists())
+        finally:
+            await face.close()
+
+    async def _phone_app(self, **kw):
+        ph = Client(await connect(self.url + "/ui"))
+        await ph.wait(lambda m: m["type"] == "hello")
+        await ph.send(type="client", role="phone", **{"name": "Test phone", "standalone": True, "secure": True,
+                                                       "w": 390, "h": 844, "showing": "control", **kw})
+        await self.ui.wait(lambda m: m["type"] == "phone" and any(w["role"] == "phone" for w in m.get("web", [])))
+        return ph
+
+    async def test_phone_app_client_filter_and_listing(self) -> None:
+        await self.ui.wait(lambda m: m["type"] == "state")
+        p0 = self.ui.of("phone")[0]
+        self.assertEqual((p0["connected"], p0["web"]), (False, []))
+        ph = await self._phone_app(want=["state", "link", "face"])
+        try:
+            web = self.ui.of("phone")[-1]
+            self.assertFalse(web["connected"])                     # `connected` stays the native app
+            self.assertEqual(web["web"], [{"name": "Test phone", "addr": "127.0.0.1", "role": "phone", "standalone": True,
+                                           "secure": True, "showing": "control", "sensors": {}}])
+            self.assertEqual(self.studio.transport(), "udp")
+            # only wanted types from here on, and state at 10 Hz (the desktop keeps its 30 Hz and everything)
+            await asyncio.sleep(0.3)
+            n_ph, n_ui, k_ph, k_ui, t0 = len(ph.msgs), len(self.ui.msgs), len(ph.of("state")), len(self.ui.of("state")), time.monotonic()
+            await self.ui.send(type="face", expr="happy")
+            await asyncio.sleep(1.5)
+            dt = time.monotonic() - t0
+            self.assertLessEqual({m["type"] for m in ph.msgs[n_ph:]}, {"state", "link", "face"})
+            self.assertTrue([m for m in ph.msgs[n_ph:] if m["type"] == "face" and m["expr"] == "happy"])
+            rate = (len(ph.of("state")) - k_ph) / dt
+            self.assertTrue(4 <= rate <= 11, rate)
+            self.assertGreater((len(self.ui.of("state")) - k_ui) / dt, rate * 1.4)   # ~30 Hz on a quiet machine
+            self.assertTrue({"imu", "actuators"} <= {m["type"] for m in self.ui.msgs[n_ui:]})
+            # an update: showing the face makes it a face display too; a face it picks is "phone screen"
+            await ph.send(type="client", role="phone", showing="face", want=["face", "say"])
+            d = await self.ui.wait(lambda m: m["type"] == "face_displays" and m["displays"])
+            self.assertEqual((d["displays"][0]["name"], d["displays"][0]["role"], d["displays"][0]["w"]), ("Test phone", "phone", 390))
+            await self.ui.wait(lambda m: m["type"] == "phone" and m["web"] and m["web"][0]["showing"] == "face")
+            await ph.send(type="face", expr="sleepy")
+            f = await self.ui.wait(lambda m: m["type"] == "face" and m["expr"] == "sleepy")
+            self.assertEqual(f["from"], "phone screen")
+            await self.ui.send(type="say", text="hi")
+            await ph.wait(lambda m: m["type"] == "say" and m["text"] == "hi")
+            # a /face display is listed next to it
+            face = Client(await connect(self.url + "/face"))
+            await face.send(type="hello", name="Old page")
+            both = await self.ui.wait(lambda m: m["type"] == "phone" and len(m["web"]) == 2 and m["web"][1]["name"] == "Old page")
+            self.assertEqual([w["role"] for w in both["web"]], ["phone", "face"])
+            await face.close()
+        finally:
+            await ph.close()
+        gone = await self.ui.wait(lambda m: m["type"] == "phone" and m["web"] == [] and m is self.ui.of("phone")[-1])
+        self.assertFalse(gone["connected"])
+        self.assertEqual(self.studio._ui_plain, self.studio.ui)
+
+    async def test_phone_app_sensors_frame_and_nav(self) -> None:
+        ph = await self._phone_app(want=["phone_nav"], showing="autopilot")
+        try:
+            await ph.send(type="sensors", status={"motion": "on", "camera": "on"}, motion={"ax": 0.5}, evil={"x": 1})
+            ps = await self.ui.wait(lambda m: m["type"] == "phone_sensors")
+            self.assertEqual((ps["name"], ps["motion"]["ax"]), ("Test phone", 0.5))
+            self.assertNotIn("evil", ps)
+            await self.ui.wait(lambda m: m["type"] == "phone" and m["web"] and m["web"][0]["sensors"].get("camera") == "on")
+            dets = [{"label": "ball", "conf": 0.87, "box": [0.1, 0.2, 0.3, 0.4]}, {"label": "x" * 99, "conf": 7, "box": [0, 0, 1, 1]},
+                    {"label": "bad", "box": [1, 2, 3]}, {"box": ["a", 0, 0, 0]}, "junk"] + [{"label": "n", "conf": 0.5, "box": [0, 0, 0.1, 0.1]}] * 40
+            await ph.send(type="frame", jpeg_b64="A" * 400, w=320, h=240, camera="rear", detections=dets)
+            fr = await self.ui.wait(lambda m: m["type"] == "phone_frame")
+            self.assertEqual((fr["source"], fr["camera"], len(fr["detections"])), ("Test phone", "rear", 20))
+            self.assertEqual(fr["detections"][0], {"label": "ball", "conf": 0.87, "box": [0.1, 0.2, 0.3, 0.4]})
+            self.assertEqual((len(fr["detections"][1]["label"]), fr["detections"][1]["conf"]), (24, 1.0))
+            await ph.send(type="nav", mode="explore", status="moving", reason="x" * 200, free=[0.8, "0.35", 5e9], blocked=0,
+                          target={"x": 0.4, "y": 0.5, "junk": [1]}, v=0.123456, w="nan", extra=1)
+            nav = await self.ui.wait(lambda m: m["type"] == "phone_nav")
+            self.assertEqual((nav["name"], nav["mode"], nav["status"], nav["free"], nav["blocked"], nav["target"], nav["v"], nav["w"]),
+                             ("Test phone", "explore", "moving", [0.8, 0.35, 100.0], False, {"x": 0.4, "y": 0.5}, 0.123, 0.0))
+            self.assertEqual(len(nav["reason"]), 80)
+            self.assertNotIn("extra", nav)
+            ui2 = Client(await connect(self.url + "/ui"))                 # fresh: in the welcome
+            await ui2.wait(lambda m: m["type"] == "phone_nav" and m["mode"] == "explore")
+            await ui2.close()
+            await asyncio.sleep(0.2)
+            self.assertFalse(ph.of("phone_nav"))                          # not echoed to the sender
+            # a desktop window may not send these
+            await self.ui.send(type="nav", mode="follow")
+            await self.ui.wait(lambda m: m["type"] == "log" and "unknown UI message type 'nav'" in m["text"])
+            self.assertEqual(self.studio.phone_nav["mode"], "explore")
+        finally:
+            await ph.close()
+
+    async def test_phone_app_drop_mid_drive_stops_the_robot(self) -> None:
+        await self.ui.wait(lambda m: m["type"] == "link" and m["connected"])
+        sim, link = self.studio.sim.sim, self.studio.link
+        ph = await self._phone_app(want=["state"])
+        await ph.send(type="arm", on=True)
+        await ph.send(type="mode", mode="balance")
+        await self.ui.wait(lambda m: m["type"] == "state" and m["state_name"] == "balancing")
+        for _ in range(8):
+            await ph.send(type="drive", v=0.3, w=0.0)
+            await asyncio.sleep(0.05)
+        await self.ui.wait(lambda m: m["type"] == "state" and m["cmd_v"] == 300)
+        self.assertEqual(sim.cmd, (0.3, 0.0))
+        t0 = time.monotonic()
+        ph.ws.transport.abort()                    # the socket just dies (no close handshake)
+        ph.task.cancel()
+        await self.ui.wait(lambda m: m["type"] == "log" and "disconnected while driving" in m["text"], 2)
+        end = time.monotonic() + 0.25
+        while sim.cmd != (0.0, 0.0) and time.monotonic() < end:
+            await asyncio.sleep(0.01)
+        # zero setpoint right away: well inside the 0.3 s re-send + 0.3 s ttl the robot would otherwise coast on
+        self.assertEqual(sim.cmd, (0.0, 0.0))
+        self.assertLess(time.monotonic() - t0, 0.3)
+        self.assertEqual((link._drive, link._last_ui_drive), ((0.0, 0.0), 0.0))
+        await self.ui.wait(lambda m: m["type"] == "state" and m["cmd_v"] == 0 and m is self.ui.of("state")[-1], 2)
+        x = self.ui.of("state")[-1]["x_mm"]
+        await asyncio.sleep(0.8)
+        self.assertLess(abs(self.ui.of("state")[-1]["x_mm"] - x), 60)      # it only coasts to a stop
+        # silent but still connected after a non-zero drive: stopped and logged too
+        ph2 = await self._phone_app(want=[])
+        try:
+            await ph2.send(type="drive", v=0.2, w=0.0)
+            await self.ui.wait(lambda m: m["type"] == "log" and "stopped sending drive" in m["text"], 2)
+            # a desktop window that is driving is not cut off by a phone leaving
+            await ph2.send(type="drive", v=0.2, w=0.0)
+            await asyncio.sleep(0.05)
+            n = len([m for m in self.ui.of("log") if "drive stopped" in m["text"]])
+            for _ in range(4):
+                await self.ui.send(type="drive", v=0.1, w=0.0)
+                await asyncio.sleep(0.05)
+        finally:
+            await ph2.close()
+        await self.ui.send(type="drive", v=0.1, w=0.0)
+        await asyncio.sleep(0.15)
+        self.assertEqual(link._drive, (100.0, 0.0))
+        self.assertEqual(len([m for m in self.ui.of("log") if "drive stopped" in m["text"]]), n)
+
+    async def test_discover_robots(self) -> None:
+        await self.ui.wait(lambda m: m["type"] == "link" and m["connected"])
+        link = self.studio.link
+        link.broadcast_addr, link.robot_port = "127.0.0.1", self.cfg.sim_port   # the "network" is the fake robot
+        addr = link.addr
+        t0 = time.monotonic()
+        await self.ui.send(type="discover")
+        await self.ui.send(type="discover")                                      # joins the running scan, no second one
+        got = await self.ui.wait(lambda m: m["type"] == "discovered", 4)
+        self.assertGreater(time.monotonic() - t0, 1.2)
+        self.assertEqual(got["robots"], [{"addr": f"127.0.0.1:{self.cfg.sim_port}", "name": "Flamy-SIM", "board": "sim",
+                                          "fw": "fake", "robot": "flamy"}])
+        await asyncio.sleep(0.3)
+        self.assertEqual(len(self.ui.of("discovered")), 1)                       # one answer per connection
+        self.assertEqual(link.addr, addr)                                        # the live link was left alone
+        self.assertTrue(link.connected)
+
+    async def test_sessions_devices_roles_and_disconnect(self) -> None:
+        import socket as so
+        iphone = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                  "Version/17.5 Mobile/15E148 Safari/604.1")
+        edge = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 "
+                "Safari/537.36 Edg/141.0.0.0")
+        hello = await self.ui.wait(lambda m: m["type"] == "hello")
+        s0 = await self.ui.wait(lambda m: m["type"] == "sessions")
+        host, me = s0["sessions"][0], s0["sessions"][1]
+        self.assertEqual((host["id"], host["kind"], host["role"], host["name"], host["computing"]),
+                         ("studio", "host", "host", f"Studio on {so.gethostname()}", ["virtual robot"]))
+        self.assertEqual((me["id"], me["kind"], me["role"], me["network"], me["secure"], me["browser"]),
+                         (hello["session"], "studio", "viewer", "this PC", False, "Script"))
+        self.assertIsNone(s0["brain"])
+        # three devices: different browsers, different addresses
+        win = Client(await connect(self.url + "/ui", user_agent_header=edge, local_addr=("127.0.0.2", 0)))
+        ph = Client(await connect(self.url + "/ui", user_agent_header=iphone, local_addr=("127.0.0.3", 0)))
+        face = Client(await connect(self.url + "/face", user_agent_header=iphone.replace(" Version/17.5", "").replace(" Safari/604.1", "")))
+        try:
+            await ph.send(type="client", role="phone", name="Dara's iPhone", showing="control", want=[])
+            await face.send(type="hello", name="Docked phone")
+            ph_id = (await ph.wait(lambda m: m["type"] == "hello"))["session"]
+
+            def rows(m):
+                return {r["id"]: r for r in m["sessions"]}
+            got = await self.ui.wait(lambda m: m["type"] == "sessions" and len(m["sessions"]) == 5
+                                     and rows(m)[ph_id]["kind"] == "phone" and any(r["name"] == "Docked phone" for r in m["sessions"]))
+            by_kind = {(r["kind"], r["device"]): r for r in got["sessions"]}
+            w, p, f = by_kind[("studio", "Windows PC")], by_kind[("phone", "iPhone")], by_kind[("face", "iPhone")]
+            self.assertEqual((w["browser"], w["addr"], w["role"]), ("Edge 141", "127.0.0.2", "viewer"))
+            self.assertEqual((p["browser"], p["addr"], p["name"], p["role"], p["id"]),
+                             ("Safari 17", "127.0.0.3", "Dara's iPhone", "viewer", ph_id))
+            self.assertEqual((f["browser"], f["role"], f["name"]), ("Home Screen app (iOS 17)", "face", "Docked phone"))
+            self.assertEqual(len({r["id"] for r in got["sessions"]}), 5)
+            self.assertLessEqual(abs(p["since"] - time.time()), 10)
+            # roles follow what a device does: autopilot -> brain, the joystick -> controller, then viewer again
+            for _ in range(6):
+                await ph.send(type="nav", mode="explore", status="moving", free=[1, 1, 1], blocked=False)
+                await asyncio.sleep(0.2)
+            b = await self.ui.wait(lambda m: m["type"] == "sessions" and m["brain"] == ph_id)
+            self.assertEqual((rows(b)[ph_id]["role"], rows(b)[ph_id]["computing"]), ("brain", ["perception", "navigation"]))
+            await ph.send(type="nav", mode="off")
+            for _ in range(6):
+                await ph.send(type="drive", v=0.1, w=0.0)
+                await asyncio.sleep(0.2)
+            c = await self.ui.wait(lambda m: m["type"] == "sessions" and rows(m).get(ph_id, {}).get("role") == "controller")
+            self.assertIsNone(c["brain"])
+            await ph.send(type="drive", v=0, w=0)
+            await self.ui.wait(lambda m: m["type"] == "sessions" and m is self.ui.of("sessions")[-1]
+                               and rows(m).get(ph_id, {}).get("role") == "viewer", 6)
+            n = len(self.ui.of("sessions"))
+            await asyncio.sleep(2.5)                              # nothing changes: nothing is sent
+            self.assertEqual(len(self.ui.of("sessions")), n)
+            # a Studio mission is computed by the host
+            await self.ui.send(type="mission", action="start", text="drive forward 3 m")
+            await self.ui.wait(lambda m: m["type"] == "sessions" and "missions" in m["sessions"][0]["computing"], 6)
+            await self.ui.send(type="mission", action="abort")
+        finally:
+            await ph.close()
+            await win.close()
+            await face.close()
+        left = await self.ui.wait(lambda m: m["type"] == "sessions" and m is self.ui.of("sessions")[-1]
+                                  and [r["id"] for r in m["sessions"]] == ["studio", hello["session"]])
+        self.assertIsNone(left["brain"])
+        self.assertEqual(len(self.studio.sessions), 1)
 
     async def test_http_static(self) -> None:
         port = self.studio._http.port

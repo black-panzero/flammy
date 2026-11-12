@@ -14,6 +14,7 @@ import { onFrame, fitCanvas, token } from '../frame.js';
 import { tele, imu, SKILL_IDS, now } from '../model.js';
 import { send } from '../ws.js';
 import { STATE_UI } from '../data/flamy.js';
+import { descriptor } from '../workspace.js';
 
 const theme = () => document.documentElement.dataset.themeResolved || '';
 const AXES = [['x', '--plot-1'], ['y', '--plot-2'], ['z', '--plot-3']];
@@ -189,6 +190,10 @@ export function recoveryPanel() {
     restSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
     updRest();
   }
+  // A parking leg (an MG90S stand: Flamy 1, 2, 3) has one lean, set by its hard stop: no rest angle to choose.
+  const parksOnly = () => { const p = descriptor()?.physical || {}; return p.stand_park_deg != null || p.park_lean_deg != null; };
+  const syncRest = () => { restRow.hidden = parksOnly(); };
+  store.on('robotId', syncRest, { now: true }); store.on('descRev', syncRest);
   rest.addEventListener('input', updRest); updRest();
   rest.addEventListener('change', () => {
     const v = Number(rest.value), R = REST[restWhich];
@@ -198,7 +203,7 @@ export function recoveryPanel() {
   });
   store.on('params', (p) => { const v = p?.[REST[restWhich].name]; if (v != null && document.activeElement !== rest) { rest.value = v; updRest(); } }, { now: true });
   function standMode(which, m) {
-    send({ type: 'stand', mode: m, angle_deg: m === 'deploy' && which === restWhich ? Number(rest.value) : 0, which });
+    send({ type: 'stand', mode: m, angle_deg: m === 'deploy' && which === restWhich && !restRow.hidden ? Number(rest.value) : 0, which });
   }
 
   const skillBtns = SKILLS.map(([k, l, arg]) => h('button.btn.btn-sm.skill-btn', { 'data-k': k, 'aria-pressed': 'false', onclick: () => send({ type: 'skill', skill: k, skill_id: SKILL_IDS[k], action: 'start', arg }) }, l));

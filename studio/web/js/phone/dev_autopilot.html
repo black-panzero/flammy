@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Autopilot (dev harness)</title>
+<style>html, body { margin: 0; height: 100%; background: #0C0C0D; overflow: hidden; } #app { height: 100vh; height: 100dvh; }</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="module">
+// Dev harness: mounts the autopilot screen alone against a running Studio (the /ui socket), with a real ctx.
+// Open http://<studio>:<port>/js/phone/dev_autopilot.html. It does not arm the robot: do that from Studio.
+import { autopilotView } from './autopilot_view.js';
+const subs = new Map(); let sock = null, last = {};
+const on = (type, fn) => { if (!subs.has(type)) subs.set(type, new Set()); subs.get(type).add(fn); return () => subs.get(type).delete(fn); };
+const send = (m) => { if (sock && sock.readyState === 1) { sock.send(JSON.stringify(m)); return true; } return false; };
+async function connect() {
+  let port = 8765, scheme = location.protocol === 'https:' ? 'wss' : 'ws', path = '/ui';
+  try { const c = await (await fetch('/api/config', { cache: 'no-store' })).json(); port = c.ws_port || port; scheme = c.ws_scheme || scheme; path = c.ws_ui || path; } catch { /* defaults */ }
+  sock = new WebSocket(`${scheme}://${location.hostname || 'localhost'}:${port}${path}`);
+  sock.onopen = () => send({ type: 'client', role: 'phone', name: 'Autopilot dev page', standalone: false, secure: window.isSecureContext === true, w: innerWidth, h: innerHeight,
+    showing: 'autopilot', want: ['state', 'link', 'robot', 'workspace'] });
+  sock.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (!m || !m.type) return; last[m.type] = m; for (const fn of subs.get(m.type) || []) fn(m); };
+  sock.onclose = () => { for (const fn of subs.get('link') || []) fn({ type: 'link', connected: false }); setTimeout(connect, 1000); };
+}
+const ctx = { send, on, getState: () => last.state || null, getDescriptor: () => last.robot || null, sensors: { status: { camera: 'off' } }, video: null };
+const view = autopilotView(ctx);
+document.getElementById('app').append(view.el);
+window.__ap = view.el.__autopilot; window.__view = view; window.__sent = () => sock && sock.readyState;
+connect();
+</script>
+</body>
+</html>

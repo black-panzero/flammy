@@ -58,7 +58,7 @@ VIEWS = {
     "wheel_drive": dict(set="lock", az=62, el=16, dist=560, target=[0, 75, 0], explode=1.0,
                         hide=["shell", "visor", "shelf", "battery", "imu", "buck", "esp32", "drv", "power", "tail", "neck", "pan_", "tilt_",
                               "case_mount", "holder", "phone", "iphone", "face", "wiring", "right_", "motor_R"]),
-    "lock_parked": dict(set="lock_taildown", az=122, el=8, dist=1000, back_deg=30.0),
+    "lock_parked": dict(set="lock_taildown", az=122, el=8, dist=1000, back_deg=10.0),
     "magsafe_front34": dict(set="magsafe", az=32, el=12, dist=1000),
     "magsafe_rear34": dict(set="magsafe", az=212, el=14, dist=1000),
     "magsafe_inside": dict(set="magsafe", az=18, el=10, dist=620, target=[0, 0, 30], hide=["shell_front", "visor"]),

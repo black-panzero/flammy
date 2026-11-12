@@ -11,7 +11,7 @@ file not to print it.
 
 | verdict | parts |
 |---|---|
-| PASS | 9 |
+| PASS | 10 |
 | PASS WITH NOTES | 6 |
 | FAIL | 1 |
 
@@ -32,27 +32,27 @@ Assembly interference check (every pair of parts in the CAD): no clashes.
 | part | material | mass g | size on bed mm | bed contact mm2 | slope mm2 | widest bridge mm | wall p2 / median mm | verdict |
 |---|---|---|---|---|---|---|---|---|
 | shell_front | PETG | 114.1 | 125 x 124 x 42 | 11422 | 27 | 3.8 | 1.6 / 2.4 | PASS |
-| shell_rear | PETG | 109.8 | 125 x 124 x 44 | 10353 | 56 | 12.3 | 1.2 / 2.4 | PASS WITH NOTES |
+| shell_rear | PETG | 112.3 | 125 x 124 x 44 | 10368 | 25 | 14.1 | 1.2 / 2.4 | PASS WITH NOTES |
 | visor | PETG | 3.2 | 14 x 64 x 4 | 854 | 0 | 0.0 | 2.0 / 4.0 | PASS |
-| shelf_low | PETG | 14.9 | 78.4 x 77.2 x 8.1 | 4888 | 0 | 0.8 | 1.3 / 2.4 | PASS |
-| shelf_high | PETG | 25.8 | 78.4 x 118.4 x 10.6 | 8503 | 0 | 1.9 | 1.3 / 2.4 | PASS |
-| wheel | PETG | 46.5 | 95.2 x 95.2 x 24.4 | 6622 | 0 | 10.9 | 1.5 / 2.99 | PASS |
-| tyre | TPU | 22.0 | 100 x 100 x 17 | 698 | 42 | 0.0 | 2.96 / 3.86 | PASS WITH NOTES |
+| shelf_low | PETG | 15.8 | 78.4 x 77.2 x 8.1 | 5178 | 0 | 0.8 | 1.33 / 2.4 | PASS |
+| shelf_high | PETG | 25.3 | 78.4 x 118.4 x 10.6 | 8516 | 0 | 0.8 | 1.3 / 2.4 | PASS |
+| wheel | PETG | 46.5 | 95.2 x 95.2 x 24.4 | 6622 | 0 | 10.9 | 1.4 / 2.99 | PASS |
+| tyre | TPU | 22.0 | 100 x 100 x 17 | 698 | 42 | 0.0 | 2.95 / 3.86 | PASS WITH NOTES |
 | cap | PETG | 0.5 | 16 x 16 x 11.6 | 201 | 0 | 0.0 | 1.2 / 2.1 | PASS |
-| tail_leg | PETG | 9.8 | 23.5 x 108.5 x 8 | 968 | 0 | 0.0 | 2.42 / 8.0 | PASS |
+| tail_mount | PETG | 2.7 | 16.9 x 36 x 12.3 | 302 | 11 | 0.3 | 1.41 / 4.0 | PASS |
+| tail_leg | PETG | 5.9 | 16.5 x 67.8 x 8 | 627 | 0 | 2.6 | 2.2 / 4.89 | PASS |
 | tail_foot | TPU | 1.0 | 10.2 x 14.1 x 11.2 | 133 | 0 | 7.2 | 1.5 / 1.5 | PASS WITH NOTES |
-| neck_mast | bought | 19.4 | 41.5 x 36 x 104 | 496 | 83 | 9.5 | 0.69 / 5.24 | FAIL |
-| neck_turret | PETG | 25.6 | 69.6 x 69.6 x 22.1 | 3337 | 0 | 2.6 | 1.78 / 3.0 | PASS |
-| neck_stalk | PETG | 17.0 | 21.4 x 40 x 84.2 | 159 | 0 | 0.0 | 1.6 / 42.9 | PASS WITH NOTES |
-| neck_hood | PETG | 24.6 | 21.6 x 76.8 x 44.5 | 1458 | 4 | 9.5 | 1.22 / 13.89 | PASS |
-| battery_cradle | PETG | 12.2 | 78.5 x 60 x 23.4 | 3147 | 74 | 1.3 | 0.85 / 2.4 | PASS WITH NOTES |
+| neck_mast | bought | 19.4 | 41.5 x 36 x 104 | 496 | 83 | 9.5 | 0.77 / 5.57 | FAIL |
+| neck_turret | PETG | 25.7 | 69.6 x 69.6 x 22.1 | 3504 | 0 | 2.6 | 1.78 / 3.0 | PASS |
+| neck_stalk | PETG | 17.9 | 21.4 x 40 x 84.2 | 168 | 0 | 0.0 | 1.59 / 62.1 | PASS WITH NOTES |
+| neck_hood | PETG | 24.6 | 21.6 x 76.8 x 44.5 | 1458 | 4 | 9.5 | 1.3 / 13.77 | PASS |
+| battery_cradle | PETG | 12.2 | 78.5 x 60 x 23.4 | 3085 | 72 | 1.8 | 0.85 / 4.54 | PASS WITH NOTES |
 | shaft_fit_gauge | PETG | 9.2 | 72 x 14 x 8 | 902 | 0 | 0.0 | 0.8 / 8.0 | PASS WITH NOTES |
 
 ## Findings
 
 **shell_rear** (PASS WITH NOTES)
-- 56 mm2 of slope steeper than 45 deg: expect rough undersides there
-- bridge of 12 mm: print with bridging fan on, may sag slightly
+- bridge of 14 mm: print with bridging fan on, may sag slightly
 
 **tyre** (PASS WITH NOTES)
 - 42 mm2 of slope steeper than 45 deg: expect rough undersides there
@@ -62,14 +62,14 @@ Assembly interference check (every pair of parts in the CAD): no clashes.
 - TPU: direct-drive extruder, 20-25 mm/s, no retraction tuning assumed
 
 **neck_mast** (FAIL)
-- FAIL: walls thinner than 0.8 mm on 3 % of the surface (2nd percentile 0.69 mm)
+- FAIL: walls thinner than 0.8 mm on 3 % of the surface (2nd percentile 0.77 mm)
 - 83 mm2 of slope steeper than 45 deg: expect rough undersides there
 
 **neck_stalk** (PASS WITH NOTES)
-- tall for its footprint (height / sqrt(contact) = 6.7): brim, slow outer walls
+- tall for its footprint (height / sqrt(contact) = 6.5): brim, slow outer walls
 
 **battery_cradle** (PASS WITH NOTES)
-- 74 mm2 of slope steeper than 45 deg: expect rough undersides there
+- 72 mm2 of slope steeper than 45 deg: expect rough undersides there
 - thinnest walls about 0.8 mm (2nd percentile): three perimeters will not fit, check the slicer preview
 
 **shaft_fit_gauge** (PASS WITH NOTES)
@@ -79,14 +79,18 @@ Assembly interference check (every pair of parts in the CAD): no clashes.
 
 - Fits. The wheel bore, motor pockets (0.15 to 0.2 mm clearance), shelf rails, board cradles and snap beads are
   first guesses. Print `shaft_fit_gauge` and one shelf before the shells.
-- Strength. The tail leg (8 x 7 mm solid PETG, about 25 MPa at servo stall by a hand estimate), the hood beads and
-  the cradle hooks are not analysed or tested.
+- Strength. The tail leg (8 x 7 mm solid PETG: about 3 MPa in the bar at the MG90S stall torque by a hand
+  estimate; the web behind the horn recess is 3.8 mm), the collar at the end of the floor slot that the leg
+  stops on, the two bosses of the tail servo mount, the hood beads and the cradle hooks are not analysed or
+  tested. A fall backwards over the lowered leg loads the leg and the collar with far more than the servo can.
 - The tilt block, case mount and phone holder come from the older Flamy 1 CAD and are not in `print/`; they are
   not inspected here.
 - Printer and slicer behaviour: warping of the 125 x 124 mm shells on the bed, stringing, elephant foot,
   seam placement, support removal.
-- Print settings assumed: 0.4 mm nozzle, 0.2 mm layers, PETG; `tail_leg` at 100 % infill; TPU for `tyre` and
-  `tail_foot`.
+- Print settings assumed: 0.4 mm nozzle, 0.2 mm layers, PETG; `tail_leg` and `tail_mount` at 100 % infill; TPU
+  for `tyre` and `tail_foot`.
+- `tail_mount` and the bosses in `shell_rear` have M2 pilot holes (1.7 mm) that print lying down; run a 1.6 mm
+  drill through them if the screws bind.
 
 ## Print order
 

@@ -1,0 +1,11 @@
+{
+ "kind": "gains",
+ "obs": [],
+ "act": [],
+ "gains": {
+  "REST_LEAN_DEG": 4.368426421768085,
+  "REST_LEAN_S": 0.42139386621940456
+ },
+ "applies_to": "builtin",
+ "note": "tuning-constant overrides for the built-in rest_down controller"
+}

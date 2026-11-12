@@ -22,7 +22,8 @@
   Optical frames follow REP-103 camera conventions (z forward, x right, y down).
 
   Rear kickstand: stand_joint (revolute, axis -y, 0 = stowed flat against the back, + = leg swings back and
-  down, 0 .. stand_max) driven by a DS3218MG servo; limits from the servo datasheet (6 V).
+  down, 0 .. stand_max = on the bracket's hard stop) driven by an MG90S micro servo; limits from the servo
+  datasheet (6 V). It is a parking leg: it cannot lift the body.
   Front bumper nose is part of base_link (collision cylinder below). The phone sits in a detachable case
   (bayonet mount on the tilt block); the case box is the head's collision.
 
@@ -41,9 +42,9 @@
   </material>
   <link name="base_link">
     <inertial>
-      <origin rpy="0 0 0" xyz="-0.00187561 0.000506913 0.0378441"/>
-      <mass value="0.526455"/>
-      <inertia ixx="0.0012989" ixy="-5.74902e-06" ixz="-2.32963e-05" iyy="0.00112657" iyz="-3.05663e-05" izz="0.000986672"/>
+      <origin rpy="0 0 0" xyz="-0.00388182 0.000593444 0.0426677"/>
+      <mass value="0.509249"/>
+      <inertia ixx="0.00149378" ixy="-5.41624e-06" ixz="9.7547e-05" iyy="0.00138604" iyz="-2.77869e-05" izz="0.00109214"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -74,9 +75,9 @@
   <!-- rear kickstand leg -->
   <link name="stand">
     <inertial>
-      <origin rpy="0 0 0" xyz="-0.0159812 0.00276397 0.0579827"/>
-      <mass value="0.0294781"/>
-      <inertia ixx="8.21114e-05" ixy="-1.3021e-06" ixz="1.56376e-05" iyy="6.95696e-05" iyz="4.72424e-06" izz="2.08887e-05"/>
+      <origin rpy="0 0 0" xyz="-0.00609939 -0.000324859 0.0313786"/>
+      <mass value="0.0151785"/>
+      <inertia ixx="9.14792e-06" ixy="1.86509e-08" ixz="8.58784e-07" iyy="4.81549e-06" iyz="-9.59506e-08" izz="4.89677e-06"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -86,19 +87,19 @@
       <material name="ember"/>
     </visual>
     <collision name="foot">
-      <origin rpy="1.5707963267948966 0 0" xyz="-0.029 0 0.117"/>
+      <origin rpy="1.5707963267948966 0 0" xyz="-0.00930445 0 0.0478673"/>
       <geometry>
-        <cylinder length="0.062" radius="0.006"/>
+        <cylinder length="0.0483" radius="0.006"/>
       </geometry>
     </collision>
   </link>
   <joint name="stand_joint" type="revolute">
     <parent link="base_link"/>
     <child link="stand"/>
-    <origin rpy="0 0 0" xyz="-0.033 0 0.04"/>
+    <origin rpy="0 0 0" xyz="-0.052 0 0.03"/>
     <axis xyz="0 -1 0"/>
-    <limit effort="1.96" lower="0" upper="2.35619" velocity="6.98"/>
-    <dynamics damping="0.280802" friction="0.03"/>
+    <limit effort="0.215746" lower="0" upper="2.89725" velocity="13.09"/>
+    <dynamics damping="0.0164818" friction="0.004"/>
   </joint>
   <link name="left_wheel">
     <inertial>

@@ -20,7 +20,8 @@ from .fakes import FakeSim, walker_factory
 from .test_server import Client, free_udp_port
 
 ROBOTS = ("flamy", "rover", "crab")
-JOB_KINDS = {"flamy": {"lqr", "cem_gains", "eval", "train_balance", "train_get_up", "train_rest_down", "train_catch",
+# no train_catch: Flamy's stand is an MG90S parking leg, it cannot catch a fall
+JOB_KINDS = {"flamy": {"lqr", "cem_gains", "eval", "train_balance", "train_get_up", "train_rest_down",
                        "train_turn_left", "train_turn_right", "train_drive_straight", "eval_skills", "promote_skill"}, "rover": {"eval", "terrain_sweep"},
              "crab": {"eval", "gait_search"}}
 DESCRIPTOR_KEYS = {"id", "name", "kind", "glyph", "version", "status", "capabilities", "drive", "holonomic", "joints",

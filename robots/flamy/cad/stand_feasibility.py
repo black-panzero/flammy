@@ -1,23 +1,21 @@
-"""Kickstand / bumper feasibility proof in raw MuJoCo (numpy only, hand-written controllers).
+"""Front bumper feasibility in raw MuJoCo (numpy only, hand-written controllers): forward falls and face-down get-up.
 
-    python3 robots/flamy/cad/stand_feasibility.py            # all scenarios, 8 randomized trials each (~2 min)
+    python3 robots/flamy/cad/stand_feasibility.py            # both scenarios, 8 randomized trials each
     python3 robots/flamy/cad/stand_feasibility.py --n 3      # quicker
-    python3 robots/flamy/cad/stand_feasibility.py --only getup
+    python3 robots/flamy/cad/stand_feasibility.py --only fwdfall
+
+The kickstand part of this study (catch a backward fall, push the body up, lower it to a rest angle) is gone with
+the strong stand servo: the stand is an MG90S parking leg now and what it can do is measured with the robot's own
+firmware in cad/stand_parking_study.py.
 
 Uses mjcf/flat.xml (the CAD-generated flamy.xml on an empty floor).  Wheels are modelled like
 sim/flamy_sim.py: velocity servos (kv 0.25) with the NEMA17 torque-speed limit (0.4 N m falling to 30 % at
-70 rad/s), switched off = free-rolling.  The stand is the MJCF stand_servo (DS3218MG position servo with its
-torque / speed limits).  The balance law is a full-state discrete LQR on the CAD model (training/lqr.py),
-acting on a commanded wheel acceleration like the firmware (v_w += a dt), with IMU-like noise on pitch rate.
+70 rad/s), switched off = free-rolling.  The stand stays stowed.  The balance law is a full-state discrete LQR on
+the CAD model (training/lqr.py), acting on a commanded wheel acceleration like the firmware (v_w += a dt), with
+IMU-like noise on pitch rate.
 
 Scenarios (each randomized: floor friction 0.5-1.2, body mass +-60 g at the phone, CoM height +-10 mm,
-servo torque 85-105 %, stepper torque 0.3-0.45 N m, control latency 0-10 ms, push size / rest angle jitter):
-  catch      balancing, shoved backward -> |pitch| > fall_angle (40 deg) -> wheels off, stand deploys to the
-             rest angle -> must end RESTING on the foot (foot + tires only touch the floor)
-  getup      RESTING at alpha 20 / 45 / 60 (and 2.5 = lying on the stowed leg) -> servo pushes the body up
-             toward upright, LQR takes over at pitch > -10 deg, stand stows -> balancing 4 s
-  restdown   balancing -> stand to the near-upright contact angle -> wheels off, body settles on the foot ->
-             servo lowers to alpha 45 / 20 at 40 deg/s -> resting
+stepper torque 0.3-0.45 N m, control latency 0-10 ms, push size jitter):
   fwdfall    balancing, shoved forward -> wheels off at 40 deg -> lands on the TPU nose bar; ok = the phone case
              never touched the floor, else its touchdown speed / drop-height equivalent and whether it landed screen down
   fwdgetup   face-down on the nose (~45 deg) -> wheel thrust (bang-bang throw, swept over accel levels,
@@ -41,20 +39,9 @@ sys.path.insert(0, os.path.join(PKG, "training"))
 import lqr as LQ  # noqa: E402
 
 MP = json.load(open(os.path.join(HERE, "mass_properties.json")))
-STAND_TAB = MP["stand"]["kinematics"]
-A_TAB = np.array([r["alpha_deg"] for r in STAND_TAB])
-Q_TAB = np.array([r["q_deg"] for r in STAND_TAB])
-R_W = 0.045
+R_W = MP["params"]["wheel_d"] / 2000.0
 DT = 0.005
 FALL_DEG = 40.0
-
-
-def q_for_alpha(alpha_deg):
-    """Stand angle (rad) that holds the body at alpha_deg from the ground (CAD kinematics)."""
-    return math.radians(float(np.interp(alpha_deg, A_TAB, Q_TAB)))
-
-
-Q_UP = q_for_alpha(84.0)        # near-upright contact angle (~6 deg lean back)
 
 
 # ------------------------------------------------------------------------------------- the plant
@@ -243,83 +230,6 @@ def resting_ok(p: Plant, alpha_target=None, tol=4.0):
 
 
 # ------------------------------------------------------------------------------------- scenarios
-def sc_catch(rng, alpha):
-    p = Plant(rng)
-    p.pose(0.0)
-    run_balance(p, rng, 1.0)
-    push = -rng.uniform(15.0, 30.0)                     # backward shove (N) at the body CoM for 0.2 s
-    fell = not run_balance(p, rng, 3.0, push=push, push_t=(0.0, 0.2))
-    if not fell:
-        return dict(ok=False, note="did not fall")
-    rate_at_detect = abs(p.pitch_rate())
-    p.set_motor(False)                                  # supervisor: motors off, stand catch
-    # catch: full servo speed to the rest angle, but never above alpha 45 (a high stand would throw the body
-    # forward over the wheels); then slew to the requested rest angle at 40 deg/s once it is resting
-    p.stand_cmd = q_for_alpha(min(alpha, 45.0))         # servo runs at its own speed limit
-    settle(p, 1.2)
-    settle(p, 1.5, stand_target=q_for_alpha(alpha), rate=40.0)
-    ok, a, c = resting_ok(p, alpha, tol=6.0)
-    return dict(ok=ok, alpha=a, contacts=sorted(c), rate_detect_dps=math.degrees(rate_at_detect),
-                peak_servo_nm=p.peak_servo, phone_mm=1000 * p.phone_clearance())
-
-
-def sc_getup(rng, alpha, wheels_help=False):
-    p = Plant(rng)
-    a0 = alpha + rng.uniform(-1.0, 1.0)
-    p.pose(90.0 - a0, q_for_alpha(a0) if a0 > MP["stand"]["rest_alpha_stowed_deg"] else 0.0)
-    settle(p, 1.0)
-    ok0, a_start, _ = resting_ok(p)
-    p.peak_servo = 0.0
-    t0 = p.t
-    # phase stand_push: slew the stand to the near-upright contact angle at 90 deg/s
-    while p.t - t0 < 4.0:
-        slew_stand(p, Q_UP + math.radians(4), 90.0)
-        if wheels_help and math.degrees(p.pitch()) < -30:
-            p.set_motor(True); p.step(-4.0)            # roll the axle toward the foot
-        else:
-            p.set_motor(False); p.step()
-        if math.degrees(p.pitch()) > -10.0:
-            break
-    t_push = p.t - t0
-    if math.degrees(p.pitch()) <= -10.0:
-        return dict(ok=False, note="stand push stalled at pitch %.1f" % math.degrees(p.pitch()), peak_servo_nm=p.peak_servo)
-    # phase swing_up/catch: LQR on, stand stows at 200 deg/s
-    p.set_motor(True)
-    p.v_w = 0.0; p.z_w = 0.0
-    t1 = p.t
-    while p.t - t1 < 4.0:
-        slew_stand(p, 0.0, 200.0)
-        p.step(balance_a(p, rng))
-        if abs(math.degrees(p.pitch())) > FALL_DEG:
-            return dict(ok=False, note="fell after handover", t_push=t_push, peak_servo_nm=p.peak_servo)
-    ok = abs(math.degrees(p.pitch())) < 5.0 and "stand_foot" not in p.contacts() and p.stand_q() < 0.1
-    return dict(ok=ok, start_alpha=a_start, t_push_s=t_push, peak_servo_nm=p.peak_servo,
-                final_pitch=math.degrees(p.pitch()), drift_m=float(p.d.qpos[0]))
-
-
-def sc_restdown(rng, alpha):
-    p = Plant(rng)
-    p.pose(0.0)
-    run_balance(p, rng, 1.0)
-    # phase lower: stand out to the near-upright contact angle while balancing (0.6 s), then ramp the
-    # balancer's pitch reference back (-4 deg/s up to -10 deg) so the body leans onto the foot; wheels off at
-    # the first foot contact -> body settles on the stand
-    t0 = p.t
-    while p.t - t0 < 0.6:
-        slew_stand(p, Q_UP, 200.0)
-        p.step(balance_a(p, rng))
-    t0 = p.t
-    while p.t - t0 < 3.0 and "stand_foot" not in p.contacts():
-        p.step(balance_a(p, rng, pitch_ref=-math.radians(min(10.0, 4.0 * (p.t - t0)))))
-    p.set_motor(False)
-    settle(p, 0.6)
-    p.peak_servo = 0.0
-    settle(p, 4.0, stand_target=q_for_alpha(alpha), rate=40.0)
-    settle(p, 0.5)
-    ok, a, c = resting_ok(p, alpha, tol=4.0)
-    return dict(ok=ok, alpha=a, contacts=sorted(c), peak_servo_nm=p.peak_servo, phone_mm=1000 * p.phone_clearance())
-
-
 def sc_fwdfall(rng, push_lo, push_hi, wheel_catch=False):
     """Forward fall.  wheel_catch=False: motors off at the fall angle (contract).  True: past the fall angle
     the wheels keep driving forward at 10 m/s^2 (a 'catch' throw) and LQR resumes below 15 deg."""
@@ -426,20 +336,8 @@ def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     rng = np.random.default_rng(7)
     out = {}
-    print("Flamy kickstand feasibility (MuJoCo %s, %d randomized trials each)" % (mujoco.__version__, n))
+    print("Flamy forward-fall / bumper feasibility (MuJoCo %s, %d randomized trials each)" % (mujoco.__version__, n))
     print("  K_lqr =", np.round(lqr_gain(), 3).tolist())
-    if only in (None, "catch"):
-        for al in (45.0, 60.0, 20.0):
-            out[f"catch_a{al:.0f}"] = summarize(f"(a) backward fall caught, alpha {al:.0f}", [sc_catch(rng, al) for _ in range(n)],
-                                                ["alpha", "rate_detect_dps", "peak_servo_nm", "phone_mm"])
-    if only in (None, "getup"):
-        for al in (2.5, 20.0, 45.0, 60.0):
-            out[f"getup_a{al:g}"] = summarize(f"(b) get-up from resting alpha {al:g}", [sc_getup(rng, al) for _ in range(n)],
-                                              ["start_alpha", "t_push_s", "peak_servo_nm", "final_pitch", "drift_m"])
-    if only in (None, "restdown"):
-        for al in (45.0, 20.0, 60.0):
-            out[f"restdown_a{al:.0f}"] = summarize(f"(c) rest-down to alpha {al:.0f}", [sc_restdown(rng, al) for _ in range(n)],
-                                                   ["alpha", "peak_servo_nm", "phone_mm"])
     if only in (None, "fwdfall"):
         for lo, hi, tag in ((0.0, 0.0, "slow topple"), (15.0, 30.0, "shove 15-30 N")):
             for wc in (False, True):

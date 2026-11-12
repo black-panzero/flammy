@@ -103,8 +103,9 @@ class EndToEndSim(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.1)
         self.fail("server did not come up")
 
-    async def test_fall_rest_arm_get_up_drive(self) -> None:
-        """The user's bug: after a fall, disarm + arm must get Flamy back up (kickstand, PROTOCOL.md)."""
+    async def test_park_stand_up_drive_fall(self) -> None:
+        """Flamy's kickstand is an MG90S parking leg: disarm parks it, arm stands it up on the wheels and it drives
+        again. A backward fall is not caught and there is no get-up from the back: it must say so, not hang."""
         ws = await self._ui()
         msgs = []
 
@@ -134,23 +135,25 @@ class EndToEndSim(unittest.IsolatedAsyncioTestCase):
             await ws.send(json.dumps({"type": "mode", "mode": "balance"}))
             await until(lambda s: s["state_name"] == "balancing", 6, "balancing")
             await asyncio.sleep(1.0)
-            # push it over backwards: the stand catches it -> resting, motors off
-            await ws.send(json.dumps({"type": "sim", "action": "push", "force_n": -6.0, "duration_s": 0.3}))
-            st = await until(lambda s: s["state_name"] == "resting", 8, "resting on the stand")
-            self.assertLess(st["pitch_deg"], -30)
+            # disarm while balancing -> rest down onto the leg: parked leaning back 13 deg, motors off
+            await ws.send(json.dumps({"type": "arm", "on": False}))
+            await until(lambda s: s["state_name"] == "lowering", 3, "lowering")
+            st = await until(lambda s: s["state_name"] == "resting", 15, "resting after rest_down")
+            self.assertAlmostEqual(st["pitch_deg"], -13.0, delta=2.0)
             act = last("actuators")
             self.assertIsNotNone(act, "no actuators relayed")
-            self.assertGreater(act["stand_deg"], 30)
+            self.assertGreater(act["stand_deg"], 150)                  # leg down on its stop
             self.assertIsNotNone(last("imu"))
-            # disarm, arm -> it gets up by itself
-            await ws.send(json.dumps({"type": "arm", "on": False}))
+            # arm -> the wheels stand it up from the leg (no stand push), the leg stows
+            n0 = len(msgs)
             await asyncio.sleep(0.5)
             await ws.send(json.dumps({"type": "arm", "on": True}))
-            await until(lambda s: s["state_name"] == "getting_up", 3, "getting_up")
-            st = await until(lambda s: s["state_name"] == "balancing", 15, "balancing after get-up")
-            phases = {m["phase_name"] for m in msgs if m["type"] == "actuators"}
-            self.assertTrue({"catch", "stand_push", "balance"} <= phases, phases)
-            await asyncio.sleep(1.0)
+            await until(lambda s: s["state_name"] in ("getting_up", "balancing"), 3, "getting_up")
+            st = await until(lambda s: s["state_name"] == "balancing", 15, "balancing after standing up")
+            phases = {m["phase_name"] for m in msgs[n0:] if m["type"] == "actuators"}
+            self.assertIn("balance", phases, phases)
+            self.assertNotIn("stand_push", phases, phases)
+            await asyncio.sleep(1.5)
             self.assertLess(abs(last("actuators")["stand_deg"]), 10)   # stand stowed again
             joints = last("joints")
             self.assertIsNotNone(joints)
@@ -164,14 +167,25 @@ class EndToEndSim(unittest.IsolatedAsyncioTestCase):
             st = last("state")
             self.assertEqual(st["state_name"], "balancing", st)
             self.assertGreater(st["x_mm"], x0 + 100)
-            # disarm while balancing -> rest down onto the stand
-            await asyncio.sleep(0.8)
-            await ws.send(json.dumps({"type": "arm", "on": False}))
-            await until(lambda s: s["state_name"] == "lowering", 3, "lowering")
-            st = await until(lambda s: s["state_name"] == "resting", 15, "resting after rest_down")
-            self.assertLess(st["pitch_deg"], -30)
             logs = [m["text"] for m in msgs if m["type"] == "log" and m.get("source") == "robot"]
             self.assertTrue(any("got up" in t for t in logs), logs[-10:])
+            # push it over backwards: nothing catches it -> fallen on its back, motors off
+            await asyncio.sleep(0.8)
+            await ws.send(json.dumps({"type": "sim", "action": "push", "force_n": -6.0, "duration_s": 0.3}))
+            st = await until(lambda s: s["state_name"] == "fallen", 8, "fallen after the shove")
+            await asyncio.sleep(1.0)
+            self.assertLess(last("state")["pitch_deg"], -60)
+            self.assertLess(abs(last("actuators")["stand_deg"]), 10)   # the leg stays in
+            # disarm, arm -> it tries to get up, cannot (the leg cannot lift it) and asks for help
+            await ws.send(json.dumps({"type": "arm", "on": False}))
+            await asyncio.sleep(0.5)
+            n1 = len(msgs)
+            await ws.send(json.dumps({"type": "arm", "on": True}))
+            await asyncio.sleep(3.0)
+            st = await until(lambda s: s["state_name"] == "fallen", 10, "fallen after the failed get-up")
+            logs = [m["text"] for m in msgs[n1:] if m["type"] == "log" and m.get("source") == "robot"]
+            self.assertTrue(any("help me up" in t for t in logs), logs[-10:])
+            self.assertLess(abs(last("actuators")["stand_deg"]), 10)
         finally:
             await ws.close()
             task.cancel()

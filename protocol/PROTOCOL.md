@@ -159,7 +159,8 @@ At 200 Hz (stepper, DC):
 
 ## Kickstand, get-up and skills (Flamy)
 
-A servo-driven kickstand on the back (`stand_joint`, 0 = stowed flat against the back, + = swinging down/back,
+The general case first: a kickstand on a servo strong enough to carry the body (no current Flamy has one, see
+"Parking leg" below). Such a kickstand on the back (`stand_joint`, 0 = stowed flat against the back, + = swinging down/back,
 0 … ~125°) catches the body and holds it leaning back at `stand_rest_deg` from the ground. The phone faces forward,
 so leaning back keeps it off the floor. An optional **front kickstand** (`front_stand_joint`, 0 = stowed flat against
 the front, + = swinging forward/down; param `front_stand_enable`) mirrors it: it catches forward falls and holds the
@@ -176,6 +177,26 @@ GETTING_UP --fails getup_max_tries times--> FALLEN (+ LOG warn, disarmed)
 ESTOP (any state) --> motors off, stand goes to / stays DEPLOYED (the safe state), latched until ARM(1)
 IDLE --ARM(1), upright--> ARMED_WAIT --upright 0.5 s--> BALANCING   (as before)
 ```
+
+**Parking leg (Flamy 1, 2 and 3 as built: the stand servo is an MG90S).** An MG90S cannot lift the body or stop a
+fall, so on these robots the stand is a parking leg (skill runtime `StandGeometry` kind TAIL; firmware `STAND_TAIL`,
+sim: MJCF numeric `stand_park_only` / the robot's own sim class). The states and frames are the same, the skills do less:
+
+```
+BALANCING --ARM(0), stand_auto--> LOWERING(rest_down: leg down to its stop while balancing, lean back, wheels off,
+          the body settles on the foot) --> RESTING at the robot's one park lean (motors off)
+RESTING | IDLE-parked --ARM(1) or SKILL get_up--> GETTING_UP(get_up: the balance loop takes over from the park lean,
+          the leg stows near upright) --> BALANCING
+BALANCING --|pitch| > fall_angle--> LOWERING(catch) --> FALLEN   (the leg only goes down if the body is still above
+          the park lean, which a real fall never is: there is no catch)
+FALLEN on its back --ARM(1)--> GETTING_UP --fails getup_max_tries times without moving the leg--> FALLEN + LOG
+          "get-up failed after N tries: help me up"
+ESTOP: the leg goes down if its path is clear, else it stays where it is
+```
+
+`stand_rest_deg` and the `angle_cdeg` of STAND are ignored (one lean, set by the leg's hard stop). STAND DEPLOY = leg
+down, STOW = leg up. "IDLE-parked" = disarmed within 2.5° of the park lean (e.g. after a reboot on the leg). The
+`stand_push` phase never occurs. Face down, get_up still tries the wheel throw (swing_up).
 
 With the front stand the transitions are the same; the skills pick the stand by the side the body is on:
 

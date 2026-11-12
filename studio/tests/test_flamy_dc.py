@@ -164,6 +164,75 @@ class FlamyDcSimTest(unittest.TestCase):
         self.assertLess(worst, 8.0)
 
 
+class FlamyDcKickstandTest(unittest.TestCase):
+    """Flamy 1's stand is an MG90S parking leg: it parks the robot and nothing more."""
+
+    def _run(self, sim, seconds, hb=True):
+        from perceptx_studio import protocol as P
+        for i in range(int(seconds / 0.01)):
+            if hb and i % 10 == 0:
+                sim.handle(P.HEARTBEAT, P.heartbeat(int(sim.time * 1000)), P.SRC_STUDIO)
+            sim.step(0.01)
+
+    def test_model_and_firmware_numbers(self):
+        import json
+        import re
+        sim = load_sim("flamy_dc", REPO_ROOT)()
+        SR = sim.runtime.__class__.__module__ and __import__("sys").modules[sim.runtime.__class__.__module__]
+        mp = json.loads((REPO_ROOT / "robots/flamy_dc/cad/mass_properties.json").read_text())
+        self.assertIn("MG90S", mp["stand"]["servo"]["model"])
+        self.assertAlmostEqual(float(sim.m.actuator_forcerange[sim._sa_id][1]), 0.2157, places=3)   # was 1.96 (DS3218MG)
+        self.assertEqual(sim.geom.kind, SR.TAIL)
+        self.assertAlmostEqual(sim.geom.park_pitch_deg(), -9.0, places=1)
+        self.assertEqual(mp["stand"]["parking"]["servo_holding_torque_nm"], 0.0)
+        self.assertLess(mp["stand"]["parking"]["park"]["torque_about_axis_nm"], 0.0)   # the floor pushes the leg into its stop
+        cfg = (REPO_ROOT / "robots/flamy/firmware/src/flamy_config.h").read_text()
+        blk = cfg[cfg.index("#if defined(FLAMY_ROBOT_DC)"):cfg.index("// --- robot profile, no -DFLAMY_ROBOT_*")]
+        val = lambda name: float(re.search(rf"#define {name} (-?[\d.]+)f", blk).group(1))
+        self.assertIn("#define STAND_TAIL 1", blk)
+        for name, want in (("STAND_PIVOT_X_M", sim.geom.pivot_x), ("STAND_PIVOT_Z_M", sim.geom.pivot_z),
+                           ("STAND_LEG_M", sim.geom.leg), ("STAND_TAIL_DOWN_RAD", sim.geom.q_down)):
+            self.assertAlmostEqual(val(name), want, places=5, msg=name)
+        robots = {r["id"]: r for r in registry.load_robots(REPO_ROOT / "robots")}
+        for rid in ("flamy", "flamy_dc"):
+            r = robots[rid]
+            self.assertIn("MG90S", r["components"]["stand_servo"]["type"], rid)
+            self.assertAlmostEqual(r["components"]["stand_servo"]["stall_torque_nm"], 0.216, msg=rid)
+            self.assertEqual(r["limits"], {"self_righting": False, "fall_catch": False, "park": "stand"}, rid)
+            groups = {g["title"]: g["params"] for g in r["workspace"]["tune"]["groups"]}
+            self.assertNotIn("stand_rest_deg", groups["Kickstand"], rid)    # one lean: nothing to set
+
+    def test_park_stand_up_and_no_get_up_from_the_back(self):
+        from perceptx_studio import protocol as P
+        sim = load_sim("flamy_dc", REPO_ROOT)()
+        sim.start_balancing(P.SRC_STUDIO)
+        self._run(sim, 1.5)
+        sim.handle(P.ARM, P.arm(False), P.SRC_STUDIO)                # disarm: rest down onto the leg
+        self._run(sim, 7.0)
+        self.assertEqual(sim.fsm, 10, "resting")
+        self.assertAlmostEqual(sim.true_pitch_deg(), -9.0, delta=1.0)
+        hold = []
+        for _ in range(100):
+            sim.step(0.01)
+            hold.append(abs(float(sim.d.actuator_force[sim._sa_id])))
+        self.assertLess(max(hold), 0.07)                             # under a third of the MG90S stall torque
+        sim.handle(P.ARM, P.arm(True), P.SRC_STUDIO)                 # arm: the wheels stand it up
+        self._run(sim, 5.0)
+        self.assertEqual(sim.fsm, 3, "balancing")
+        self.assertLess(sim.stand_deg(), 5.0)
+        sim.push(-3.5, 0.3)                                          # knocked over backward: no catch
+        self._run(sim, 5.0)
+        self.assertEqual(sim.fsm, 4, "fallen")
+        sim.drain_logs()
+        sim.handle(P.ARM, P.arm(False), P.SRC_STUDIO)
+        self._run(sim, 0.3)
+        sim.handle(P.ARM, P.arm(True), P.SRC_STUDIO)                 # get-up from the back: tries, fails, says so
+        self._run(sim, 4.0)
+        self.assertEqual(sim.fsm, 4, "fallen")
+        self.assertLess(sim.stand_cmd, 1.0)
+        self.assertTrue(any("help me up" in t for _, t in sim.drain_logs()))
+
+
 class FlamyDcStudioTest(unittest.IsolatedAsyncioTestCase):
     """Through the real server: pick Flamy 1 in the switcher, its own simulator starts and reports state."""
 

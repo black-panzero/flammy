@@ -3,11 +3,10 @@
 #include "skill_policy.h"
 #include "../../../../skills/balance/policy.h"
 #include "../../../../skills/get_up/policy.h"
-#include "../../../../skills/rest_down/policy.h"
 #include "../../../../skills/turn_left/policy.h"
 #include "../../../../skills/turn_right/policy.h"
 
 namespace skills {
-static const Policy* const GENERATED_POLICIES[] = {&balance_policy, &get_up_policy, &rest_down_policy, &turn_left_policy, &turn_right_policy};
-constexpr size_t N_GENERATED_POLICIES = 5;
+static const Policy* const GENERATED_POLICIES[] = {&balance_policy, &get_up_policy, &turn_left_policy, &turn_right_policy};
+constexpr size_t N_GENERATED_POLICIES = 4;
 }  // namespace skills

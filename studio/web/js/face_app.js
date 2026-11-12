@@ -3,9 +3,10 @@
 // (or set by a running move) appears here, and a pick made here appears in Studio. Tap the face for controls.
 import { EXPRESSIONS, THEMES, THEME, EXPR, flatPose, resolveExpr } from './face/face_model.js';
 import { drawScreen } from './face/face_render.js';
+import { createSensors } from './face_sensors.js';
 
 const $ = (id) => document.getElementById(id);
-const canvas = $('face'), lost = $('lost'), sheet = $('sheet');
+const canvas = $('face'), lost = $('lost'), sheet = $('sheet'), nudge = $('nudge');
 const ctx = canvas.getContext('2d');
 const read = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
@@ -22,7 +23,7 @@ const st = {
 
 // ---------------------------------------------------------------- link to Studio
 const qs = new URLSearchParams(location.search);
-let sock = null, opening = false, backoff = 400, wsUrl = qs.get('ws') || null, lastRx = 0;
+let sock = null, opening = false, backoff = 400, wsUrl = qs.get('ws') || null, lastRx = 0, httpsPort = null;
 const deviceName = () => {
   const ua = navigator.userAgent;
   return /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad'
@@ -36,12 +37,14 @@ async function findUrl() {
     const cfg = await (await fetch('/api/config', { signal: ctl.signal, cache: 'no-store' })).json();
     if (cfg?.ws_port) port = cfg.ws_port;
     if (cfg?.ws_face) path = cfg.ws_face;
-    wsUrl = `ws://${location.hostname || 'localhost'}:${port}${path}`;   // only remembered once Studio answered
+    httpsPort = cfg?.https_port ?? null;
+    wsUrl = `${cfg?.ws_scheme || (location.protocol === 'https:' ? 'wss' : 'ws')}://${location.hostname || 'localhost'}:${port}${path}`;   // only remembered once Studio answered
     return wsUrl;
-  } catch { return `ws://${location.hostname || 'localhost'}:${port}${path}`; }
+  } catch { return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:${port}${path}`; }
 }
-const hello = () => send({ type: 'hello', name: deviceName(), standalone: standalone(), w: innerWidth, h: innerHeight });
-function send(msg) { if (sock && sock.readyState === 1) { sock.send(JSON.stringify(msg)); return true; } return false; }
+const hello = () => send({ type: 'hello', name: deviceName(), standalone: standalone(), secure: window.isSecureContext === true, w: innerWidth, h: innerHeight });
+// `droppable`: skip it when the socket is backed up (camera frames on weak Wi-Fi), never queue stale ones
+function send(msg, droppable) { if (sock && sock.readyState === 1 && !(droppable && sock.bufferedAmount > 120000)) { sock.send(JSON.stringify(msg)); return true; } return false; }
 async function connect() {
   if (opening || (sock && sock.readyState <= 1)) return;   // one socket at a time (pageshow, online and the timer all ask)
   opening = true;
@@ -55,6 +58,10 @@ async function connect() {
     lastRx = Date.now();
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     if (m?.type === 'face') onFace(m);
+    else if (m?.type === 'face_look') { lookT = { x: +m.x || 0, y: +m.y || 0 }; sharedAt = now(); }
+    else if (m?.type === 'face_blink') { blinkAt = now(); sharedAt = now(); }
+    else if (m?.type === 'face_react') reactTo(m.expr, m.ms);
+    else if (m?.type === 'say') sensors.say(m.text);
   };
   ws.onclose = () => { if (sock === ws) { sock = null; setOn(false); retry(); } };
   ws.onerror = () => { /* onclose follows */ };
@@ -85,8 +92,15 @@ function onFace(m) {
 
 // ---------------------------------------------------------------- face state
 let pose = flatPose(st.expr), target = pose;
-function setExpr(k, mine) { st.expr = k; target = flatPose(k); write('face.expr', k); if (mine) send({ type: 'face', expr: k }); paintSheet(); }
+function setExpr(k, mine) { st.expr = k; clearTimeout(reactTimer); target = flatPose(k); write('face.expr', k); if (mine) send({ type: 'face', expr: k }); paintSheet(); }
 function setTheme(k, mine) { st.theme = k; write('face.theme', k); document.body.style.background = THEME[k].bg; if (mine) send({ type: 'face', theme: k }); paintSheet(); }
+// a short reaction (shaken -> dizzy ...), then back to the shared face
+let reactTimer = 0;
+function reactTo(expr, ms) {
+  const k = resolveExpr(expr); if (!k) return;
+  target = flatPose(k); clearTimeout(reactTimer);
+  reactTimer = setTimeout(() => { target = flatPose(st.expr); }, Math.max(300, Math.min(10000, +ms || 2500)));
+}
 function setRot(r) { st.rot = r; write('face.rot', String(r)); layout(); paintSheet(); }
 
 // ---------------------------------------------------------------- drawing
@@ -101,15 +115,18 @@ function layout() {
 }
 const now = () => performance.now() / 1000;
 let last = now(), blinkAt = -10, nextBlink = now() + 2, look = { x: 0, y: 0 }, lookT = { x: 0, y: 0 }, nextLook = now() + 1.5;
+let sharedAt = -100;   // Studio decides glances and blinks so every screen moves together; alone, the page does its own
 const blinkAmt = (t, at) => { const p = (t - at) / 0.17; return p < 0 || p > 1 ? 0 : Math.sin(p * Math.PI); };
 function frame() {
   const t = now(), dt = Math.min(0.1, t - last); last = t;
   const k = 1 - Math.exp(-dt * 11);
   for (const n in target) pose[n] += (target[n] - pose[n]) * k;
-  if (t >= nextBlink) { blinkAt = t; nextBlink = t + 2.5 + Math.random() * 3.5; if (Math.random() < 0.2) nextBlink = t + 0.32; }
-  if (!reduced()) {
+  const alone = t - sharedAt > 8;
+  if (alone && t >= nextBlink) { blinkAt = t; nextBlink = t + 2.5 + Math.random() * 3.5; if (Math.random() < 0.2) nextBlink = t + 0.32; }
+  if (reduced()) lookT = { x: 0, y: 0 };
+  else if (alone) {
     if (t >= nextLook) { nextLook = t + 1.2 + Math.random() * 2.6; lookT = Math.random() < 0.3 ? { x: 0, y: 0 } : { x: (Math.random() * 2 - 1) * 0.5, y: (Math.random() * 2 - 1) * 0.32 }; }
-  } else lookT = { x: 0, y: 0 };
+  }
   const kl = 1 - Math.exp(-dt * 16);
   look = { x: look.x + (lookT.x - look.x) * kl, y: look.y + (lookT.y - look.y) * kl };
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -119,7 +136,7 @@ function frame() {
 
 // ---------------------------------------------------------------- controls sheet (tap the face)
 const exprBtns = new Map(), themeBtns = new Map();
-let statusEl, statusTitle, statusSub, rotBtn, noteInstall, noteAwake, noteTurn;
+let statusEl, statusTitle, statusSub, rotBtn, noteInstall, noteAwake, noteTurn, sensBtn, camBtn, reactBtn, sensChips, sensNote;
 function buildSheet() {
   const inner = el('div', 'sh-inner');
   const top = el('div', 'sh-top');
@@ -133,11 +150,18 @@ function buildSheet() {
   for (const th of THEMES) { const b = el('button', 'sh-b', th.label); b.type = 'button'; b.onclick = () => setTheme(th.id, true); themeBtns.set(th.id, b); styles.append(b); }
   const row = el('div', 'sh-row');
   rotBtn = el('button', 'sh-b'); rotBtn.type = 'button'; rotBtn.onclick = () => setRot(st.rot === 0 ? 90 : st.rot === 90 ? 270 : 0);
-  const studio = el('a', 'sh-link', 'Open Studio'); studio.href = './';
+  const studio = el('a', 'sh-link', 'Open the app'); studio.href = 'phone.html';
   row.append(rotBtn, studio);
   noteTurn = el('p', 'sh-note'); noteInstall = el('p', 'sh-note', 'To install: tap Share in Safari, then Add to Home Screen. Opened from the home screen it runs full screen.');
   noteAwake = el('p', 'sh-note', 'To keep the screen on: Settings, Display & Brightness, Auto-Lock, Never.');
-  inner.append(top, el('div', 'sh-label', 'Expression'), grid, el('div', 'sh-label', 'Style'), styles, row, noteTurn, noteInstall, noteAwake);
+  const srow = el('div', 'sh-row');
+  sensBtn = el('button', 'sh-b'); sensBtn.type = 'button'; sensBtn.onclick = () => { if (sensors.state.on) sensors.disable(); else if (sensors.secure) { sensors.enable(); keepAwake(); } paintSheet(); };
+  camBtn = el('button', 'sh-b'); camBtn.type = 'button'; camBtn.onclick = () => sensors.setFacing(sensors.state.facing === 'user' ? 'environment' : 'user');
+  reactBtn = el('button', 'sh-b'); reactBtn.type = 'button'; reactBtn.onclick = () => sensors.setReact(!sensors.state.react);
+  srow.append(sensBtn, camBtn, reactBtn);
+  sensChips = el('div', 'sh-chips'); sensNote = el('div', 'sh-note sh-steps');
+  inner.append(top, el('div', 'sh-label', 'Expression'), grid, el('div', 'sh-label', 'Style'), styles, row,
+    el('div', 'sh-label', 'Phone sensors'), srow, sensChips, sensNote, noteTurn, noteInstall, noteAwake);
   sheet.append(inner);
 }
 function paintSheet() {
@@ -153,11 +177,29 @@ function paintSheet() {
   const want = st.orientation;
   noteTurn.hidden = !want || (want === 'landscape') === viewLand;
   noteTurn.textContent = `${st.robot || 'This robot'} carries the phone in ${want}. Turn the phone, or use Turn face if rotation is locked.`;
+  const ss = sensors.state, sx = sensors.status;
+  sensBtn.textContent = ss.on ? 'Sensors on' : 'Turn on sensors'; sensBtn.setAttribute('aria-pressed', String(ss.on)); sensBtn.disabled = !sensors.secure;
+  camBtn.textContent = ss.facing === 'user' ? 'Front camera' : 'Rear camera';
+  reactBtn.textContent = ss.react ? 'Reacts to motion' : 'No reactions'; reactBtn.setAttribute('aria-pressed', String(ss.react));
+  sensChips.replaceChildren(...(ss.on ? [['motion', 'Motion'], ['camera', 'Camera'], ['mic', 'Microphone'], ['location', 'Location'], ['speech', 'Voice'], ['battery', 'Battery']] : []).map(([k, l]) => {
+    const c = el('span', 'sh-chip' + (sx[k] === 'on' ? ' is-on' : sx[k] === 'denied' ? ' is-bad' : ''), `${l}${sx[k] === 'on' ? '' : ': ' + sx[k]}`); return c; }),
+    ...(ss.on ? [el('span', 'sh-chip' + (wakeLock ? ' is-on' : ''), wakeLock ? 'Screen stays on' : 'Screen stays on: no')] : []));
+  sensNote.hidden = sensors.secure;
+  if (!sensors.secure && !sensNote.childElementCount) {
+    const host = location.hostname, sec = `https://${host}:${httpsPort || 8443}/face.html`;
+    const a1 = el('a', null, 'Install Studio\'s certificate'); a1.href = '/ca.crt';
+    const a2 = el('a', null, sec); a2.href = sec;
+    const li = (...kids) => { const x = el('li'); x.append(...kids); return x; };
+    const ol = el('ol');
+    ol.append(li(a1, ' (tap Allow).'), li('Settings, General, VPN & Device Management: tap the Perceptx Studio profile, Install.'),
+      li('Settings, General, About, Certificate Trust Settings: switch Perceptx Studio on.'), li('Open ', a2, ' in Safari and Add to Home Screen again.'));
+    sensNote.append(el('span', null, 'iOS only lets a page use the sensors on a secure address. Once, on this phone:'), ol);
+  }
   noteInstall.hidden = standalone();
   noteAwake.hidden = !!wakeLock;
 }
 function showSheet(on) { sheet.hidden = !on; if (on) paintSheet(); }
-canvas.addEventListener('click', () => showSheet(sheet.hidden));
+canvas.addEventListener('click', () => { if (!nudge.hidden) { sensors.enable(); keepAwake(); paintNudge(); return; } showSheet(sheet.hidden); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') showSheet(false); });
 document.addEventListener('gesturestart', (e) => e.preventDefault());   // no pinch zoom on the face
 
@@ -174,8 +216,11 @@ addEventListener('pageshow', reconnectNow);
 let resizeTimer = 0;
 addEventListener('resize', () => { layout(); paintSheet(); clearTimeout(resizeTimer); resizeTimer = setTimeout(hello, 300); });
 
+const sensors = createSensors({ send, onChange: () => { paintSheet(); paintNudge(); }, onReact: (expr, ms) => { reactTo(expr, ms); send({ type: 'face_react', expr, ms }); } });
+// sensors were on last time: iOS wants a tap before it hands them out again, so the next tap does that
+function paintNudge() { nudge.hidden = !(sensors.secure && sensors.wanted() && !sensors.state.on); }
 buildSheet();
 document.body.style.background = THEME[st.theme].bg;
-layout(); paintSheet(); keepAwake(); connect();
+layout(); paintSheet(); paintNudge(); keepAwake(); connect();
 requestAnimationFrame(frame);
-window.__face = st;   // for tests and the console
+window.__face = st; window.__sensors = sensors; window.__eyes = () => ({ x: lookT.x, y: lookT.y, blinkAt, shared: now() - sharedAt < 8 });   // for tests and the console

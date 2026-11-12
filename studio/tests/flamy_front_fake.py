@@ -1,9 +1,12 @@
-"""Fake Flamy model with a front kickstand, for testing the sim / skill code before the CAD has one.
+"""Fake Flamy model with strong swing kickstands, front and rear, for testing the swing-leg and front-stand code.
 
-Clones the rear `stand` body of robots/flamy/mjcf/flamy.xml into a mirrored `front_stand` body (pivot x -> -x,
-hinge axis +y so + swings the leg forward/down, collision geoms mirrored, no visual mesh) with a
-`front_stand_servo` like `stand_servo`, plus the front_stand_pos/vel/torque/touch sensors. Whatever the CAD
-currently generates for the rear stand is reused, so the fake follows mass / geometry changes of either drive model.
+No real Flamy has such legs any more: Flamy 1, 2 and 3 carry an MG90S parking leg at the back (skill runtime kind
+TAIL) and nothing at the front. The shared sim / skill code still has the swing leg (a servo strong enough to push
+the body up and to catch a fall) and the optional front stand, so this fake keeps them covered: it takes
+robots/flamy/mjcf/flamy.xml (body, wheels, head as the CAD generates them), swaps the rear parking leg for the
+161 mm leg on a 1.96 N m servo that Flamy 2 had before (LEGACY below, frozen numbers), mirrors that leg to the
+front (`front_stand_joint`, 0 = stowed against the front, + = swings forward and down; `front_stand_servo`; the
+front_stand_pos/vel/torque/touch sensors) and drops the `stand_park_only` flag.
 """
 import os
 import re
@@ -23,6 +26,22 @@ def _mirror_vec(text: str, idx=(0,), n=3) -> str:
     return " ".join(repr(x) for x in v)
 
 
+# Flamy 2's rear kickstand before the MG90S parking leg (robots/flamy/mjcf/flamy.xml at v0.7.0): a 161 mm cranked
+# leg on a DS3218MG-class servo, pivot at x -33, z 20 mm, range 0..135 deg.
+LEGACY_STAND = """<body name="stand" pos="-0.033 0 0.02">
+        <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 2.35619" damping="0.280802" armature="0.002" frictionloss="0.03"/>
+        <inertial pos="-0.00890449 0.00241132 0.0796303" mass="0.0337902" fullinertia="0.000151298 0.000132488 2.1447e-05 -7.25529e-07 1.05004e-05 6.4882e-06"/>
+        <geom name="stand_foot" type="capsule" fromto="-0.014 -0.028 0.16 -0.014 0.028 0.16" size="0.006"
+              group="3" density="0" friction="1.0 0.005 0.0001" rgba="0.1 0.1 0.1 0.5"/>
+        <geom name="stand_arm_l" class="flamy_col" type="capsule" fromto="0 0.028 0 -0.009 0.028 0.024" size="0.004"/>
+        <geom name="stand_arm_l2" class="flamy_col" type="capsule" fromto="-0.009 0.028 0.024 -0.014 0.028 0.16" size="0.0035"/>
+        <geom name="stand_arm_r" class="flamy_col" type="capsule" fromto="0 -0.028 0 -0.009 -0.028 0.024" size="0.004"/>
+        <geom name="stand_arm_r2" class="flamy_col" type="capsule" fromto="-0.009 -0.028 0.024 -0.014 -0.028 0.16" size="0.0035"/>
+        <site name="stand_foot" type="capsule" fromto="-0.014 -0.028 0.16 -0.014 0.028 0.16" size="0.008" rgba="0 0 0 0" group="4"/>
+      </body>"""
+LEGACY_SERVO = {"kp": "22", "ctrlrange": "0 2.35619", "forcerange": "-1.96 1.96"}
+
+
 def write_front_scene(out_dir: str) -> str:
     """Write flamy_front.xml + scene_front.xml into out_dir; returns the scene path."""
     tree = ET.parse(MJCF / "flamy.xml")
@@ -30,9 +49,21 @@ def write_front_scene(out_dir: str) -> str:
     comp = root.find("compiler")
     comp.set("meshdir", str((MJCF / comp.get("meshdir", "../meshes")).resolve()))
     base = root.find(".//body[@name='base_link']")
-    rear = base.find("body[@name='stand']")
-    if rear is None:
-        raise RuntimeError("flamy.xml has no rear stand to mirror")
+    old = base.find("body[@name='stand']")
+    if old is None:
+        raise RuntimeError("flamy.xml has no rear stand to replace")
+    idx = list(base).index(old)
+    base.remove(old)
+    rear = ET.fromstring(LEGACY_STAND)
+    base.insert(idx, rear)                      # same place: joint indices do not move
+    for cust in root.findall("custom"):         # a swing leg, not a parking leg
+        for n in cust.findall("numeric[@name='stand_park_only']"):
+            cust.remove(n)
+    for g in base.findall("geom"):              # the parking leg's bracket, servo and rear guard are not on this robot
+        if g.get("name") in ("col_stand_bracket", "col_rear_guard"):
+            base.remove(g)
+        elif g.get("name") == "col_servo":
+            g.set("pos", "-0.033 0 0.01"); g.set("size", "0.01 0.018 0.02")
     front = ET.fromstring(ET.tostring(rear))
     front.set("name", "front_stand")
     front.set("pos", _mirror_vec(front.get("pos")))
@@ -57,6 +88,8 @@ def write_front_scene(out_dir: str) -> str:
     base.append(front)
     act = root.find("actuator")
     servo = act.find("position[@name='stand_servo']")
+    for k, v in LEGACY_SERVO.items():
+        servo.set(k, v)
     fs = ET.fromstring(ET.tostring(servo))
     fs.set("name", "front_stand_servo")
     fs.set("joint", "front_stand_joint")

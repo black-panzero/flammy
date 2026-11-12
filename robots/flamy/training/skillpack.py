@@ -52,7 +52,7 @@ EVAL_SCENARIOS: Dict[str, List[tuple]] = {
                 ("balance_track", "ramp"), ("balance_track", "step")],
     "get_up": [("get_up_rest", "flat"), ("get_up_rest", "rough"), ("get_up_nose", "flat"), ("get_up_guard", "flat")],
     "rest_down": [("rest_down", "flat"), ("rest_down", "rough")],
-    "catch": [("catch", "flat"), ("catch", "rough")],
+    # no "catch": Flamy's stand is an MG90S parking leg, it cannot catch a fall (envs.task_catch says so if asked)
     "turn_left": [("turn_left", "flat"), ("turn_left", "rough")],
     "turn_right": [("turn_right", "flat"), ("turn_right", "rough")],
     "drive_straight": [("drive_straight", "flat"), ("drive_straight", "rocks")],
@@ -68,8 +68,7 @@ SPACES: Dict[str, List[tuple]] = {
                   ("rtol", 0.05, 0.6)],
     "get_up": [("GETUP_HANDOVER_DEG", 3.0, 14.0), ("SWING_ACCEL", 10.0, 30.0), ("SWING_CATCH_DEG", 6.0, 25.0),
                ("GETUP_SETTLE_S", 0.1, 0.6)],
-    "rest_down": [("REST_TOUCH_DEG", 4.0, 14.0), ("REST_LEAN_DEG", 1.5, 8.0), ("REST_LEAN_S", 0.2, 1.5)],
-    "catch": [("CATCH_FAST_MAX_ALPHA", 25.0, 60.0), ("CATCH_SLOW_DPS", 15.0, 150.0), ("CATCH_HOLD_S", 0.05, 1.0)],
+    "rest_down": [("REST_LEAN_DEG", 1.5, 8.0), ("REST_LEAN_S", 0.2, 1.5)],   # REST_TOUCH_DEG has no effect on a parking leg
     "drive_straight": [("DRIVE_SPEED", 0.1, 0.5), ("DRIVE_GAIN", 0.5, 6.0, "log")],
 }
 SPACES["turn_right"] = SPACES["turn_left"]

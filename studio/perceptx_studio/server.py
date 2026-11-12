@@ -25,6 +25,7 @@ from .logs import LogBuffer
 from .missions import MissionRunner, Places
 from .phone import PhoneLink
 from .recorder import Recorder
+from .sessions import NAV_IDLE_MODES, Session
 from .sim_robot import TERRAINS, SimRobot
 from .sims import load_sim, sim_status
 from .trainer import Trainer
@@ -39,6 +40,27 @@ REPO_ROOT = STUDIO_DIR.parent
 UI_STATE_HZ = 30.0
 UI_JOINTS_HZ = 20.0
 UI_TELEM_HZ = 30.0   # imu / actuators relay (STUDIO_API.md)
+PHONE_STATE_HZ = 10.0        # `state` to a role-phone /ui connection (STUDIO_API.md "Phone app")
+PHONE_DRIVE_RECENT_S = 1.0   # a phone that drove this recently and drops -> stop the robot
+PHONE_DRIVE_SILENCE_S = 0.6  # ... or goes silent this long after a non-zero drive
+PHONE_NAV_FRESH_S = 3.0      # `phone_nav` older than this is not put in the welcome
+DISCOVER_S = 1.5
+
+
+class WebPhone:
+    """A /ui connection that said `client {role: "phone"}`: the phone web app (web/phone.html)."""
+    __slots__ = ("info", "w", "h", "want", "state_tx", "drive_t", "moving")
+
+    def __init__(self, addr: Optional[str]) -> None:
+        # `info` is what Studio windows see in `phone.web`
+        self.info: Dict[str, Any] = {"name": "Phone", "addr": addr, "role": "phone", "standalone": False,
+                                     "secure": False, "showing": "", "sensors": {}}
+        self.w: Optional[int] = None
+        self.h: Optional[int] = None
+        self.want: frozenset = frozenset()
+        self.state_tx = 0.0     # last `state` sent to it (10 Hz)
+        self.drive_t = 0.0      # last `drive` it sent
+        self.moving = False     # ... and whether that one was non-zero
 
 
 @dataclass
@@ -70,7 +92,9 @@ class Studio:
         self.logbuf = logbuf or LogBuffer()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self._loop_thread = 0
-        self.ui: Set[ServerConnection] = set()
+        self.ui: Set[ServerConnection] = set()               # every /ui connection
+        self.ui_phones: Dict[ServerConnection, WebPhone] = {}   # the ones that are the phone app
+        self._ui_plain: Set[ServerConnection] = set()        # the rest (desktop windows): they get everything
         self.data_root = Path(cfg.data_dir)
         self.ws_root, self.shared_dir = data_layout(self.data_root)
         self.migrated = migrate_legacy(self.data_root)
@@ -126,6 +150,14 @@ class Studio:
         self._face_gaze = (0.0, 0.0)
         self.phone_sensors: Optional[Dict[str, Any]] = None   # last `phone_sensors` relayed (memory only)
         self._face_before_move: Optional[str] = None
+        self.phone_nav: Optional[Dict[str, Any]] = None       # last `phone_nav` relayed (the phone's autopilot)
+        self._phone_nav_t = 0.0
+        self._drive_src: Any = None                           # the connection the last `drive` came from
+        self._scan_waiters: Optional[list] = None             # connections waiting for a running `discover`
+        self.sessions: Dict[ServerConnection, Session] = {}   # every connection on /ui, /face and /phone
+        self.started = time.time()
+        self._sessions_sig: Any = None                        # what the last `sessions` said (without the times)
+        self._sessions_tx = 0.0
 
     # ================================================================ lifecycle
     async def start(self) -> None:
@@ -152,6 +184,7 @@ class Studio:
             await self._start_tls()
         self._tasks.append(asyncio.create_task(self._face_life_loop()))
         self._tasks.append(asyncio.create_task(self._status_loop()))
+        self._tasks.append(asyncio.create_task(self._phone_drive_watch()))
         if self.cfg.sim:
             await self.start_sim()
             if self.sim.running:
@@ -411,12 +444,27 @@ class Studio:
             log.debug("param snapshot skipped: %s", e)
 
     # ================================================================ broadcast helpers
-    def broadcast(self, msg: Dict[str, Any]) -> None:
+    def broadcast(self, msg: Dict[str, Any], skip: Any = None) -> None:
+        """To every Studio window, and to each phone app connection that asked for this type (`client.want`;
+        `state` at 10 Hz for those)."""
         if self.loop is not None and threading.get_ident() != self._loop_thread:
-            self.loop.call_soon_threadsafe(self.broadcast, msg)
+            self.loop.call_soon_threadsafe(self.broadcast, msg, skip)
             return
-        if self.ui:
-            broadcast(self.ui, json.dumps(msg, separators=(",", ":"), default=_json_default))
+        to: Any = self._ui_plain
+        if self.ui_phones:
+            t = msg.get("type")
+            extra = [ws for ws, p in self.ui_phones.items() if t in p.want or t == "hello"]
+            if extra and t == "state":
+                now = time.monotonic()
+                extra = [ws for ws in extra if now - self.ui_phones[ws].state_tx >= 1.0 / PHONE_STATE_HZ - 0.002]
+                for ws in extra:
+                    self.ui_phones[ws].state_tx = now
+            if extra:
+                to = self._ui_plain.union(extra)
+        if skip is not None and skip in to:
+            to = to - {skip}
+        if to:
+            broadcast(to, json.dumps(msg, separators=(",", ":"), default=_json_default))
 
     def _log_sink(self, entry: Dict[str, Any]) -> None:
         self.broadcast(entry)
@@ -430,7 +478,9 @@ class Studio:
     def face_displays_message(self) -> Dict[str, Any]:
         port = self._http.port if self._http is not None else self.cfg.http_port
         ips = lan_addresses()
-        return {"type": "face_displays", "displays": list(self.faces.values()),
+        on_app = [{**{k: p.info[k] for k in ("name", "addr", "standalone", "secure", "sensors")}, "w": p.w, "h": p.h,
+                   "role": "phone"} for p in self.ui_phones.values() if p.info["showing"] == "face"]
+        return {"type": "face_displays", "displays": list(self.faces.values()) + on_app,
                 "urls": [f"http://{ip}:{port}/face.html" for ip in ips],
                 "secure_urls": [f"https://{ip}:{self.tls['https_port']}/face.html" for ip in ips] if self.tls else []}
 
@@ -445,8 +495,7 @@ class Studio:
         msg = {"type": "face_look", "x": round(max(-1.0, min(1.0, _num(x))), 3),
                "y": round(max(-1.0, min(1.0, _num(y))), 3)}
         self._face_gaze = (msg["x"], msg["y"])
-        if self.ui - {skip}:
-            broadcast(self.ui - {skip}, json.dumps(msg, separators=(",", ":")))
+        self.broadcast(msg, skip)
         self._to_faces(msg, skip)
 
     def face_blink(self) -> None:
@@ -539,16 +588,54 @@ class Studio:
                 log.debug("face not saved: %s", err)
         self._send_face()
 
-    def _face_sensors(self, ws: ServerConnection, msg: Dict[str, Any]) -> None:
+    # ================================================================ sessions (STUDIO_API.md "Sessions")
+    def sessions_message(self) -> Dict[str, Any]:
+        """`sessions`: this Studio process (the host) and every connected device, with the role each one has
+        right now. `brain` is the id of the session doing perception / navigation for the robot, or null."""
+        import platform
+        import socket
+        now = time.monotonic()
+        owns = self.phone.owns_robot
+        computing = (["virtual robot"] if self.sim.running else []) + (["missions"] if self.missions.busy else [])
+        host = {"id": "studio", "kind": "host", "name": f"Studio on {socket.gethostname()}",
+                "device": {"Linux": "Linux PC", "Windows": "Windows PC", "Darwin": "Mac"}.get(platform.system(), "PC"),
+                "browser": None, "addr": None, "network": "this PC", "secure": None, "since": round(self.started, 1),
+                "last_activity": round(time.time(), 1), "role": "host", "computing": computing}
+        rows = [s.message(now, owns and ws is self.phone.ws) for ws, s in self.sessions.items()]
+        brain = next((r["id"] for r in rows if r["role"] == "brain"), None)
+        return {"type": "sessions", "sessions": [host] + rows, "brain": brain}
+
+    def _send_sessions(self, only_if_changed: bool = False) -> None:
+        msg = self.sessions_message()
+        sig = [{k: v for k, v in r.items() if k != "last_activity"} for r in msg["sessions"]]
+        if only_if_changed and sig == self._sessions_sig:
+            return
+        self._sessions_sig, self._sessions_tx = sig, time.monotonic()
+        self.broadcast(msg)
+
+    def phone_message(self) -> Dict[str, Any]:
+        """`phone`: the native app's status (`connected` and the rest mean the native app only) plus `web`,
+        the phone web app connections and face displays."""
+        web = [dict(p.info) for p in self.ui_phones.values()]
+        web += [{"name": d["name"], "addr": d["addr"], "role": "face", "standalone": d["standalone"],
+                 "secure": d["secure"], "showing": "face", "sensors": d["sensors"]} for d in self.faces.values()]
+        return {**self.phone.status(), "web": web}
+
+    def _web_changed(self) -> None:
+        self.broadcast(self.phone_message())
+        self.broadcast(self.face_displays_message())
+        self._send_sessions(only_if_changed=True)
+
+    def _face_sensors(self, d: Dict[str, Any], msg: Dict[str, Any]) -> None:
         """The phone's own sensors (web/js/face_sensors.js), relayed to Studio windows as `phone_sensors`.
+        `d` is the sender's entry (a face display or a phone app connection).
         Kept in memory only: nothing here is recorded or written to disk (it can hold a GPS position)."""
-        d = self.faces[ws]
         status = msg.get("status")
         if isinstance(status, dict):
             clean = {str(k)[:16]: str(v)[:24] for k, v in list(status.items())[:12]}
             if clean != d["sensors"]:
                 d["sensors"] = clean
-                self.broadcast(self.face_displays_message())
+                self._web_changed()
         out: Dict[str, Any] = {"type": "phone_sensors", "name": d["name"], "t": time.time()}
         for k in ("motion", "att", "mic", "geo", "battery", "screen", "net", "camera"):
             v = msg.get(k)
@@ -559,15 +646,133 @@ class Studio:
         self.phone_sensors = out
         self.broadcast(out)
 
-    def _face_frame(self, ws: ServerConnection, msg: Dict[str, Any]) -> None:
+    def _face_frame(self, name: str, msg: Dict[str, Any]) -> None:
         """A camera frame from the phone page -> the same `phone_frame` the iOS app sends (Live page camera)."""
         b64 = msg.get("jpeg_b64")
         if not isinstance(b64, str) or not 100 < len(b64) < 1_500_000 or self.phone.connected:
             return                                  # the native app's camera wins when it is connected
         self._last_face_frame = time.monotonic()
         self.broadcast({"type": "phone_frame", "jpeg_b64": b64, "w": int(_num(msg.get("w"))), "h": int(_num(msg.get("h"))),
-                        "t": time.time(), "detections": [], "camera": str(msg.get("camera") or "")[:12],
-                        "source": self.faces[ws]["name"]})
+                        "t": time.time(), "detections": _detections(msg.get("detections")),
+                        "camera": str(msg.get("camera") or "")[:12], "source": name})
+
+    def _phone_nav(self, p: WebPhone, msg: Dict[str, Any], ws: Any = None) -> None:
+        """The phone app's autopilot status -> `phone_nav` for Studio windows (the Live page camera pane)."""
+        free = msg.get("free")
+        free = [round(max(0.0, min(100.0, _num(x))), 3) for x in free[:3]] if isinstance(free, list) else []
+        target = msg.get("target")
+        if isinstance(target, dict):
+            target = {str(k)[:16]: (round(v, 4) if isinstance(v, float) and math.isfinite(v) else
+                                    v if isinstance(v, (int, bool)) or v is None else str(v)[:40])
+                      for k, v in list(target.items())[:8] if isinstance(v, (int, float, bool, str)) or v is None}
+        elif target is not None:
+            target = str(target)[:40]
+        out = {"type": "phone_nav", "name": p.info["name"], "t": time.time(),
+               "mode": str(msg.get("mode") or "")[:16], "status": str(msg.get("status") or "")[:24],
+               "reason": str(msg.get("reason") or "")[:80], "free": free if len(free) == 3 else None,
+               "blocked": bool(msg.get("blocked")), "target": target,
+               "v": round(_num(msg.get("v")), 3), "w": round(_num(msg.get("w")), 3)}
+        self.phone_nav, self._phone_nav_t = out, time.monotonic()
+        self.broadcast(out, skip=ws)
+
+    def _client(self, ws: ServerConnection, msg: Dict[str, Any]) -> None:
+        """`client` on /ui: the connection says what it is. role "phone" = the phone web app: it gets only
+        the message types it lists in `want` and is listed in `phone.web`. Anything else = a Studio window."""
+        if msg.get("role") != "phone":
+            se = self.sessions.get(ws)
+            if se is not None:
+                se.kind, se.showing = "studio", ""
+                if msg.get("name"):
+                    se.name = str(msg["name"])[:40]
+            if self.ui_phones.pop(ws, None) is not None:
+                self._ui_plain.add(ws)
+            self._web_changed()
+            return
+        p = self.ui_phones.get(ws)
+        new = p is None
+        if p is None:
+            ra = getattr(ws, "remote_address", None)
+            p = WebPhone(ra[0] if ra else None)
+        before = (dict(p.info), p.w, p.h)
+        if "name" in msg or new:
+            p.info["name"] = str(msg.get("name") or "Phone")[:40]
+        for k in ("standalone", "secure"):
+            if k in msg:
+                p.info[k] = bool(msg[k])
+        if "showing" in msg:
+            p.info["showing"] = str(msg.get("showing") or "")[:16]
+        if "w" in msg:
+            p.w = int(_num(msg.get("w"))) or None
+        if "h" in msg:
+            p.h = int(_num(msg.get("h"))) or None
+        want = msg.get("want")
+        if isinstance(want, list):
+            p.want = frozenset(str(x)[:32] for x in want[:64] if isinstance(x, str))
+        se = self.sessions.get(ws)
+        if se is not None:
+            se.kind, se.name, se.showing = "phone", p.info["name"], p.info["showing"]
+        if new:
+            self.ui_phones[ws] = p
+            self._ui_plain.discard(ws)
+            log.info("phone app connected: %s from %s", p.info["name"], p.info["addr"])
+        if new or before != (p.info, p.w, p.h):
+            self._web_changed()
+
+    def _stop_for_phone(self, ws: Any, why: str) -> None:
+        """Zero the drive setpoint because the phone that was driving is gone or silent. Nothing is done
+        when a newer `drive` came from another connection."""
+        if self._drive_src is not ws:
+            return
+        self._drive_src = None
+        if self.transport() == "via_phone":
+            self._phone_cmd({"type": "drive", "v": 0.0, "w": 0.0})
+        else:
+            self.link.stop_drive()
+        self.logbuf.add("warn", f"drive stopped: {why}", "studio")
+
+    async def _phone_drive_watch(self) -> None:
+        """A phone app that stops sending `drive` after a non-zero command: stop now and say so. (On UDP the
+        link's own silence rule and the robot's DRIVE ttl already ramp to zero; this adds the explicit zero,
+        the log line and the via-phone path.)"""
+        while True:
+            await asyncio.sleep(0.2)
+            now = time.monotonic()
+            if self.ui and now - self._sessions_tx >= 1.0:     # role changes: at most one `sessions` a second
+                self._send_sessions(only_if_changed=True)
+            for ws, p in list(self.ui_phones.items()):
+                if p.moving and now - p.drive_t > PHONE_DRIVE_SILENCE_S:
+                    p.moving = False
+                    self._stop_for_phone(ws, f"{p.info['name']} stopped sending drive commands")
+
+    async def _discover(self, ws: Optional[ServerConnection]) -> None:
+        """`discover`: which robots answer on this network -> `discovered` to whoever asked."""
+        if self._scan_waiters is not None:
+            self._scan_waiters.append(ws)
+            return
+        self._scan_waiters = [ws]
+        try:
+            robots = await self.link.scan(DISCOVER_S)
+            err = None
+        except OSError as e:
+            robots, err = [], str(e)
+        waiters, self._scan_waiters = self._scan_waiters, None
+        for r in robots:
+            r["robot"] = self._robot_for_name(r.get("name"))
+        out = {"type": "discovered", "robots": robots, **({"error": err} if err else {})}
+        for w in dict.fromkeys(waiters):
+            await self._reply(w, out)
+
+    def _robot_for_name(self, name: Any) -> Optional[str]:
+        """The workspace an INFO name ("Flamy-A1B2") belongs to: the longest id or name it starts with."""
+        n = re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+        best: Optional[str] = None
+        size = 0
+        for rid, w in self.workspaces.items():
+            for cand in (rid, w.name):
+                c = re.sub(r"[^a-z0-9]", "", str(cand).lower())
+                if c and n.startswith(c) and len(c) > size:
+                    best, size = rid, len(c)
+        return best
 
     async def _face_session(self, ws: ServerConnection) -> None:
         """A face display: the phone showing the robot's face full screen (web/face.html). It gets `face`
@@ -578,10 +783,12 @@ class Studio:
         await ws.send(json.dumps(self.face_message(), separators=(",", ":")))
         gx, gy = self._face_gaze
         await ws.send(json.dumps({"type": "face_look", "x": gx, "y": gy}))
-        self.broadcast(self.face_displays_message())
+        self._web_changed()
         log.info("face display connected from %s (%d total)", self.faces[ws]["addr"], len(self.faces))
         try:
             async for raw in ws:
+                if ws in self.sessions:
+                    self.sessions[ws].last = time.time()
                 try:
                     msg = json.loads(raw)
                     if not isinstance(msg, dict):
@@ -590,26 +797,28 @@ class Studio:
                     if t == "hello":
                         d = self.faces[ws]
                         d["name"] = str(msg.get("name") or "Phone")[:40]
+                        if ws in self.sessions and msg.get("name"):
+                            self.sessions[ws].name = d["name"]
                         d["standalone"] = bool(msg.get("standalone"))
                         d["secure"] = bool(msg.get("secure"))
                         for k in ("w", "h"):
                             d[k] = int(_num(msg.get(k))) or None
-                        self.broadcast(self.face_displays_message())
+                        self._web_changed()
                     elif t == "face":
                         self.set_face(msg.get("expr"), msg.get("theme"), "phone screen")
                     elif t == "face_react":
                         self.face_react(msg.get("expr"), msg.get("ms"))
                     elif t == "sensors":
-                        self._face_sensors(ws, msg)
+                        self._face_sensors(self.faces[ws], msg)
                     elif t == "frame":
-                        self._face_frame(ws, msg)
+                        self._face_frame(self.faces[ws]["name"], msg)
                     elif t == "ping":
                         await ws.send('{"type":"pong"}')
                 except ValueError as e:
                     log.debug("face display message refused: %s", e)
         finally:
             self.faces.pop(ws, None)
-            self.broadcast(self.face_displays_message())
+            self._web_changed()
             log.info("face display disconnected (%d left)", len(self.faces))
 
     def transport(self) -> str:
@@ -900,22 +1109,41 @@ class Studio:
     # ================================================================ websocket
     async def _ws_handler(self, ws: ServerConnection) -> None:
         path = ws.request.path.split("?", 1)[0].rstrip("/") if ws.request else ""
-        if path == "/ui":
-            await self._ui_session(ws)
-        elif path == "/phone":
-            await self._phone_session(ws)
-        elif path == "/face":
-            await self._face_session(ws)
-        else:
+        kind = {"/ui": "studio", "/phone": "app", "/face": "face"}.get(path)
+        if kind is None:
             await ws.close(1008, "use /ui, /phone or /face")
+            return
+        ra, la = getattr(ws, "remote_address", None), getattr(ws, "local_address", None)
+        try:
+            ua = ws.request.headers.get("User-Agent") if ws.request else None
+            secure = ws.transport.get_extra_info("ssl_object") is not None
+        except Exception:
+            ua, secure = None, False
+        # an address of this machine: the one the client reached us on, when it is also where it comes from
+        self.sessions[ws] = Session(kind, ra[0] if ra else None, [la[0]] if la else [], secure, ua)
+        try:
+            if path == "/ui":
+                await self._ui_session(ws)
+            elif path == "/phone":
+                await self._phone_session(ws)
+            else:
+                await self._face_session(ws)
+        finally:
+            self.sessions.pop(ws, None)
+            self._send_sessions()
 
     async def _ui_session(self, ws: ServerConnection) -> None:
-        for msg in self._welcome():
+        se = self.sessions.get(ws)
+        for msg in self._welcome(se.id if se else None):
             await ws.send(json.dumps(msg, separators=(",", ":"), default=_json_default))
         self.ui.add(ws)
+        self._ui_plain.add(ws)
+        self._send_sessions()
         log.info("UI client connected (%d total)", len(self.ui))
         try:
             async for raw in ws:
+                if se is not None:
+                    se.last = time.time()
                 try:
                     msg = json.loads(raw)
                     if not isinstance(msg, dict):
@@ -933,11 +1161,22 @@ class Studio:
                     self.logbuf.add("error", f"{msg.get('type')} failed: {e}", "studio")
         finally:
             self.ui.discard(ws)
+            self._ui_plain.discard(ws)
+            p = self.ui_phones.pop(ws, None)
+            if p is not None:       # the phone app went away: never leave the robot driving on its last command
+                if p.moving and time.monotonic() - p.drive_t < PHONE_DRIVE_RECENT_S:
+                    self._stop_for_phone(ws, f"{p.info['name']} disconnected while driving")
+                if not self.ui_phones:
+                    self.phone_nav = None
+                self._web_changed()
+                log.info("phone app disconnected: %s", p.info["name"])
+            if self._drive_src is ws:
+                self._drive_src = None
             log.info("UI client disconnected (%d left)", len(self.ui))
 
-    def _welcome(self) -> list:
+    def _welcome(self, session: Optional[str] = None) -> list:
         out: list = [
-            {"type": "hello", "studio_version": __version__, "robots": self.robots_summary(),
+            {"type": "hello", "session": session, "studio_version": __version__, "robots": self.robots_summary(),
              "active_robot": self.robot_id, "params_schema": self.schema,
              "workspaces": self.workspace_cards(), "active_workspace": self.robot_id},
             self.workspace_message(),
@@ -948,7 +1187,8 @@ class Studio:
             *([self.setup_run.message()] if self.setup_run and self.setup_run.robot == self.robot_id else []),
             self.firmware_message(),
             *self.firmware.replay(self.robot_id),
-            self.phone.status(),
+            self.phone_message(),
+            self.sessions_message(),
             self.face_message(),
             self.face_displays_message(),
             {"type": "recording", **self.recorder.status()},
@@ -969,10 +1209,31 @@ class Studio:
         if self.last_joints:
             out.append(self.last_joints)
         out += [self.last_telem[k] for k in ("imu", "actuators") if k in self.last_telem]
+        if self.phone_nav and time.monotonic() - self._phone_nav_t < PHONE_NAV_FRESH_S:
+            out.append(self.phone_nav)
         return out
 
     async def handle_ui(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
         t = msg.get("type")
+        phone = self.ui_phones.get(ws) if ws is not None and self.ui_phones else None
+        if t == "client":                    # what this connection is (STUDIO_API.md "Phone app")
+            if ws is not None:
+                self._client(ws, msg)
+            return
+        if t == "discover":                  # runs beside the session: commands keep flowing meanwhile
+            asyncio.ensure_future(self._discover(ws))
+            return
+        if phone is not None and t in ("sensors", "frame", "nav"):
+            if t == "sensors":
+                self._face_sensors(phone.info, msg)
+            elif t == "frame":
+                self._face_frame(phone.info["name"], msg)
+            else:
+                self._phone_nav(phone, msg, ws)
+                se = self.sessions.get(ws)
+                if se is not None:      # doing perception / navigation for the robot right now -> "brain"
+                    se.nav_t = 0.0 if str(msg.get("mode") or "").lower() in NAV_IDLE_MODES else time.monotonic()
+            return
         if self.arena.handles(msg):          # arena, skills, skill_promote (studio/perceptx_studio/arena.py)
             for out in await asyncio.to_thread(self.arena.handle, msg):   # stop() may join the sim thread
                 await self._reply(ws, out)
@@ -982,6 +1243,11 @@ class Studio:
             self.recorder.command(msg)
         if t == "drive":
             v, w, vy = _num(msg.get("v")), _num(msg.get("w")), _num(msg.get("vy"))
+            self._drive_src = ws
+            if phone is not None:
+                phone.drive_t, phone.moving = time.monotonic(), bool(v or w or vy)
+            if (v or w or vy) and ws in self.sessions:
+                self.sessions[ws].drive_t = time.monotonic()
             self.robot_drive(v, w, vy)
         elif t in ("workspace", "robot"):  # `robot` select = the old alias of `workspace` select
             if msg.get("action", "select") != "select":
@@ -1006,14 +1272,15 @@ class Studio:
         elif t == "skill":
             self.robot_skill(msg.get("skill"), msg.get("action", "start"), msg.get("arg"))
         elif t == "face":   # the shared face: Face tab -> every face display (STUDIO_API.md "Face")
-            self.set_face(msg.get("expr"), msg.get("theme"), "studio", look=msg.get("look"))
+            self.set_face(msg.get("expr"), msg.get("theme"), "phone screen" if phone is not None else "studio",
+                          look=msg.get("look"))
         elif t == "face_look":   # the pointer in look mode "follow": the other windows and the phone follow it
             if self.face.get("look") == "follow":
                 self.face_look(msg.get("x"), msg.get("y"), skip=ws)
         elif t == "face_blink":
             self.face_blink()
         elif t == "face_react":
-            self.face_react(msg.get("expr"), msg.get("ms"), "studio")
+            self.face_react(msg.get("expr"), msg.get("ms"), "phone screen" if phone is not None else "studio")
         elif t == "move":   # expressive moves / emotes (robot.yaml `moves:`; STUDIO_API.md "Moves")
             self.robot_move(msg.get("name"), msg.get("action", "start"), msg.get("arg"))
         elif t == "claim":
@@ -1062,8 +1329,9 @@ class Studio:
         elif t == "say":
             text = str(msg.get("text", ""))[:500]
             if not await self.phone.send({"type": "say", "text": text}):
-                if self.faces:      # the phone page speaks it (speechSynthesis)
-                    self._to_faces({"type": "say", "text": text})
+                apps = {w for w, p in self.ui_phones.items() if "say" in p.want}
+                if self.faces or apps:      # the phone page speaks it (speechSynthesis)
+                    broadcast(set(self.faces) | apps, json.dumps({"type": "say", "text": text}))
                     self.broadcast({"type": "speech", "role": "flamy", "text": text, "final": True})
                 else:
                     self.logbuf.add("warn", "say: no phone connected", "studio")
@@ -1439,22 +1707,30 @@ class Studio:
                 except ValueError:
                     continue
                 t = msg.get("type")
+                se = self.sessions.get(ws)
+                if se is not None:
+                    se.last = time.time()
                 if t == "hello":
                     if self.phone.connected and self.phone.ws is not ws:
                         log.info("new phone replaces %s", self.phone.name)
                     self.phone.attach(ws, msg)
                     attached = True
-                    self.broadcast(self.phone.status())
+                    if se is not None:
+                        se.name = str(self.phone.name)[:40]
+                        if se.device in ("Unknown device", "Apple device") and msg.get("model"):
+                            se.device = "iPhone" if str(msg["model"]).startswith("iPhone") else str(msg["model"])[:24]
+                        self._send_sessions()
+                    self.broadcast(self.phone_message())
                     self._send_link()
                     continue
                 if not attached:  # tolerate phones that skip hello
                     self.phone.attach(ws, {})
                     attached = True
-                    self.broadcast(self.phone.status())
+                    self.broadcast(self.phone_message())
                 self._handle_phone(msg)
         finally:
             if self.phone.detach(ws):
-                self.broadcast(self.phone.status())
+                self.broadcast(self.phone_message())
                 self._send_link()
 
     def _handle_phone(self, msg: Dict[str, Any]) -> None:
@@ -1488,7 +1764,7 @@ class Studio:
                 self._move_log(str(msg.get("text", "")))
         elif t == "phone":
             self.phone.update_status(msg)
-            self.broadcast(self.phone.status())
+            self.broadcast(self.phone_message())
         else:
             log.debug("phone sent unknown %r", t)
 
@@ -1502,6 +1778,24 @@ _FACE_WORD_RE = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 
 def _face_word(x: Any) -> Optional[str]:
     return x if isinstance(x, str) and _FACE_WORD_RE.match(x) else None
+
+
+def _detections(x: Any) -> list:
+    """`frame.detections` from the phone app: [{label, conf, box: [x, y, w, h]}], box normalized 0..1.
+    Anything malformed is dropped; at most 20 are kept."""
+    out: list = []
+    if not isinstance(x, list):
+        return out
+    for d in x[:40]:
+        box = d.get("box") if isinstance(d, dict) else None
+        if not isinstance(box, list) or len(box) != 4 or not all(
+                isinstance(b, (int, float)) and not isinstance(b, bool) and math.isfinite(b) for b in box):
+            continue
+        out.append({"label": str(d.get("label") or "")[:24], "conf": round(max(0.0, min(1.0, _num(d.get("conf")))), 3),
+                    "box": [round(max(-1.0, min(2.0, float(b))), 4) for b in box]})
+        if len(out) == 20:
+            break
+    return out
 
 
 def lan_addresses() -> list:

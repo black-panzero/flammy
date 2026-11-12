@@ -7,11 +7,17 @@ name: Flamy 3 · Locked
 kind: two_wheel_balancer
 version: 0.2.0
 status: sim                     # designed and simulated; nothing printed yet (docs/BUILD.md "Not verified")
+# Every servo is an MG90S. The tail only parks the robot: it cannot lift the body, so there is NO get-up from a
+# fall (back or face) and no fall catch on this robot. `limits` says so for anything that reads this file.
 drive:
   interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot
   max_speed_m_s: 0.35
   max_turn_rad_s: 2.5
 capabilities: [drive, balance, imu, battery, phone_brain, camera_via_phone, speech_via_phone, face_display]
+limits:
+  self_righting: false          # cannot get up from its back or its face: pick it up (armed on its back it logs "help me up")
+  fall_catch: false             # the tail does not catch a fall
+  park: tail                    # disarm = tail down, lean back onto it; arm = the wheels stand it up from there
 
 physical:                       # mm / g, from CAD (robots/flamy_dc/cad/body/build_body.py); rewritten by export_models.py
   wheel_diameter: 100
@@ -27,22 +33,26 @@ physical:                       # mm / g, from CAD (robots/flamy_dc/cad/body/bui
   neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
   axle_height: 50
   ground_clearance: 20
-  stand_pivot: [-29, 18]         # x, z from the axle: servo axis of the tail (parallel to the wheel axle)
-  stand_leg_length: 95.0        # pivot -> foot centre
-  stand_max_deg: 135               # joint range 0 (stowed in the back slot) .. max
+  stand_pivot: [-33, 18]         # x, z from the axle: servo axis of the parking tail (parallel to the wheel axle)
+  stand_leg_length: 57.0        # pivot -> foot centre
+  stand_down_deg: 168.47           # joint angle with the leg down (parked); 0 = stowed in the back slot
+  stand_max_deg: 171.47            # joint range ends here, on the hard stop in the body
+  park_lean_deg: 10                # body lean (back) resting on the tail
+  park_axis_offset: 3.98          # mm from the servo axis to the floor force, parked (+ = pushes the leg to its stop)
+  park_holding_torque_nm: 0.0133   # what the tail servo holds, parked (MG90S stall 0.18 at 5 V)
 
 mass_properties:                # SI, generated from CAD by robots/flamy_dc/cad/body/export_models.py
   source: robots/flamy_dc/cad/body/body_report_lock.json
-  total_mass_kg: 1.1670
-  com_from_axle_m: [0.0039, 0.0004, 0.0849]
-  body:        {mass_kg: 1.0289, com_m: [0.0044, 0.0005, 0.0962], note: "everything but the wheels"}
+  total_mass_kg: 1.1044
+  com_from_axle_m: [0.0055, -0.0003, 0.0875]
+  body:        {mass_kg: 0.9663, com_m: [0.0063, -0.0004, 0.1000], note: "everything but the wheels"}
   wheel:       {mass_kg: 0.0690, iyy: 1.1192e-04, rotor_armature: 1.6e-04}
-  tail:        {mass_kg: 0.0168, pivot_m: [-0.0290, 0.0, 0.0180]}
-  head_pan:    {mass_kg: 0.1110}
+  tail:        {mass_kg: 0.0073, pivot_m: [-0.0330, 0.0, 0.0180]}
+  head_pan:    {mass_kg: 0.1120}
   head_tilt:   {mass_kg: 0.2904, com_from_tilt_axis_m: [0.0243, -0.0025, 0.0097]}
-  pitch_inertia_about_axle_kg_m2: 1.9786e-02
-  equivalent_pendulum_length_m: 0.1996
-  max_static_lean_deg: 9.3      # two TT motors at 6 V stall hold the body up to this lean
+  pitch_inertia_about_axle_kg_m2: 1.9632e-02
+  equivalent_pendulum_length_m: 0.2028
+  max_static_lean_deg: 9.5      # two TT motors at 6 V stall hold the body up to this lean
   measured: null
 
 components:                     # mass in grams
@@ -54,22 +64,21 @@ components:                     # mass in grams
   mcu:         {type: "ESP32-S3-DevKitC-1 N16R8 | ESP32 DevKit V1 (WROOM-32)", mass: 10, mount: "high shelf, pins up, USB to the rear panel slot"}
   battery:     {type: "2S Li-ion: 2 x 18650 holder (77 x 41 x 21 mm) on the floor of the body; 2 x 21700 also fits (FLAMY_BATTERY=2s21700); 3 cells do not (space, and 12.6 V is above the DRV8833 limit)", mass: 104}
   bms:         {type: "2S protection board, 36 x 8 mm, in a pocket on the battery cradle; charge with an 8.4 V CC/CV charger through the rear jack", mass: 6}
-  regulator:   {type: "LM2596 / MP1584 buck 7.4 V -> 5 V 3 A (ESP32 + the two neck MG90S)", mass: 12}
+  regulator:   {type: "LM2596 buck 7.4 V -> 5 V 3 A: ESP32 + all three MG90S (2.6 A if every servo stalls at once; add 470-1000 uF across the servo supply). The only converter on the robot.", mass: 12}
   phone:       {type: "iPhone 13", dims_mm: [146.7, 71.5, 7.65], mass: 174}
   phone_mount: {type: "iPhone 13 holder: PETG cradle + snap-in top cap with 2 side-release buckle latches, on the bayonet (portrait / landscape); the phone keeps its cover on", mass: 61}
   neck_servos: {type: "MG90S metal-gear micro servo (pan under the roof, tilt on the fork)", count: 2, mass: 13.4, supply_v: 5.0,
                 pan_deg: [-90, 90], tilt_deg: [-30, 60], pins: {esp32: {pan: 14, tilt: 4}, esp32s3: {pan: 16, tilt: 17}}}
-  tail_servo:  {type: "DS3218MG 20 kg.cm metal-gear servo, 180 deg (PWM 500-2500 us), standard size, inside the rear half with its axis parallel to the wheel axle", mass: 60, supply_v: 6.0,
-                stall_torque_nm: 1.96, no_load_speed_dps: 400, horn_offset_deg: 20, pins: {esp32: {pwm: 13}, esp32s3: {pwm: 14}},
-                note: "the tail: a 99 mm leg in a centre slot on the back, its tip stands 21 mm above the roof behind the neck. 0 = stowed, + = back and down. It props the parked robot, and pushes the body up from its back (lifting from flat takes 0.95 N m; the two TT motors give 0.19). It needs its own 6 V supply."}
-  servo_regulator: {type: "second LM2596 module set to 6.0 V (or XL4015 / Mini560: FLAMY_SERVO_REG), in its own cradle on the high shelf", mass: 12, note: "tail servo only; the LM2596 is at its 3 A limit when the servo stalls, an XL4015 has more margin"}
+  tail_servo:  {type: "MG90S metal-gear micro servo, 180 deg (PWM 500-2500 us), on the printed tail_mount inside the rear half, axis parallel to the wheel axle", mass: 13.4, supply_v: 5.0,
+                stall_torque_nm: 0.18, stall_torque_nm_6v: 0.216, no_load_speed_dps: 600, horn_offset_deg: 2, pins: {esp32: {pwm: 13}, esp32s3: {pwm: 14}},
+                note: "the parking tail: a 57 mm leg in a centre slot on the back. 0 = stowed flush, 168.5 deg = down. Down, the robot leans back 10 deg on it, the floor force passes 4 mm from the servo axis (0.013 N m to hold, 7 % of stall) and pushes the leg towards a hard stop in the body 3 deg on. It cannot lift the robot (lifting from flat takes 0.95 N m, 5 x its stall torque) and cannot catch a fall. The wheels do the leaning back and the standing up."}
   wheels:      {type: "printed 100 mm disc wheel, double-D press fit on the TT shaft + M2.3 screw, TPU tyre band", mass: 69}
   body:        {type: "two printed PETG halves split on the wheel-axis plane, 4 x M3 x 20 from the BACK into captive nuts in the front half (no screws on the front or the sides)", mass: 232}
   neck:        {type: "round turret on the pan servo horn (rides just above the roof), stalk sleeve over the mast, hood over the tilt servo; the pan servo sits straight in the roof", mass: 70}
 
 param_defaults: params/flamy_shell_defaults.json   # this robot's defaults on top of the shared FWP1 table (also built into its firmware)
 
-joints: [stand_joint]           # relayed as JOINTS; the tail: 0 = stowed in the back slot, + = swings back and down (rad)
+joints: [stand_joint]           # relayed as JOINTS; the parking tail: 0 = stowed in the back slot, 2.94 = down (rad)
 
 firmware:                       # the Flamy firmware sources (robots/flamy/firmware) built with the shell profile
   boards:
@@ -77,7 +86,7 @@ firmware:                       # the Flamy firmware sources (robots/flamy/firmw
     esp32s3:  {pio_env: flamy_shell_esp32s3,  i2c_sda: 8,  i2c_scl: 9,  l_in1: 4,  l_in2: 5,  r_in1: 6,  r_in2: 7,  en: 15, vbat_adc: 1,  led: 48, stand: 14, neck_pan: 16, neck_tilt: 17}
   vbat_divider: {r_top_k: 30, r_bottom_k: 10}
   control_hz: 200
-  build_flags: {FLAMY_MOTOR_DC: 1, FLAMY_ROBOT_SHELL: 1}   # 100 mm wheels, 1291 mm/s at full duty, tail geometry
+  build_flags: {FLAMY_MOTOR_DC: 1, FLAMY_ROBOT_SHELL: 1}   # 100 mm wheels, 1291 mm/s at full duty, parking tail (lib/skills TAIL, MG90S travel)
 
 sim:                            # robot package files (paths relative to robots/flamy_shell/)
   file: sim/flamy_shell_sim.py
@@ -97,7 +106,8 @@ workspace:
     - {id: flash,     title: Flash firmware (shell build),  action: firmware.upload}
     - {id: imu,       title: Calibrate the IMU (robot still), action: mode.calibrate_imu}
     - {id: wheels,    title: Wheels test on a stand,        action: mode.wheels_test}
-    - {id: balance,   title: First balance from the tail, doc: docs/BUILD.md}
+    - {id: tail,      title: Fit the tail leg on the servo and set its trim, doc: docs/BUILD.md}
+    - {id: balance,   title: First balance held by hand, then park on the tail and stand up, doc: docs/BUILD.md}
     - {id: phone,     title: Slide the phone into the holder and latch the cap, doc: docs/BUILD.md}
   firmware: {project: firmware, envs: [flamy_shell_esp32s3, flamy_shell_esp32dev], default_env: flamy_shell_esp32s3, monitor_baud: 115200}
   training: {module: training/jobs.py}
@@ -110,7 +120,7 @@ workspace:
       - {title: Filters,    params: [comp_alpha]}
       - {title: DC motors,  params: [kp_motor_dc, deadband_dc, invert_left, invert_right]}
       - {title: Hardware,   params: [wheel_diameter_mm, track_mm, vbat_scale, vbat_low_mv, telem_hz]}
-      - {title: Tail,       params: [stand_rest_deg, stand_auto, getup_enable, stand_speed_dps, getup_max_tries, stand_trim_deg]}
+      - {title: Parking tail, params: [stand_auto, getup_enable, stand_speed_dps, stand_trim_deg]}   # getup_enable here = stand up from the tail on ARM; there is no get-up from a fall
       - {title: Neck,       params: [neck_pan_deg, neck_tilt_deg, neck_speed_dps]}
   missions: {skills: [go_to, check_place, come_here, follow, turn_around, patrol]}
   sim: {scenarios: [flat_floor], terrains: []}

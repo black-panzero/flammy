@@ -107,7 +107,7 @@ SIM_DEFAULTS = dict(
     com_dz_m=0.0,              # CoM height error vs CAD
     com_dx_m=0.0,              # CoM fore-aft error vs CAD (shows up as needed pitch trim)
     vbat_start_mv=12300.0,
-    servo_speed_dps=400.0,     # hobby servo's own no-load speed (MG996R ~0.15 s/60 deg at 6 V)
+    servo_speed_dps=600.0,     # stand servo's own no-load speed (MG90S ~0.10 s/60 deg)
 )
 
 
@@ -885,6 +885,16 @@ class FlamySim:
                                     q_down=min(q_down, top), max_deg=math.degrees(top))
         v0 = f0 - piv
         L = float(math.hypot(v0[0], v0[2]))
+        nid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_NUMERIC, "stand_park_only")
+        if side < 0 and nid >= 0 and float(m.numeric_data[m.numeric_adr[nid]]) >= 0.5 and m.jnt_limited[jnt.id]:
+            # Parking leg on the usual y axis (MJCF <custom><numeric name="stand_park_only" data="1"/>): a weak
+            # servo swings it down against a hard stop = the top of the joint range, and the stop carries the
+            # body. The skills treat it like a tail (skill_runtime TAIL): stowed or fully down, one park lean,
+            # no push, no catch of a fast fall. TAIL numbers = the foot at the stop.
+            top = float(m.jnt_range[jnt.id][1])
+            fd = foot_in_base(top)
+            return SR.StandGeometry(pivot_x=float(fd[0]), pivot_z=float(fd[2]) + L, leg=L, foot_r=foot_r,
+                                    wheel_r=wheel_r, side=side, kind=SR.TAIL, q_down=top, max_deg=math.degrees(top))
         phi0 = math.atan2(side * v0[0], v0[2])
         v1 = f1 - piv
         phi1 = math.atan2(side * v1[0], v1[2])

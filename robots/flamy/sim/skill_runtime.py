@@ -54,8 +54,10 @@ TAIL_STOW_DEG = 3.0            # tail get-up: stow once the body is within this 
 TAIL_LEAN_FRAC = 0.30          # tail rest-down: wheels go free once the body leans this share of REST_LEAN_DEG
 TAIL_BRAKE_S = 0.8             # tail rest-down: wheels held this long after touchdown (a rebound cannot roll away)
 TAIL_OK_DEG = 2.5              # tail rest / catch: on the tail = within this of the park lean
+TAIL_LEAN_RATE_DPS = 2.0       # tail rest-down: ... and it is tipping back at least this fast
+TAIL_RETRY_DEG = 1.0           # tail rest-down: wheels free but the body came forward past upright by this: lean again
 STAND_MAX_DEG = 125.0          # mechanical travel used by the skills (model range is checked at load)
-STAND_FAST_DPS = 400.0         # catch / stow: the servo's own speed (MG996R ~0.15 s/60° at 6 V)
+STAND_FAST_DPS = 400.0         # catch / stow slew: close to the servo's own speed (an MG90S does ~600 °/s unloaded)
 GETUP_TIMEOUT_S = 9.0
 GETUP_SETTLE_S = 0.25          # detect: body still for this long
 GETUP_SETTLE_MAX_S = 1.5
@@ -125,11 +127,12 @@ class StandGeometry:
     foot_r: float = 0.008
     wheel_r: float = 0.045
     side: float = -1.0
-    # kind TAIL (the shell Flamys): a short parking leg on the back face that turns about the body x axis like a
-    # clock hand. pivot_x = the foot's x (it never changes), pivot_z = the servo axis height, leg = axis -> foot
-    # centre, q_down = joint angle at which the leg points straight down. Pointing down, the floor force runs
-    # through the servo axis (no holding torque), so the tail is only ever stowed (0) or fully down, the body
-    # parks at ONE lean (park_pitch_deg), and the tail cannot push the body up or catch a fall.
+    # kind TAIL (every Flamy whose stand is an MG90S: Flamy 1, 2 and 3): a parking leg. The servo cannot lift the
+    # body, so the leg is only ever stowed (0) or fully down (q_down, never past max_deg), the body parks at ONE
+    # lean (park_pitch_deg), and the leg cannot push the body up or catch a fall. Down, the floor force runs
+    # through or just ahead of the servo axis (into a hard stop), so there is next to no holding torque.
+    # The model only needs the foot with the leg down: pivot_x = the foot's x there, pivot_z - leg = its z
+    # (for a leg that turns about the body x axis that is also the servo axis height and the leg length).
     kind: int = 0
     q_down: float = math.pi
     max_deg: float = STAND_MAX_DEG      # travel the skills may command (TAIL: the joint range)
@@ -438,7 +441,10 @@ class RestDown(Skill):
             a.phase, a.wheels, a.stand = PH_LOWER, W_BALANCE, self.q_touch
             a.trim = -self.k("REST_LEAN_DEG") * min(1.0, self.stage_t / self.k("REST_LEAN_S"))
             # tail: hand over early in the lean, while the base has barely moved (later the loop swings back upright)
-            if tilt < -(TAIL_LEAN_FRAC if self.tail else 0.6) * self.k("REST_LEAN_DEG") or \
+            # ... and only while the body is really tipping back: let go leaning back but swinging forward and it
+            # comes upright again and falls on its face
+            lean = tilt < -(TAIL_LEAN_FRAC if self.tail else 0.6) * self.k("REST_LEAN_DEG")
+            if (lean and (not self.tail or o.pitch_rate < -TAIL_LEAN_RATE_DPS)) or \
                     self.stage_t > 2 * self.k("REST_LEAN_S"):
                 self.stage, self.stage_t = 2, 0.0
         elif self.stage == 2:                                 # wheels hold: body tips back onto the foot
@@ -446,6 +452,9 @@ class RestDown(Skill):
             a.phase, a.wheels, a.stand = PH_LOWER, (W_OFF if self.tail else W_HOLD), self.q_touch
             if tilt < -(self.touch - 1.5) or self.stage_t > 1.5:
                 self.stage, self.stage_t = 3, 0.0
+            elif self.tail and tilt > TAIL_RETRY_DEG:         # it came back up instead: balance again and lean once more
+                self.stage, self.stage_t = 1, 0.0
+                a.wheels, a.reset_balance = W_BALANCE, True
         else:                                                 # settle: lower to the rest angle, wheels free
             a.phase, a.wheels = PH_SETTLE, W_OFF
             a.stand = self.geom.q_touch_deg(target)

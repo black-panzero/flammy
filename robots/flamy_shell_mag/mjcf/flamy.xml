@@ -2,10 +2,11 @@
      Shell Flamy, MagSafe puck (magnet ring + ledge): two-wheeled balancer in a two-half printed body, frame = axle centre, x forward
      (screen), y left, z up.  Wheels: TT DC gear motors (1:48); the sim applies the motor torque itself
      (robots/flamy_dc/sim/flamy_dc_sim.py), the velocity actuators only carry the 6 V stall limit.
-     stand_joint = the tail: a leg in a centre slot on the back, on a DS3218MG-class servo whose axis is parallel to
-     the wheel axle (0 = stowed flush in the slot, + = swings back and down).  It props the parked robot, catches a
-     backward fall and pushes the body up from its back: kp 22 N m/rad, force limit = stall 1.96 N m at 6 V, joint
-     damping = stall / no-load speed.
+     stand_joint = the parking tail: a leg in a centre slot on the back, on an MG90S whose axis is parallel to the
+     wheel axle (0 = stowed flush in the slot, + = swings back and down).  It is stowed or fully down
+     (168.47 deg); the joint range ends on the hard stop in the body (171.47 deg).  Down, the body rests on
+     it leaning back 10 deg and the floor force passes 3.98 mm from the servo axis.  It cannot lift the body
+     or catch a fall.  kp 4 N m/rad, force limit = MG90S stall 0.18 N m at 5 V, joint damping = stall / no-load speed.
      Contacts: tyres, tail foot, body shell box, neck stalk, phone holder / phone. -->
 <mujoco model="flamy_shell_mag">
   <compiler angle="radian" meshdir="../meshes" autolimits="true"/>
@@ -27,11 +28,11 @@
   <worldbody>
     <body name="base_link" pos="0 0 0.05">
       <freejoint name="root"/>
-      <inertial pos="-0.00231727 0.00158647 0.0241345" mass="0.61079" fullinertia="0.00155669 0.00113536 0.00106745 4.2783e-05 1.67082e-07 1.03222e-05"/>
+      <inertial pos="-0.000311896 0.000238591 0.0226228" mass="0.55664" fullinertia="0.0014866 0.00107291 0.000994253 1.20638e-05 3.93284e-07 6.6699e-06"/>
       <geom name="base_visual" class="flamy_visual" type="mesh" mesh="flamy_base" material="flamy_body"/>
       <geom name="col_chassis" class="flamy_col" type="box" pos="0 0 0.0325" size="0.042 0.06 0.0625"/>
       <site name="imu" pos="0 0 0" size="0.006" rgba="0.1 0.6 1 1"/>
-      <site name="com" pos="0.00336307 0.00136503 0.088325" size="0.004" rgba="1 0 0 1"/>
+      <site name="com" pos="0.00528891 0.000502221 0.0917827" size="0.004" rgba="1 0 0 1"/>
       <camera name="chase" pos="-0.9 -0.5 0.45" xyaxes="0.5 -0.866 0 0.2 0.12 0.97" mode="trackcom"/>
       <body name="left_wheel" pos="0 0.0745 0">
         <joint name="left_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="0.00016" frictionloss="0.004"/>
@@ -47,20 +48,20 @@
         <geom name="right_tire" type="cylinder" size="0.05 0.011" zaxis="0 1 0" group="3" density="0"
               friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
       </body>
-      <body name="stand" pos="-0.029 0 0.018">
-        <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 2.35619" damping="0.280802" armature="0.002" frictionloss="0.03"/>
-        <inertial pos="-0.00442268 0.00185714 0.0251858" mass="0.0168" fullinertia="1.97303e-05 2.0222e-05 8.39119e-07 -1.37987e-07 2.14907e-06 7.85797e-07"/>
+      <body name="stand" pos="-0.033 0 0.018">
+        <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 2.99272" damping="0.0171429" armature="0.0005" frictionloss="0.004"/>
+        <inertial pos="-0.00358384 -3.79836e-05 0.0253409" mass="0.00733" fullinertia="3.35859e-06 3.42843e-06 1.6439e-07 9.8562e-10 2.93837e-07 -1.78005e-09"/>
         <geom name="stand_visual" class="flamy_visual" type="mesh" mesh="flamy_stand" material="flamy_ember"/>
-        <geom name="stand_foot" type="capsule" fromto="-0.0095 -0.004 0.0945 -0.0095 0.004 0.0945" size="0.0051"
+        <geom name="stand_foot" type="capsule" fromto="-0.0055 -0.004 0.05677 -0.0055 0.004 0.05677" size="0.0051"
               group="3" density="0" friction="1.0 0.005 0.0001" rgba="0.1 0.1 0.1 0.5"/>
-        <geom name="stand_arm" class="flamy_col" type="capsule" fromto="-0.0095 0 0 -0.0095 0 0.0945" size="0.0035"/>
-        <site name="stand_foot" type="capsule" fromto="-0.0095 -0.004 0.0945 -0.0095 0.004 0.0945" size="0.0071" rgba="0 0 0 0" group="4"/>
+        <geom name="stand_arm" class="flamy_col" type="capsule" fromto="-0.0055 0 0 -0.0055 0 0.05677" size="0.0035"/>
+        <site name="stand_foot" type="capsule" fromto="-0.0055 -0.004 0.05677 -0.0055 0.004 0.05677" size="0.0071" rgba="0 0 0 0" group="4"/>
       </body>
       <!-- the head: turntable + mast + stalk + hood pan about z; tilt block + mount + phone nod about -y (+ = look up).
-           Two MG90S position servos.  Declared after the wheels and the tail so their joint indices match the other Flamys. -->
+           Two more MG90S position servos.  Declared after the wheels and the tail so their joint indices match the other Flamys. -->
       <body name="neck_pan" pos="0.002 0 0.1175">
         <joint name="neck_pan_joint" type="hinge" axis="0 0 1" range="-1.5708 1.5708" damping="0.0171429" armature="0.0005" frictionloss="0.004"/>
-        <inertial pos="-0.0122129 0.00232995 0.0540312" mass="0.11097" fullinertia="0.000256878 0.000240531 7.08702e-05 -6.74809e-07 1.13738e-05 -1.0716e-05"/>
+        <inertial pos="-0.012117 0.00230873 0.0539138" mass="0.11199" fullinertia="0.000258192 0.000241122 7.14471e-05 -6.50005e-07 1.14736e-05 -1.07463e-05"/>
         <geom name="neck_pan_visual" class="flamy_visual" type="mesh" mesh="flamy_neck_pan" material="flamy_body"/>
         <geom name="col_stalk" class="flamy_col" type="capsule" fromto="-0.026 0 0.012 -0.026 0 0.095" size="0.012"/>
         <body name="neck_tilt" pos="0 0 0.095">
@@ -84,10 +85,14 @@
     <exclude body1="base_link" body2="neck_tilt"/>
     <exclude body1="neck_pan" body2="neck_tilt"/>
   </contact>
+  <custom>
+    <!-- joint angle of the tail when it is down (parked): read by sim/ to build the parking-tail model -->
+    <numeric name="stand_down_rad" data="2.94036"/>
+  </custom>
   <actuator>
     <velocity name="left_motor" joint="left_wheel_joint" kv="0.25" forcerange="-0.0784532 0.0784532"/>
     <velocity name="right_motor" joint="right_wheel_joint" kv="0.25" forcerange="-0.0784532 0.0784532"/>
-    <position name="stand_servo" joint="stand_joint" kp="22" ctrlrange="0 2.35619" forcerange="-1.96 1.96"/>
+    <position name="stand_servo" joint="stand_joint" kp="4" ctrlrange="0 2.99272" forcerange="-0.18 0.18"/>
     <position name="neck_pan_servo" joint="neck_pan_joint" kp="4" ctrlrange="-1.5708 1.5708" forcerange="-0.18 0.18"/>
     <position name="neck_tilt_servo" joint="neck_tilt_joint" kp="4" ctrlrange="-0.523599 1.0472" forcerange="-0.18 0.18"/>
   </actuator>

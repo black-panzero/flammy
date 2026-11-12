@@ -1,5 +1,50 @@
 # Flamy skills: learned vs hand-written baseline
 
+## Update 2026-11-13: MG90S kickstand (read this first)
+
+The kickstand servo is now an MG90S (0.216 N m) and the stand is a parking leg: no stand push, no catch, one rest
+pose (13 deg lean back). The body is 35 g lighter. Everything below the line "Generated 2026-11-10" was measured on
+the old robot with the 1.96 N m servo and is kept as history only: its get_up, rest_down and catch rows no longer
+describe the robot. Re-run on the new model (CMA-ES, 50 episodes per scenario, same seeds for baseline and candidate):
+
+| skill | search | built-in success | learned success | verdict | shipped |
+|---|---|---|---|---|---|
+| get_up | 8 gen x 8 pop, 576 episodes, 168 s in all | 65.5 % | 76.5 % | beats | promoted v2 (gains), job t12-20261113-get_up |
+| rest_down | 8 gen x 6 pop, 165 s in all | 96.0 % | 95.0 % | worse | built-in ships; the v1 package is removed |
+| catch | not trained | | | | removed: a parking leg cannot catch a fall |
+| balance | 8 gen x 8 pop, 614 s in all | 50.0 % | 2.4 % | worse | not promoted (see the last note) |
+
+Per scenario:
+
+| scenario (n=50) | built-in | learned |
+|---|---|---|
+| get_up_rest@flat (parked on the leg, wheels stand it up) | 100 %, 1.37 s | 100 %, 1.37 s |
+| get_up_rest@rough | 100 %, 1.54 s | 100 %, 1.54 s |
+| get_up_nose@flat (face down, wheel throw) | 14 % | 54 % |
+| get_up_guard@flat (nose + holder; success = gives up cleanly or gets up, phone clear) | 48 % | 52 % |
+| rest_down@flat | 100 %, 3.1 s | 100 %, 2.9 s |
+| rest_down@rough | 92 % | 90 % |
+
+Notes:
+- Peak stand-servo torque in every get_up / rest_down episode is at most 0.216 N m, the MG90S stall, reached for a
+  moment while the leg swings freely. The parked load goes into the leg's hard stop (`cad/stand_parking_study.py`
+  separates the two).
+- get-up from the back is not a scenario any more: it fails by design (FALLEN, "help me up").
+- `phone_clear` in the nose and guard scenarios is now measured on a phone box that lies landscape like the phone
+  (the exporter had it portrait): it reads -2 to -11 mm there, i.e. on the nose + holder pose the holder's lips are on
+  the floor and the box reaches it. That pose is a forward fall; nothing about it changed with the servo.
+- Installed skills as loaded by FlamySim (`skills_installed_check.json`, 30 episodes per scenario, 2026-11-13):
+  get_up v2: rest 100 / 100 %, nose 57 %, guard 53 %; rest_down (built-in): 100 / 97 %; turn_left, turn_right v1:
+  100 % on flat and rough; drive_straight (built-in): 83 % flat, 33 % rocks.
+- **balance v1 is worse than the built-in gains on the current model**: push recovery 33 % (flat and rough) and
+  tracking 40 % with the package, against 86 / 90 / 74 % with the default gains (50 episodes). The same package on the
+  model as it was before the servo swap gives 40 / 40 / 65 % (20 episodes), so this predates the swap: the 92 % in the
+  table below is from the lighter head of 2026-11-10. It is still installed. A new search (t12-20261113-balance)
+  found nothing usable. Removing `balance` from `skills/index.yaml` would put the default gains back.
+
+---
+
+
 Generated 2026-11-10 18:33 by `robots/flamy/training/skillpack.py` (MuJoCo 3.17.0, virtual firmware sim/flamy_sim.py, domain randomisation per episode; see robots/flamy/docs/SKILLS.md). Same seeds for baseline and candidate.
 
 | skill | algo | search | eval episodes | baseline success | learned success | baseline return | learned return | verdict | shipped |

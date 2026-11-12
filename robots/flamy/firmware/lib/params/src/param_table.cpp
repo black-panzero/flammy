@@ -69,20 +69,20 @@ const Override PROFILE[] = {
 constexpr uint8_t N_PROFILE = sizeof(PROFILE) / sizeof(PROFILE[0]);
 #elif defined(FLAMY_ROBOT_SHELL)
 // Shell Flamy (robots/flamy_shell, robots/flamy_shell_mag): TT DC gear motors in the two-half printed body, 100 mm
-// wheels, 2S battery, tail on a standard servo, no front kickstand. Gains: LQR on its MuJoCo model, checked in its simulator.
+// wheels, 2S battery, parking tail on an MG90S (no get-up from the back), no front kickstand. Gains: LQR on its MuJoCo
+// model, checked in its simulator. pitch_trim_deg: the body's centre of mass is 5 to 6 mm ahead of the axle.
 // SHELL-BEGIN (studio/tests/test_flamy_shell.py checks this block against flamy_shell_defaults.json)
 const Override PROFILE[] = {
     {1, 1.709f},   // kp_pitch
     {3, 0.2428f},   // kd_pitch
     {4, 0.0258f},   // kp_speed
     {5, 0.0011f},   // ki_speed
-    {8, -2.0f},      // pitch_trim_deg
+    {8, -3.5f},      // pitch_trim_deg
     {11, 500.0f},    // max_speed_mm_s
     {12, 300.0f},    // max_accel_mm_s2
     {15, 100.0f},    // wheel_diameter_mm
     {16, 149.0f},    // track_mm
     {19, 6600.0f},   // vbat_low_mv
-    {26, 60.0f},     // stand_rest_deg
     {32, 0.0f},      // front_stand_enable
 };
 // SHELL-END

@@ -30,6 +30,8 @@ constexpr float TAIL_STOW_DEG = 3.0f;      // tail get-up: stow once the body is
 constexpr float TAIL_LEAN_FRAC = 0.30f;     // tail rest-down: wheels go free once the body leans this share of REST_LEAN_DEG
 constexpr float TAIL_BRAKE_S = 0.8f;       // tail rest-down: wheels held this long after touchdown (a rebound cannot roll away)
 constexpr float TAIL_OK_DEG = 2.5f;        // tail rest / catch: on the tail = within this of the park lean
+constexpr float TAIL_LEAN_RATE_DPS = 2.0f; // tail rest-down: ... and it is tipping back at least this fast
+constexpr float TAIL_RETRY_DEG = 1.0f;     // tail rest-down: wheels free but the body came forward past upright by this: lean again
 constexpr float STAND_MAX_DEG = 125.0f;
 constexpr float STAND_FAST_DPS = 400.0f;
 constexpr float GETUP_TIMEOUT_S = 9.0f;
@@ -131,10 +133,10 @@ struct StandGeometry {
   float foot_r = 0.006f;
   float wheel_r = 0.045f;
   float side = -1.0f;
-  // kind TAIL (the shell Flamys): a short parking leg on the back face that turns about the body x axis like a
-  // clock hand. pivot_x = the foot's x, pivot_z = the servo axis height, leg = axis -> foot centre, q_down = joint
-  // angle at which the leg points straight down. The tail is only ever stowed (0) or fully down, the body parks
-  // at one lean (park_pitch_deg), and the tail cannot push the body up or catch a fall.
+  // kind TAIL (every Flamy whose stand is an MG90S: Flamy 1, 2 and 3): a parking leg. The servo cannot lift the
+  // body, so the leg is only ever stowed (0) or fully down (q_down, never past max_deg), the body parks at one
+  // lean (park_pitch_deg), and the leg cannot push the body up or catch a fall. The model only needs the foot
+  // with the leg down: pivot_x = the foot's x there, pivot_z - leg = its z.
   uint8_t kind = SWING;
   float q_down = 3.14159265f;
   float max_deg = STAND_MAX_DEG;  // travel the skills may command (TAIL: the joint range)

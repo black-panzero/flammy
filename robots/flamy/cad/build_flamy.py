@@ -36,6 +36,12 @@ MG90S micro servos: pan in the neck base (hangs through the top deck), tilt on t
 passes ~26 mm behind the phone's centre of mass, so gravity loads the tilt servo at ~1/3 of its stall
 torque whatever the tilt angle or the orientation.
 
+Kickstand: a third MG90S on a bracket behind the chassis swings a short parking leg between stowed (up the back)
+and down on the bracket's hard stop.  Parked, the body leans back on the leg and the floor pushes the leg into
+that stop, so the servo holds next to nothing; it cannot lift the body or catch a fall (see the REAR KICKSTAND
+section; checks: cad/check_stand.py for collisions, cad/stand_parking_study.py for what it can do in MuJoCo).
+A TPU-sleeved rear guard bar behind the top deck is what a backward fall lands on.
+
 Masses: purchased parts use their datasheet masses, printed parts use volume x density x (shell +
 infill) fraction.  Inertias come from the solids (OCC MatrixOfInertia about each solid's CoM, scaled to
 the part mass) and are combined per link with the parallel-axis theorem.  The head is part of base_link
@@ -112,14 +118,20 @@ P = dict(
     rotor_inertia=68e-7,                                     # kg m^2, NEMA17 40 mm rotor
     petg_density=1.27e-3,                                    # g/mm^3 (stand leg, brackets, head)
     bat_x=-9.0,                                              # battery pack fore-aft (trims the CoM over the axle with the neck at neck_x)
-    # --- rear kickstand (servo-driven folding leg).  Pivot = servo output axis (y), behind the motors.
-    stand_px=-33.0, stand_pz=20.0,                           # pivot (servo shaft) in the body frame
-    stand_crank_x=-42.0, stand_crank_z=44.0,                 # arm crank point when stowed (clears the decks)
-    stand_foot_x=-47.0, stand_foot_z=180.0,                  # foot pad centre when stowed (q = 0)
+    # --- rear kickstand: a short PARKING leg on an MG90S micro servo (output axis along y), on a bracket that
+    #     reaches out behind the chassis.  The servo only swings the leg between stowed (up against the back) and
+    #     down against a hard stop on the bracket; parked, the body leans back stand_park_deg onto the foot and the
+    #     floor force passes stand_over_deg ahead of the servo axis, so it pushes the leg INTO the stop and the
+    #     servo carries next to nothing.  An MG90S (0.216 N m stall) cannot lift the body, so there is no stand
+    #     push and no catch: the wheels put the body on the leg and take it off again.
+    stand_px=-52.0, stand_pz=20.0,                           # pivot (servo shaft) in the body frame
+    stand_park_deg=13.0,                                     # body lean back when parked on the leg (wheels + foot on the floor)
+    stand_over_deg=6.0,                                      # parked: the leg stands this far past vertical (foot ahead of the axis)
+    stand_stow_deg=172.0,                                    # stowed leg direction, measured from straight down (body -z) towards the back
     stand_foot_r=6.0,                                        # TPU foot pad radius (cylinder along y)
-    stand_arm_w=7.0, stand_arm_t=6.0, stand_arm_y=25.0,      # arm width (in xz) / thickness (y) / inner face |y|
-    stand_max_deg=135.0,                                     # joint range 0 (stowed) .. stand_max
-    servo_mass=60.0,                                         # DS3218MG 20 kg.cm metal-gear servo
+    stand_arm_w=9.0, stand_arm_t=6.5, stand_arm_y=17.9,      # arm width (in xz) / thickness (y) / inner face |y|
+    stand_servo_mass=13.4,                                   # MG90S, the same servo as the neck
+    rear_guard_x=-75.0, rear_guard_z=170.0,                  # rear guard bar behind and above the top deck: a backward fall lands on it (MuJoCo: cad/stand_parking_study.py)
     # --- front bumper: TPU nose bar (cylinder along y) on two PETG struts.  A forward fall rests on it + the tires
     #     at ~45 deg; it must sit high and far enough forward that the CoM stays behind the nose contact.
     bumper_x=110.0, bumper_z=60.0, bumper_r=6.0, bumper_w=104.0,   # re-tuned in MuJoCo for the heavier, more forward head
@@ -164,12 +176,20 @@ if TT:
         # stand foot and bumper touches the floor up to 50 deg of lean either way.
         chassis_x=29.0, standoff_x=25.0,
         deck1_z=-14.0, deck2_z=59.0, deck3_z=None, deck4_z=92.0,   # 70 mm and 30 mm standoffs; battery on the bottom deck
-        stand_pz=40.0, stand_crank_x=-43.0, stand_crank_z=54.0,
-        bat_x=0.0,
-        stand_foot_x=-62.0, stand_foot_z=157.0,              # 120 mm leg, stowed leaning back and below the holder's sweep (landscape, pan +-90, tilt -30)
+        stand_pz=30.0, stand_park_deg=9.0,                   # TT motors: the wheels stand the body up from 11 deg in the sim, not from 14
+        stand_stow_deg=169.0,                                # keeps the servo travel at 166 deg
+        rear_guard_x=-75.0, rear_guard_z=145.0,              # as high as the holder's sweep at pan +-90, tilt -30 allows (its lowest point passes at ~159)
+        bat_x=-4.0,                                          # the light MG90S stand moved the CoM forward: the battery takes some of it back (as far as the rear lip lets it)
         neck_x0=-5.0,
     )
     P["track"] = 2.0 * (P["plate_y"] + 1.5 + P["wheel_w"] / 2.0)   # tyre side wall 1.5 mm off the plate
+# kickstand: leg length, stop angle and the stowed foot follow from the park pose (see the REAR KICKSTAND section)
+_ph, _ov, _bs = (math.radians(P[k]) for k in ("stand_park_deg", "stand_over_deg", "stand_stow_deg"))
+P["stand_leg"] = (P["stand_px"] * math.sin(_ph) + P["stand_pz"] * math.cos(_ph) + P["wheel_d"] / 2.0 - P["stand_foot_r"]) / math.cos(_ov)
+P["stand_stop_deg"] = P["stand_park_deg"] - P["stand_over_deg"]          # leg direction at the hard stop, from body -z towards the back
+P["stand_max_deg"] = P["stand_stow_deg"] - P["stand_stop_deg"]           # joint range: 0 = stowed .. max = on the stop
+P["stand_foot_x"] = P["stand_px"] - P["stand_leg"] * math.sin(_bs)        # foot pad centre when stowed (q = 0)
+P["stand_foot_z"] = P["stand_pz"] - P["stand_leg"] * math.cos(_bs)
 WY = P["track"] / 2.0                    # wheel centre |y|
 PLATE_IN = P["plate_y"] - P["plate_t"]   # inner face of side plate (motor face)
 
@@ -379,10 +399,13 @@ if not TT:   # NEMA17 underside sits 0.15 mm below the deck top and its connecto
     base_plate = cut(base_plate, [box(-P["motor"] / 2 - 0.3, P["motor"] / 2 + 0.3, sy * 18.5 if sy > 0 else -PLATE_IN, PLATE_IN if sy > 0 else -18.5,
                                       d1t - 0.5, d1t + 1) for sy in (1, -1)] +
                      [box(-8.5, 8.5, sy * 18.5 if sy > 0 else -27.5, 27.5 if sy > 0 else -18.5, d1z - 1, d1t + 1) for sy in (1, -1)])
+STAND_FIX_Y = (-4.0, 12.0) if not TT else (-28.0, 28.0)   # stand bracket screws (clear of its two cheeks / of the ESP32 sockets)
 # bumper lips front/back (protect the decks when it falls)
 lips = [rbox(sx * cx_ - (4 if sx > 0 else 0), sx * cx_ + (0 if sx > 0 else 4), -PLATE_IN, PLATE_IN, d1t, d1t + 6, 2.0, "x")
         for sx in (1, -1)]
 lips[1] = lips[1].cut(box(-cx_ - 1, -cx_ + 5, -24.0, 24.0, d1t - 1, d1t + 8))   # rear lip: gap for the stand servo bracket
+if not TT:   # 2 x M3 from below into the stand bracket's floor plate
+    base_plate = cut(base_plate, [cyl(1.7, 6, (-27.0, y, d1z - 1), (0, 0, 1)) for y in STAND_FIX_Y])
 chassis = fuse([base_plate] + plates + lips)
 chassis = soften(chassis, 0.6)
 add("chassis", "base_link", chassis, C["body"], material="PETG" if TT else "PLA", print_=(1.2, 0.3) if TT else None,
@@ -465,7 +488,7 @@ for li, (za, zb) in enumerate(levels):
 cable2 = [slot_z(0, 0, z2 - 1, 5, 30, 10, "y"), slot_z(-30, 0, z2 - 1, 5, 40, 8, "y")]
 if TT:
     cable2 += [slot_z(0, sy * 36, z2 - 1, 5, 20, 7, "x") for sy in (-1, 1)]     # TT motor leads come up beside the cans
-    cable2 += [cyl(1.7, 6, (P["stand_px"] + 4, y, z2 - 1), (0, 0, 1)) for y in (-12.0, 6.0)]   # stand servo bracket
+    cable2 += [cyl(1.7, 6, (-31.0, y, z2 - 1), (0, 0, 1)) for y in STAND_FIX_Y]   # stand servo bracket, beside the cable slot
 add("deck_electronics", "base_link", deck(z2, extra_cuts=cable2), C["body"], explode=(0, 0, 10))
 # ESP32 DevKit V1: 51.5 x 28.3 PCB on 8.5 mm header sockets
 ex = -14.0
@@ -918,88 +941,140 @@ add("neck_servo_leads", "base_link", place(nl, "neck_pan"), "#2C2C2E", mass=6.0,
     sub="neck_pan", note="tilt servo lead down the mast window, 60 mm free loop to the deck window for +-90 deg pan")
 
 # =========================================================================== REAR KICKSTAND + FRONT BUMPER
-# Folding rear leg on a DS3218MG servo mounted behind the motors (output axis along y at STAND_P).
-# Stowed (q = 0) the two arms lie flat against the back of the stack and the foot pad sits behind the
-# top deck; q > 0 swings the leg back and down (joint axis -y).  Deployed, the TPU foot pad rests on the
-# floor ~190 mm behind the axle and holds the body leaning back at stand_rest_deg (see stand_rest_map()).
-# The stand link frame is the pivot; shapes are built in the body frame at q = 0.
+# A short parking leg on an MG90S micro servo.  The servo sits in a PETG bracket that reaches out behind the chassis,
+# output axis along y at STAND_P, case upright (long side along z, shaft at the lower end).  The leg is a fork: the
+# +y arm sits on the servo's single-arm horn, the -y arm turns on an M3 screw coaxial with the spline.
+# Stowed (q = 0) the leg points up, flat behind the stack.  q > 0 swings it back and down (joint axis -y) until
+# the two arms meet the STOP BAR of the bracket at q = stand_max_deg.  There the leg points stand_stop_deg behind
+# the body's own -z; with the body leaning back stand_park_deg onto the foot the leg stands stand_over_deg PAST
+# vertical, the floor pushes the foot forward and the arms into the stop bar: the bracket carries the body, the servo
+# only keeps the leg there.  The stand link frame is the pivot; shapes are built in the body frame at q = 0.
 SPX, SPZ = P["stand_px"], P["stand_pz"]
 STAND_P = (SPX, 0.0, SPZ)
 AW, AT, AY = P["stand_arm_w"], P["stand_arm_t"], P["stand_arm_y"]
-CR = (P["stand_crank_x"], P["stand_crank_z"])
 FT = (P["stand_foot_x"], P["stand_foot_z"])
+SL = P["stand_leg"]
+B_STOW, B_STOP = math.radians(P["stand_stow_deg"]), math.radians(P["stand_stop_deg"])
+SY0 = 7.0                                              # y of the servo's tab seat: centres the fork on the body
 
 
-# --- servo: DS3218MG (40 x 20 x 40.5 mm, 60 g), case long side vertical, output spline toward +y
-sv_x0, sv_x1 = SPX - 10.0, SPX + 10.0
-sv_z0, sv_z1 = SPZ - 30.0, SPZ + 10.0                  # shaft 10 mm below the top of the case
-case = rbox(sv_x0, sv_x1, -18.0, 18.0, sv_z0, sv_z1, 1.5, "y")
-flange = box(sv_x0, sv_x1, 8.0, 10.5, sv_z0 - 7.25, sv_z1 + 7.25)
-flange = cut(flange, [cyl(1.1, 5, (SPX + sx * 5.0, 7, z), (0, 1, 0)) for sx in (-1, 1) for z in (sv_z0 - 4.0, sv_z1 + 4.0)])
-boss = cyl(6.5, 2.0, (SPX, 18.0, SPZ), (0, 1, 0)).fuse(cyl(2.9, 4.5, (SPX, 18.0, SPZ), (0, 1, 0)))
-add("stand_servo", "base_link", fuse([case, flange]), C["motor_cap"], mass=P["servo_mass"] - 2.0, material="servo",
-    explode=(-60, 0, 0), note="DS3218MG 20 kg.cm @6 V, 0.15 s/60 deg, 180 deg PWM 500-2500 us")
-add("stand_servo_spline", "base_link", boss, C["metal"], mass=2.0, material="brass", explode=(-60, 0, 0))
-# --- servo bracket (PETG): +y cheek takes the flange screws, -y cheek carries the idler pin, joined by a
-#     floor plate screwed (2 x M3) to the bottom deck through the rear-lip gap
-bk0, bk1 = (sv_z0 - 9.0, z2) if TT else (d1t, sv_z1 + 9.0)      # TT: the bracket hangs under the electronics deck
-cheek_p = box(sv_x0 - 1.0, sv_x1 + 1.0, 10.5, 14.5, bk0, bk1)
-cheek_p = cheek_p.cut(box(sv_x0 - 0.2, sv_x1 + 0.2, 10.0, 15.0, sv_z0 - 0.2, sv_z1 + 0.2))
-cheek_m = box(sv_x0 - 1.0, sv_x1 + 1.0, -22.5, -18.5, bk0, bk1)
-cheek_m = cheek_m.cut(cyl(1.6, 6, (SPX, -23, SPZ), (0, 1, 0)))
-fp0 = z2 - 3.0 if TT else d1t
-floor_pl = box(sv_x0 - 1.0, sv_x1 + 1.0, -22.5, 14.5, fp0, fp0 + 3.0)
-floor_pl = cut(floor_pl, [cyl(1.7, 5, (SPX + 4, y, fp0 - 1), (0, 0, 1)) for y in (-12.0, 6.0)])
-brk = soften(fuse([cheek_p, cheek_m, floor_pl]), 0.5)
-add("stand_bracket", "base_link", brk, C["body2"], material="PETG", explode=(-45, 0, 0), print_=(1.2, 0.4),
-    note=("PETG servo bracket, hangs under the electronics deck (2 x M3) + 4 x M2.5 flange screws" if TT
-          else "PETG servo bracket, 2 x M3 into the bottom deck + 4 x M2.5 flange screws"))
-pin = cyl(1.5, 13.0, (SPX, -31.5, SPZ), (0, 1, 0)).fuse(cyl(2.8, 1.8, (SPX, -33.3, SPZ), (0, 1, 0)))
-add("stand_idler_pin", "base_link", pin, C["metal"], mass=1.5, material="steel", explode=(-45, -25, 0),
-    note="M3 x 12 shoulder screw = idler axis, coaxial with the servo spline")
-# --- servo supply: 6 V >= 4 A buck on the battery deck left strip (servo stalls must not brown out the ESP32)
+def leg_pt(r, beta, off=0.0):
+    """Point r along the leg pointing beta behind body -z, `off` towards its leading (front) edge."""
+    return (SPX - r * math.sin(beta) + off * math.cos(beta), SPZ - r * math.cos(beta) - off * math.sin(beta))
+
+
+# --- servo: MG90S, spline towards +y, long side of the case up (16.9 mm above the shaft, 5.9 below)
+st_body, st_spl = mg90s()
+for shp in (st_body, st_spl):
+    shp.rotate(V(0, 0, 0), V(0, 0, 1), 90.0)
+    shp.rotate(V(0, 0, 0), V(1, 0, 0), -90.0)
+    shp.translate(V(SPX, SY0, SPZ))
+add("stand_servo", "base_link", st_body, C["servo_blue"], mass=P["stand_servo_mass"] - 0.8, material="servo", explode=(-60, 30, 0),
+    note="MG90S, 1.8 kgf.cm @4.8 V / 2.2 @6 V (0.216 N m), 0.1 s/60 deg; case through the bracket window, 2 self-tapping screws through the tabs")
+add("stand_servo_spline", "base_link", st_spl, C["brass"], mass=0.8, material="brass", explode=(-60, 30, 0))
+# --- bracket (PETG): tab cheek (window for the case, 2 pilot holes for the tab screws), idler cheek (M3 insert on
+#     the servo axis), rear web, the stop bar under the servo, and the plate that screws it to the robot
+STOP_R, STOP_BAR_R = 16.0, 3.0
+stop_c = leg_pt(STOP_R, B_STOP, AW / 2.0 + STOP_BAR_R)   # the arms' leading edges meet the bar at the stop angle
+if TT:      # hangs under the electronics deck: plate against the deck underside, 2 x M3 beside the cable slot
+    cheek_pts = [(-22.0, z2 - 4.0), (-56.0, z2 - 4.0), (-61.0, z2 - 9.0), (-61.0, 19.0), (-50.0, 11.0), (-42.0, 11.0), (-22.0, z2 - 12.0)]
+    fix = box(-38.0, -22.0, -33.0, 33.0, z2 - 4.0, z2)
+    fix = cut(fix, [slot_z(-30, 0, z2 - 5, 6, 41, 9, "y")] + [cyl(1.7, 6, (-31.0, y, z2 - 5), (0, 0, 1)) for y in STAND_FIX_Y])
+    web = box(-61.0, -59.5, SY0 - 20.9, SY0, 19.0, z2 - 9.0)
+    fix_note = "hangs under the electronics deck: 2 x M3 x 10 + nuts beside the cable slot"
+else:       # stands on the bottom deck between the motors and passes through the gap in the rear lip
+    cheek_pts = [(-18.0, d1t), (-38.5, d1t), (-50.0, 0.0), (-61.0, 4.0), (-61.0, 38.0), (-56.0, 43.5), (-40.0, 43.5), (-18.0, d1t + 5.0)]
+    fix = box(-36.0, -18.0, -16.0, 16.0, d1t, d1t + 5.0)
+    fix = cut(fix, [cyl(2.0, 7, (-27.0, y, d1t - 1), (0, 0, 1)) for y in STAND_FIX_Y])
+    web = box(-61.0, -59.5, SY0 - 20.9, SY0, 4.0, 38.0)
+    fix_note = "stands on the bottom deck between the motors: 2 x M3 x 8 from below into M3 heat-set inserts"
+BRK_Z = (web.BoundBox.ZMin, web.BoundBox.ZMax + 5.0)      # height of the part of the bracket that sticks out behind the stack
+# stow rest: a finger on each cheek that the TPU foot pad sits against when the leg is stowed.  A backward fall lands
+# on that pad first; the fingers pass the knock to the bracket so it never reaches the servo's gears.
+rest_x = FT[0] + P["stand_foot_r"] + 0.3
+ct = max(z_ for _, z_ in cheek_pts)                      # top of the cheeks
+finger_pts = [(rest_x, FT[1] + 4.0), (rest_x, FT[1] - 6.0), (rest_x + 2.0, FT[1] - 8.0), (rest_x + 2.0, ct - 1.0),
+              (rest_x + 14.0, ct - 1.0), (rest_x + 8.0, FT[1] + 4.0)]
+cheek_p = prism_xz(cheek_pts, SY0 - 5.0, SY0).fuse(prism_xz(finger_pts, SY0 - 5.0, SY0))
+cheek_p = cut(cheek_p, [box(SPX - 6.3, SPX + 6.3, SY0 - 6.0, SY0 + 1.0, SPZ - 6.1, SPZ + 17.1)] +
+              [cyl(0.85, 7, (SPX, SY0 - 6.0, SPZ + dz), (0, 1, 0)) for dz in (-8.4, 19.4)])
+cheek_m = prism_xz(cheek_pts, SY0 - 20.9, SY0 - 16.9).fuse(prism_xz(finger_pts, SY0 - 20.9, SY0 - 16.9))
+cheek_m = cheek_m.cut(cyl(2.0, 6, (SPX, SY0 - 21.9, SPZ), (0, 1, 0)))
+stop_bar = cyl(STOP_BAR_R, 2 * (AY + AT), (stop_c[0], -AY - AT, stop_c[1]), (0, 1, 0))
+brk = soften(fuse([cheek_p, cheek_m, web, fix, stop_bar]), 0.4)
+add("stand_bracket", "base_link", brk, C["body2"], material="PETG", explode=(-45, 0, 0), print_=(1.6, 0.5),
+    note="PETG servo bracket with the leg's hard stop (the bar under the servo) and the stow rest (two fingers the foot pad sits against); " + fix_note +
+         "; M3 heat-set insert in the -y cheek for the idler screw; print on the -y cheek, 4 perimeters")
+pin = cyl(1.5, 14.0, (SPX, -AY - AT, SPZ), (0, 1, 0)).fuse(cyl(2.8, 1.8, (SPX, -AY - AT - 1.8, SPZ), (0, 1, 0)))
+add("stand_idler_pin", "base_link", pin, C["metal"], mass=1.2, material="steel", explode=(-45, -25, 0),
+    note="M3 x 14 = idler axis, coaxial with the servo spline, into the insert in the -y cheek")
+clip = cyl(4.0, 3.8, (SPX, -AY + 0.1, SPZ), (0, 1, 0)).cut(cyl(1.7, 6, (SPX, -AY - 1, SPZ), (0, 1, 0)))
+clip = clip.cut(box(SPX - 1.6, SPX + 1.6, -AY - 1, -AY + 5, SPZ, SPZ + 6))
+add("stand_spacer_clip", "base_link", clip, C["body2"], material="PETG", explode=(-45, -12, 0), print_=(1.2, 1.0),
+    note="C-clip spacer, snaps over the idler screw between the cheek and the -y arm once the leg is on the horn "
+         "(the gap is what lets the fork slide onto the spline)")
+# --- servo supply: the 6 V buck on the top deck's left strip feeds the three MG90S (stand + neck pan + neck tilt):
+#     3 x 0.7 A stall = 2.1 A, so a 3 A module is enough (it was sized >= 4 A for the DS3218MG the stand had before)
 zs = z4t                                               # on the top deck's left strip, next to the neck (short servo leads)
 sb = rbox(-12.0, 21.0, 38.5, 58.5, zs + 4.0, zs + 5.6, 1.0, "z")
 add("servo_buck_pcb", "base_link", sb, C["pcb_blue"], mass=7.0, material="FR4", explode=(0, 0, 90),
-    note="6.0 V 5 A step-down (XL4015 / Pololu D24V50F6 class) for the stand servo + the two neck servos")
+    note="6.0 V >= 3 A step-down (LM2596 / MP1584 / XL4015 module) for the three MG90S servos: stand + neck pan + neck tilt")
 add("servo_buck_parts", "base_link", fuse([box(-4, 8, 42.5, 54.5, zs + 5.6, zs + 12.0), cyl(3.5, 9, (14, 48.5, zs + 5.6), (0, 0, 1))]),
     "#202022", mass=5.0, material="ferrite", explode=(0, 0, 90))
 add("servo_buck_spacers", "base_link", fuse([cyl(1.6, 4, (x, y, zs), (0, 0, 1)) for x in (-9.0, 18.0) for y in (41.5, 55.5)]),
     C["metal"], mass=0.5, material="nylon", explode=(0, 0, 85))
-# servo lead: up the back through the electronics-deck slot (signal -> ESP32), power on to the buck
-lead = fuse([cyl(1.6, z2 - sv_z1 + 6, (-30.0, 5.0, sv_z1 - 3), (0, 0, 1))] +
-            ([] if TT else [cyl(1.4, P["deck3_z"] - z2t + 1.0, (0.0, 36.0, z2t), (0, 0, 1))]))
-add("stand_servo_lead", "base_link", lead, "#2C2C2E", mass=5.0, material="Cu/PVC", explode=(-30, 0, 20))
+# servo lead: out of the top of the case, forward between the cheeks, up through the electronics-deck cable slot
+lz = z2 - (7.0 if TT else 3.0)
+lead = fuse([cyl(1.4, lz - (SPZ + 15.0), (SPX + 2.0, -3.0, SPZ + 15.0), (0, 0, 1)),
+             cyl(1.4, -30.0 - (SPX + 2.0), (SPX + 2.0, -3.0, lz), (1, 0, 0)),
+             cyl(1.4, z2t + 6.0 - lz, (-30.0, -3.0, lz), (0, 0, 1))])
+add("stand_servo_lead", "base_link", lead, "#2C2C2E", mass=3.0, material="Cu/PVC", explode=(-30, 0, 20),
+    note="MG90S lead (25 cm): signal to the ESP32, power to the 6 V servo buck")
 
-# --- the leg (stand link): two PETG arms (servo side on the horn, idler side on the shoulder screw),
-#     cranked so they clear the decks when stowed, a cross brace and the foot crossbar with a TPU pad
+# --- the leg (stand link): two PETG arms joined by a brace and the foot bar with a TPU pad
 legs = []
 for s in (1, -1):
     y0, y1 = (AY, AY + AT) if s > 0 else (-AY - AT, -AY)
-    hub = cyl(9.0, AT, (SPX, y0, SPZ), (0, 1, 0))
-    a1 = bar_xz((SPX, SPZ), CR, AW + 1.0, y0, y1)
-    a2 = bar_xz(CR, FT, AW, y0, y1)
-    arm = fuse([hub, a1, a2]).cut(cyl(1.6 if s < 0 else 1.2, AT + 2, (SPX, y0 - 1, SPZ), (0, 1, 0)))
+    arm = fuse([cyl(6.5, AT, (SPX, y0, SPZ), (0, 1, 0)), bar_xz((SPX, SPZ), FT, AW, y0, y1)])
+    if s > 0:   # horn pocket, open towards the servo: hub + the single arm pointing down the leg; horn screw from outside
+        arm = cut(arm, [cyl(4.1, 4.2, (SPX, AY - 0.1, SPZ), (0, 1, 0)),
+                        bar_xz((SPX, SPZ), leg_pt(17.5, B_STOW), 5.6, AY - 0.1, AY + 4.1),
+                        cyl(2.9, AT + 2, (SPX, AY - 1, SPZ), (0, 1, 0))])
+    else:
+        arm = arm.cut(cyl(1.6, AT + 2, (SPX, y0 - 1, SPZ), (0, 1, 0)))
     legs.append(arm)
-brace_z = CR[1] + 0.56 * (FT[1] - CR[1])        # 120 on the stepper model
-tb = (brace_z - CR[1]) / (FT[1] - CR[1])
-brace_x = CR[0] + tb * (FT[0] - CR[0])
-brace = bar_xz((brace_x, brace_z - 0.01), (brace_x, brace_z + 0.01), AW, -AY - 0.5, AY + 0.5)
+BRACE_R = 31.0                                         # clears the bracket's rear corners as the leg swings round
+bc = leg_pt(BRACE_R, B_STOW)
+brace = bar_xz((bc[0], bc[1] - 0.01), (bc[0], bc[1] + 0.01), 7.0, -AY - 0.5, AY + 0.5)
 foot_core = cyl(3.5, 2 * (AY + AT) + 2.0, (FT[0], -AY - AT - 1.0, FT[1]), (0, 1, 0))
-leg = soften(fuse(legs + [brace, foot_core]), 0.6)
-add("stand_leg", "stand", leg, C["ember"], material="PETG", explode=(-90, 0, 0), print_=(1.6, 0.4),
-    note="PETG leg, 2 arms + brace + foot bar; print flat, 4 perimeters, 40 % infill")
+leg = soften(fuse(legs + [brace, foot_core]), 0.5)
+add("stand_leg", "stand", leg, C["ember"], material="PETG", explode=(-90, 0, 0), print_=(1.6, 0.5),
+    note="PETG leg: 2 arms + brace + foot bar; the +y arm has the pocket for the MG90S single-arm horn; print flat, 4 perimeters")
 pad = cyl(P["stand_foot_r"], 2 * AY - 1.0, (FT[0], -AY + 0.5, FT[1]), (0, 1, 0)).cut(
     cyl(3.6, 2 * AY + 2, (FT[0], -AY - 1, FT[1]), (0, 1, 0)))
 add("stand_foot_pad", "stand", soften(pad, 1.0), C["rubber"], material="TPU", explode=(-110, 0, 0), print_=(1.2, 0.5),
-    note="TPU 85A sleeve over the foot bar (grip on the floor)")
-horn = cyl(10.0, 2.5, (SPX, 22.5, SPZ), (0, 1, 0))
-horn = cut(horn, [cyl(1.2, 4, (SPX + 7.0 * math.cos(a), 22, SPZ + 7.0 * math.sin(a)), (0, 1, 0))
-                  for a in (0.4, 0.4 + math.pi / 2, 0.4 + math.pi, 0.4 + 1.5 * math.pi)])
-add("stand_horn", "stand", horn, C["metal"], mass=4.0, material="Al", explode=(-90, 0, 0),
-    note="25T aluminium disc horn, 4 x M2.5 into the servo-side arm hub")
-bush = cyl(3.0, AY - 22.5, (SPX, -AY, SPZ), (0, 1, 0)).cut(cyl(1.6, AY, (SPX, -AY - 1, SPZ), (0, 1, 0)))
-add("stand_bushing", "stand", bush, C["brass"], mass=0.6, material="brass", explode=(-90, -20, 0))
+    note="TPU 85A sleeve over the foot bar (grip on the floor, takes the knock when the body tips onto the leg)")
+horn = cyl(3.9, 4.0, (SPX, SY0 + 10.7, SPZ), (0, 1, 0)).fuse(bar_xz((SPX, SPZ), leg_pt(16.0, B_STOW), 5.0, SY0 + 12.9, SY0 + 14.9))
+add("stand_horn", "stand", horn, C["tt_white"], mass=0.5, material="POM", explode=(-75, 15, 0),
+    note="single-arm horn from the MG90S bag, in the pocket of the +y arm; horn screw through the arm into the shaft")
+
+# --- rear guard: a TPU-sleeved bar behind and above the top deck, on two raked PETG arms held by the top deck's two
+#     rear standoff screws.  The short parking leg no longer reaches up the back, so without this a backward fall would roll over the
+#     stowed foot onto the back of the phone holder.  With it the robot lies on the stowed foot pad and this bar.
+#     The bar has to be well above the CoM for that and below the holder's sweep at pan +-90, tilt -30.
+RGX = P["rear_guard_x"]; RGW = 2 * P["standoff_y"] + 8.0
+RGZ = P["rear_guard_z"]                                 # bar height: it must sit well above the CoM or the body rolls over it
+rg_arms = [fuse([cyl(5.5, 4.0, (-P["standoff_x"], sy * P["standoff_y"], z4t), (0, 0, 1)),
+                 bar_xz((-P["standoff_x"] - 1.0, z4t + 3.0), (RGX, RGZ), 6.0, sy * P["standoff_y"] - 4.0, sy * P["standoff_y"] + 4.0)])
+           for sy in (1, -1)]
+rg_bar = cyl(3.5, RGW, (RGX, -RGW / 2, RGZ), (0, 1, 0))
+rg = cut(fuse(rg_arms + [rg_bar]), [cyl(1.7, 12, (-P["standoff_x"], sy * P["standoff_y"], z4t - 1), (0, 0, 1)) for sy in (1, -1)] +
+         [box(-bx - 2.0, bx, -PLATE_IN, PLATE_IN, z4t - 8.0, z4t)])          # flat on the deck
+add("rear_guard_frame", "base_link", rg, C["body2"], material="PETG", explode=(-50, 0, 60), print_=(1.6, 0.5),
+    note="PETG arms + bar; sits on the top deck under its two rear standoff screws (M3 x 12 instead of the short ones); print on its side")
+rg_pad = cyl(P["bumper_r"], RGW - 20.0, (RGX, -RGW / 2 + 10.0, RGZ), (0, 1, 0)).cut(cyl(3.6, RGW, (RGX, -RGW / 2, RGZ), (0, 1, 0)))
+add("rear_guard", "base_link", soften(rg_pad, 1.0), C["rubber"], material="TPU", explode=(-70, 0, 60), print_=(1.2, 0.4),
+    note="TPU 95A sleeve on the rear guard bar; takes backward falls together with the stowed foot pad")
 
 # --- front bumper: TPU nose bar ~65 mm ahead of the tires, ~100 mm above the floor, on two PETG struts screwed
 #     (2 x M3 each) to the inner faces of the motor side plates.  Forward falls stop on nose + tires at ~47 deg
@@ -1148,59 +1223,82 @@ m_body = b["mass_kg"] + st["mass_kg"]
 c_body = [(b["mass_kg"] * b["com_m"][i] + st["mass_kg"] * st_c[i]) / m_body for i in range(3)]
 
 
-def stand_kinematics():
-    """Rest angle <-> stand angle for the deployed leg on flat ground (wheels on the floor, foot pad on the
-    floor, nothing else touching).  alpha = angle between body axis and ground (90 = upright), q = stand joint.
-    Also the static servo torque needed to hold / lift the body there (wheels free to roll) and margins."""
-    Pp = (STAND_P[0], STAND_P[2]); F0 = FT; rf = P["stand_foot_r"]; Rw = P["wheel_d"] / 2.0
-    d0 = (F0[0] - Pp[0], F0[1] - Pp[1])
-    cb = (c_body[0] * 1000.0, c_body[2] * 1000.0)
+STAND_STALL_6V = 2.2 * 0.0980665                        # MG90S: 2.2 kgf.cm at 6 V, 1.8 at 4.8 V
+STAND_HOLD_LIMIT = STAND_STALL_6V / 3.0                 # what a hobby servo holds all day without cooking: a third of stall
 
-    def foot(q):  # body-frame foot centre at stand angle q (rad); +q swings +z toward -x
-        c, s_ = math.cos(q), math.sin(q)
-        return (Pp[0] + c * d0[0] - s_ * d0[1], Pp[1] + s_ * d0[0] + c * d0[1])
+
+def stand_park():
+    """The parked pose on flat ground (wheels free to roll, foot pad on the floor, leg on the hard stop) and what the
+    servo and the stop carry there.  Angles: lean = body axis back from vertical; q = stand joint; gamma = leg
+    from the world vertical, + = foot behind the servo axis (the floor then folds the leg and the servo has to
+    hold it), - = foot ahead of the axis (the floor pushes the leg into the stop)."""
+    Pp = (STAND_P[0], STAND_P[2]); rf = P["stand_foot_r"]; Rw = P["wheel_d"] / 2.0
+    cb = (c_body[0] * 1000.0, c_body[2] * 1000.0)
+    g_ = 9.81
+
+    def foot(q):  # body-frame foot centre at stand angle q (rad)
+        return leg_pt(SL, B_STOW - q)
 
     def world(pt, phi):  # body (x, z) -> world (X, Z) for a body leaning back by phi, axle at Z = Rw
         return (pt[0] * math.cos(phi) - pt[1] * math.sin(phi), Rw + pt[0] * math.sin(phi) + pt[1] * math.cos(phi))
 
-    def phi_of_q(q):
+    def lean_of_q(q):   # lean at which the foot of a leg held at q touches the floor (None: it never does)
         f = foot(q)
-        g = lambda ph: world(f, ph)[1] - rf
+        gf = lambda ph: world(f, ph)[1] - rf
         lo, hi = 0.0, math.radians(89.99)
-        if g(lo) * g(hi) > 0:
+        if gf(lo) * gf(hi) > 0:
             return None
         for _ in range(60):
             mid = 0.5 * (lo + hi)
-            if g(lo) * g(mid) <= 0:
+            if gf(lo) * gf(mid) <= 0:
                 hi = mid
             else:
                 lo = mid
         return 0.5 * (lo + hi)
 
-    table = []
-    for qd in range(0, int(P["stand_max_deg"]) + 1):
-        q = math.radians(qd); ph = phi_of_q(q)
+    def pose(q):
+        ph = lean_of_q(q)
         if ph is None:
-            continue
-        Xf = world(foot(q), ph)[0]; Xp = world(Pp, ph)[0]; Xc = world(cb, ph)[0]
-        Mg = m_body * 9.81 * (-Xc) / 1000.0                     # gravity moment about the axle (N m)
-        tau = Mg * (Xf - Xp) / Xf                               # servo torque (foot force vertical)
-        table.append(dict(q_deg=qd, alpha_deg=round(90.0 - math.degrees(ph), 3), foot_x_mm=round(Xf, 1),
-                          com_x_mm=round(Xc, 1), servo_torque_nm=round(tau, 3)))
-    inv = []
-    for a in [1] + list(range(2, 61)) + [70, 80, 85]:
-        best = None
-        for r0, r1 in zip(table, table[1:]):
-            if r0["alpha_deg"] <= a <= r1["alpha_deg"]:
-                t = (a - r0["alpha_deg"]) / (r1["alpha_deg"] - r0["alpha_deg"])
-                best = r0["q_deg"] + t * (r1["q_deg"] - r0["q_deg"]); break
-        if best is None and a < table[0]["alpha_deg"]:
-            best = 0.0                                          # below the stowed rest angle: lies on the stowed pad
-        inv.append([a, round(best, 2) if best is not None else None])
-    return table, inv
+            return None
+        Xf = world(foot(q), ph)[0]; Xp = world(Pp, ph)[0]; Xc, Zc = world(cb, ph)
+        F = m_body * g_ * Xc / Xf                               # floor force on the foot, N (moments about the wheel contact)
+        tau = F * (Xp - Xf) / 1000.0                            # N m about the servo axis; + folds the leg (servo holds), - into the stop
+        return dict(q_deg=round(math.degrees(q), 2), lean_deg=round(math.degrees(ph), 3),
+                    gamma_deg=round(math.degrees(B_STOW - q - ph), 2), foot_x_mm=round(Xf, 1), axis_x_mm=round(Xp, 1),
+                    com_x_mm=round(Xc, 1), com_z_mm=round(Zc, 1), foot_force_n=round(F, 2), torque_about_axis_nm=round(tau, 4))
+
+    qmax = math.radians(P["stand_max_deg"])
+    park = pose(qmax)
+    # the same body weight on a leg that has NOT reached the stop (a stop printed out of place, a leg caught on a
+    # cable, a servo that is still travelling): what the servo would have to hold
+    short = [pose(qmax - math.radians(k)) for k in (0, 3, 6, 9, 12, 15, 20, 25, 30, 40)]
+    short = [r for r in short if r is not None]
+    # swinging the leg down with the body upright / leaning: lowest the foot gets (it must not reach the floor)
+    def clear(lean_deg):
+        ph = math.radians(lean_deg)
+        return min(world(foot(qmax * k / 200.0), ph)[1] - rf for k in range(201))
+    lm, lc = st["mass_kg"], math.hypot(st["com_m"][0], st["com_m"][2])
+    fwd = math.degrees(math.atan2(-park["com_x_mm"], park["com_z_mm"] - Rw)) if park else None
+    back = math.degrees(math.atan2(park["com_x_mm"] - park["foot_x_mm"], park["com_z_mm"])) if park else None
+    return dict(
+        park=park, short_of_stop=short,
+        servo_holding_torque_nm=max(0.0, park["torque_about_axis_nm"]),
+        stop_torque_nm=max(0.0, -park["torque_about_axis_nm"]),
+        stop_force_n=round(max(0.0, -park["torque_about_axis_nm"]) / (STOP_R / 1000.0), 2),
+        hold_limit_nm=round(STAND_HOLD_LIMIT, 4),
+        leg_own_weight_torque_nm=round(lm * g_ * lc, 4),
+        swing_inertia_torque_nm=round((st["inertia_kg_m2"]["iyy"] + lm * lc * lc) * (math.radians(600.0) / 0.05), 4),
+        tip_forward_margin_deg=round(fwd, 1), tip_back_margin_deg=round(back, 1),
+        foot_clear_upright_mm=round(clear(0.0), 2), foot_clear_at_park_lean_mm=round(clear(P["stand_park_deg"]), 2),
+        note="torque_about_axis: + = the floor folds the leg and the servo holds it, - = the floor pushes the leg into the "
+             "stop bar.  short_of_stop = the parked weight on a leg that stopped k degrees before the bar.  "
+             "leg_own_weight / swing_inertia = all the servo works against when it swings the leg in the air "
+             "(inertia: reaching 600 deg/s in 50 ms).  tip margins: how far the parked robot can be rocked forward "
+             "(over the axle) or back (over the foot) before it goes over.  foot_clear_at_park_lean < 0: the pad is "
+             "squeezed by that much as the leg passes vertical under a body already leaning at the park angle.")
 
 
-stand_table, stand_map = stand_kinematics()
+stand_rep = stand_park()
 
 breakdown = {}
 for p in PARTS:
@@ -1276,17 +1374,34 @@ mp = dict(
                 right_wheel=dict(xyz_m=[0, -WY / 1000.0, 0], axis=[0, 1, 0]),
                 stand_joint=dict(xyz_m=[c / 1000.0 for c in STAND_P], axis=[0, -1, 0],
                                  limit_rad=[0.0, math.radians(P["stand_max_deg"])],
-                                 note="0 = stowed flat against the back, + = leg swings back/down")),
+                                 note="0 = stowed up against the back, + = leg swings back/down, max = on the hard stop (parked)")),
     stand=dict(
-        servo=dict(model="DS3218MG (180 deg)", stall_torque_nm_6v=1.96, stall_torque_nm_5v=1.86, no_load_speed_rad_s_6v=6.98,
-                   supply_v=6.0, pwm_us=[500, 2500], horn_offset_deg=20.0,
-                   note="servo angle = q + horn_offset_deg (q = 0 stowed); torque/speed from the datasheet"),
+        servo=dict(model="MG90S (metal gear micro servo, 180 deg)", stall_torque_nm_6v=STAND_STALL_6V, stall_torque_nm_4v8=1.8 * KGF_CM,
+                   no_load_speed_rad_s_6v=math.radians(60.0) / 0.08, speed_s_per_60deg_4v8=0.10, stall_current_a=0.7,
+                   mass_g=P["stand_servo_mass"], supply_v=6.0, pwm_us=[500, 2500],
+                   horn_offset_deg=round((180.0 - P["stand_max_deg"]) / 2.0, 2),
+                   note="servo angle = q + horn_offset_deg (q = 0 stowed, the travel sits in the middle of the servo's 180 deg); "
+                        "torque / speed from the datasheet.  It cannot lift the body: it only swings the leg"),
+        kind="parking leg on a hard stop (skill runtime kind TAIL): stowed or down, one park lean, no push, no catch",
         foot_stowed_m=[FT[0] / 1000.0, 0.0, FT[1] / 1000.0], foot_radius_m=P["stand_foot_r"] / 1000.0,
-        leg_length_m=math.hypot(FT[0] - STAND_P[0], FT[1] - STAND_P[2]) / 1000.0,
+        leg_length_m=SL / 1000.0,
+        arm_y_m=(AY + AT / 2.0) / 1000.0,
+        stop=dict(q_deg=P["stand_max_deg"], leg_from_body_down_deg=P["stand_stop_deg"], bar_centre_m=[stop_c[0] / 1000.0, 0.0, stop_c[1] / 1000.0],
+                  bar_radius_m=STOP_BAR_R / 1000.0, radius_from_axis_m=STOP_R / 1000.0),
+        servo_box=dict(centre_m=[SPX / 1000.0, (SY0 - 4.6) / 1000.0, (SPZ + 5.5) / 1000.0], half_m=[0.0061, 0.0113, 0.0161],
+                       note="MG90S case + tabs envelope (collision box in the simulator)"),
+        bracket_box=dict(centre_m=[-0.0495, (SY0 - 10.45) / 1000.0, (BRK_Z[0] + BRK_Z[1]) / 2000.0],
+                         half_m=[0.0115, 0.01045, (BRK_Z[1] - BRK_Z[0]) / 2000.0],
+                         note="the part of the bracket behind the stack (collision box in the simulator)"),
+        rear_guard=dict(centre_m=[RGX / 1000.0, 0.0, RGZ / 1000.0], radius_m=P["bumper_r"] / 1000.0, width_m=(RGW - 20.0) / 1000.0,
+                        note="TPU-sleeved bar behind the top deck: with the stowed foot pad it is what the robot lies on after a backward fall"),
+        stow_rest=dict(face_x_m=rest_x / 1000.0, note="fingers on the bracket cheeks: the stowed foot pad sits 0.3 mm off them (joint angle 0 in the simulator)"),
         body_mass_kg=m_body, body_com_m=c_body,
-        rest_alpha_stowed_deg=stand_table[0]["alpha_deg"],
-        rest_map_alpha_to_q_deg=stand_map,
-        kinematics=stand_table,
+        park_lean_deg=P["stand_park_deg"],
+        parking=stand_rep,
+        # the numbers the firmware and the simulator use (lib/skills StandGeometry kind TAIL = the foot on the stop)
+        tail=dict(foot_x_m=leg_pt(SL, B_STOP)[0] / 1000.0, foot_z_m=leg_pt(SL, B_STOP)[1] / 1000.0, leg_m=SL / 1000.0,
+                  q_down_rad=math.radians(P["stand_max_deg"]), park_pitch_deg=-P["stand_park_deg"]),
         case=dict(centre_m=[c / 1000.0 for c in CASE_C], half_m=[c / 1000.0 for c in CASE_HALF], lip_m=P["holder_lip"] / 1000.0,
                   note="phone holder envelope (box in the neck_tilt frame, %s); its lips" % ORIENT + " keep the glass off the floor"),
         bumper=dict(centre_m=[P["bumper_x"] / 1000.0, 0.0, P["bumper_z"] / 1000.0], radius_m=P["bumper_r"] / 1000.0,
@@ -1401,10 +1516,18 @@ if not PREVIEW:
     ns = link_mesh("stand", os.path.join(MESH_DIR, "stand.stl"), 0.4, 0.4)
 
 print("VARIANT %s%s  ->  %s" % (DRIVE, "  PREVIEW " + LABEL if PREVIEW else "", FCSTD))
-print("stand: %d g, leg %.0f mm, stowed rest %.2f deg, alpha 45 -> q %.1f deg, alpha 60 -> q %.1f, max static servo torque %.2f N m, bumper rest %.1f deg fwd"
-      % (st["mass_kg"] * 1000, mp["stand"]["leg_length_m"] * 1000, stand_table[0]["alpha_deg"],
-         dict((a, q) for a, q in stand_map)[45], dict((a, q) for a, q in stand_map)[60],
-         max(r["servo_torque_nm"] for r in stand_table), mp["stand"]["bumper"]["forward_rest_deg"]))
+_pk = stand_rep["park"]
+print("stand: leg %.1f g, %.1f mm long, travel %.0f deg; parked lean %.2f deg, leg %.1f deg past vertical, foot %.0f mm behind the axle, "
+      "CoM %.0f mm, foot force %.1f N; torque about the servo axis %+.3f N m (- = into the stop: stop %.3f N m = %.1f N on the bar, "
+      "servo holds %.3f N m, limit %.3f); tips forward after %.1f deg, back after %.1f deg; foot clears the floor by %.1f mm "
+      "upright; bumper rest %.1f deg fwd"
+      % (st["mass_kg"] * 1000, SL, P["stand_max_deg"], _pk["lean_deg"], -_pk["gamma_deg"], -_pk["foot_x_mm"], -_pk["com_x_mm"],
+         _pk["foot_force_n"], _pk["torque_about_axis_nm"], stand_rep["stop_torque_nm"], stand_rep["stop_force_n"],
+         stand_rep["servo_holding_torque_nm"], stand_rep["hold_limit_nm"], stand_rep["tip_forward_margin_deg"],
+         stand_rep["tip_back_margin_deg"], stand_rep["foot_clear_upright_mm"], mp["stand"]["bumper"]["forward_rest_deg"]))
+for r_ in stand_rep["short_of_stop"]:
+    print("   leg %5.1f deg short of the stop: lean %5.2f deg, leg %+6.2f deg from vertical, foot force %5.2f N, servo torque %+.3f N m"
+          % (P["stand_max_deg"] - r_["q_deg"], r_["lean_deg"], r_["gamma_deg"], r_["foot_force_n"], r_["torque_about_axis_nm"]))
 print("FLAMY mass %.1f g  CoM(axle) = (%.1f, %.1f, %.1f) mm  base CoM z = %.1f mm  phone centre z %.1f x %.1f  top of phone %.0f mm above the floor"
       % (M * 1000, com_tot[0] * 1000, com_tot[1] * 1000, com_tot[2] * 1000, b["com_m"][2] * 1000, PHONE_C[2], PHONE_C[0],
          PHONE_C[2] + (pw if LANDSCAPE else ph) / 2 + P["wheel_d"] / 2))

@@ -100,8 +100,8 @@ The tilt axis passes 26 mm from the centre of mass of everything that tilts (290
 cover and the 68 g holder), which loads the tilt servo with **0.074 N·m — 42 % of the MG90S stall torque at
 4.8 V, 35 % at 6 V** in landscape (41 % / 33 % in portrait), at any tilt angle. The holder's back sits 17 mm from the
 tilt axis (it clears the mast at full tilt-down with 1.7 mm to spare) and the bayonet axis 10 mm above it;
-the mast is 95 mm so the holder's bottom clears Flamy 2's stowed stand foot with the head turned fully left
-or right and down. A heavier cover raises the servo load: a 45 g rugged one gives about 45 % at 4.8 V. Run
+the mast is 95 mm so the holder's bottom clears the rear guard bar behind the top deck with the head turned
+fully left or right and down (it was sized for the long kickstand leg that used to stow there). A heavier cover raises the servo load: a 45 g rugged one gives about 45 % at 4.8 V. Run
 the neck servos from the 6 V servo regulator.
 
 ### Parts to buy for the head

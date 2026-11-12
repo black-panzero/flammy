@@ -173,12 +173,16 @@ class SimRobot:
         has_joints = callable(getattr(sim, "joints", None))
         has_logs = callable(getattr(sim, "drain_logs", None))
         rtf_wall, rtf_sim = time.perf_counter(), sim.time
+        last_time = sim.time
         while not self._stop.is_set():
             self._drain_cmds()
             self._drain_socket(sock)
             t0 = time.perf_counter()
             sim.step(DT)
             loop_us = int((time.perf_counter() - t0) * 1e6)
+            if sim.time < last_time:    # a reset put the sim clock back: telemetry is scheduled on that clock
+                next_telem = next_joints = rtf_sim = sim.time
+            last_time = sim.time
             if sim.time >= next_telem:
                 next_telem = sim.time + 1.0 / self._telem_hz()
                 self._broadcast_state(sock, loop_us)

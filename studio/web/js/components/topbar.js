@@ -91,7 +91,7 @@ export function topbar({ openPalette, cycleTheme, go }) {
   const stateChip = h('span.chip', { role: 'status', 'aria-live': 'polite' }, h('span.dot'), h('span.label', '—'));
   const faultTag = h('span.tag.danger', { hidden: true });
   const batt = h('span.metric-inline', { title: 'Battery' });
-  const phone = h('span.metric-inline', { title: 'Phone' });
+  const phone = h('button.metric-inline.devices-btn', { title: 'Devices connected to Studio', 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
   const rec = h('button.chip.tone-ember', { hidden: true, title: 'Stop recording', onclick: () => send({ type: 'record', on: false }) }, h('span.dot'), h('span.num', 'Rec 0:00'));
 
   const paletteBtn = h('button.btn.palette-btn', { onclick: openPalette, 'aria-label': 'Command palette' },
@@ -161,12 +161,58 @@ export function topbar({ openPalette, cycleTheme, go }) {
     setText(estop.querySelector('.lbl'), s.state_name === 'estop' ? 'Stopped' : 'E-stop');
   });
 
-  store.on('phone', (p) => {
-    phone.className = 'metric-inline' + (p?.connected ? '' : ' is-off');
-    const brain = p?.brain_state && p.brain_state !== 'idle' ? p.brain_state[0].toUpperCase() + p.brain_state.slice(1) : 'Phone';
-    replace(phone, icon(p?.connected ? 'phone' : 'phoneOff'), h('span', p?.connected ? brain : 'No phone'),
+  // Devices: every connection Studio knows (`sessions`), with the phone state still readable at a glance:
+  // the native app (`phone.connected`), or the phone web app / a face page (`phone.web`, STUDIO_API.md "Phone app")
+  const DOING = { control: 'Remote', face: 'Face', autopilot: 'Autopilot' };
+  const ROLES = { brain: 'Brain', controller: 'Controller', face: 'Face', viewer: 'Viewer', host: 'Host' };
+  const NETS = { 'this PC': 'This PC', tailnet: 'Tailnet', wifi: 'Wi-Fi' };
+  const since = (t) => {
+    const s = Math.max(0, Math.round(Date.now() / 1000 - (+t || 0)));
+    return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
+  };
+  const devName = (r) => r.name || r.device || 'Device';
+  function renderDevices() {
+    const p = store.get('phone'), ss = store.get('sessions');
+    const web = Array.isArray(p?.web) ? p.web : [];
+    const w = p?.connected ? null : web.find(x => x.role === 'phone') || web[0] || null;
+    const rows = (ss?.sessions || []).filter(r => r.kind !== 'host');
+    const brainRow = rows.find(r => r.id === ss?.brain);
+    phone.className = 'metric-inline devices-btn' + (p?.connected || w || rows.length > 1 ? '' : ' is-off');
+    const native = p?.brain_state && p.brain_state !== 'idle' ? p.brain_state[0].toUpperCase() + p.brain_state.slice(1) : 'Phone';
+    const state = brainRow ? `Brain: ${devName(brainRow)}`
+      : w ? `${w.name || 'Phone'} · ${DOING[w.showing] || (w.role === 'face' ? 'Face' : 'Connected')}`
+      : p?.connected ? native : rows.length ? 'No phone' : '';
+    phone.title = 'Devices connected to Studio';
+    replace(phone, icon(p?.connected || w ? 'phone' : 'phoneOff'),
+      h('span', rows.length ? `${rows.length} ${rows.length === 1 ? 'device' : 'devices'}` : p?.connected ? native : 'No phone'),
+      rows.length && state ? h('span.faint', state) : null,
       p?.connected && p.battery != null ? h('span.faint.num', `${Math.round(p.battery * 100)}%`) : null);
-  }, { now: true });
+  }
+  phone.addEventListener('click', () => {
+    const ss = store.get('sessions'), mine = store.get('hello')?.session;
+    const all = ss?.sessions || [];
+    if (!all.length) { menu(phone, [{ label: 'Devices' }, { label: 'Studio has not listed its connections yet' }], { cls: 'devices-menu' }); return; }
+    const brainRow = all.find(r => r.id === ss.brain);
+    const host = all.find(r => r.kind === 'host');
+    const items = all.map((r) => {
+      const mobile = /iPhone|iPad|Android/.test(r.device || '') || r.kind === 'phone' || r.kind === 'face' || r.kind === 'app';
+      const bits = r.kind === 'host' ? [r.device, (r.computing || []).length ? `runs the ${r.computing.join(' and ')}` : 'nothing running']
+        : [r.name ? r.device : null, r.browser, (NETS[r.network] || r.network) + (r.secure ? ', secure' : ''), since(r.since)];
+      return {
+        cls: 'dev-item', iconEl: icon(r.kind === 'host' ? 'chip' : mobile ? 'phone' : 'link'), text: devName(r),
+        desc: bits.filter(Boolean).join(' · '),
+        meta: h('span.dev-meta', r.id === mine ? h('span.tag', 'This device') : null,
+          h('span.tag' + (r.role === 'brain' ? '.ok' : ''), ROLES[r.role] || r.role)),
+      };
+    });
+    menu(phone, [
+      { label: 'Devices' }, ...items, '-',
+      { label: brainRow ? `${devName(brainRow)} is the brain: ${(brainRow.computing || []).join(' and ') || 'perception'} run on it`
+        : (host?.computing || []).length ? `No device is the brain. Studio runs the ${host.computing.join(' and ')}.` : 'No device is the brain' },
+    ], { cls: 'devices-menu' });
+  });
+  store.on('phone', renderDevices, { now: true });
+  store.on('sessions', renderDevices, { now: true });
 
   store.on('recording', (r) => {
     rec.hidden = !r?.active;

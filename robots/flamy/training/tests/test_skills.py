@@ -44,7 +44,7 @@ class EnvTest(unittest.TestCase):
         f = env.cfg["friction"]
         floor = env.sim.m.geom("floor").id
         self.assertAlmostEqual(float(env.sim.m.geom_friction[floor, 0]), f)
-        self.assertTrue(0.85 <= env.cfg["servo_torque"] <= 1.05)
+        self.assertTrue(0.80 <= env.cfg["servo_torque"] <= 1.0)          # MG90S: 0.8 = on a 5 V rail
         env._begin(None)
         frames = []
         env._on_frame = lambda e, info: frames.append(info)

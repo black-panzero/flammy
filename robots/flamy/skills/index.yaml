@@ -2,4 +2,6 @@
 # Skills not listed here run as the runtime's built-in hand-written controllers.
 # Managed by robots/flamy/training/skillpack.py promote (do not hand-edit versions).
 # versions / provenance live in each skills/<name>/skill.yaml
-{skills: [balance, get_up, rest_down, turn_left, turn_right]}
+# rest_down: the built-in runs (retrained 2026-11-13 for the MG90S parking leg, the candidate was no better:
+# training/runs/t12-20261113-rest_down). There is no catch skill to train: the leg cannot catch a fall.
+{skills: [balance, get_up, turn_left, turn_right]}

@@ -32,7 +32,7 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 
 | type | fields |
 |---|---|
-| `hello` | `workspaces`: [WorkspaceCard], `active_workspace`: id, `studio_version`, `robots`: [manifest summary from robots/*/robot.yaml, ordered flamy, rover, crab, …; each adds `path`, `assets`, `renders`: [URL], `sim_available`: bool, `sim_error`], `active_robot`: id, `params_schema`: [{id,name,default,min,max[,unit,note]}] of the active robot |
+| `hello` | `session`: this connection's session id (see "Sessions"), `workspaces`: [WorkspaceCard], `active_workspace`: id, `studio_version`, `robots`: [manifest summary from robots/*/robot.yaml, ordered flamy, rover, crab, …; each adds `path`, `assets`, `renders`: [URL], `sim_available`: bool, `sim_error`], `active_robot`: id, `params_schema`: [{id,name,default,min,max[,unit,note]}] of the active robot |
 | `workspace` | the active **WorkspaceDescriptor** (WORKSPACE_CONTRACT.md), sent on connect and after every switch. Extras: `hardware.urdf_url` (flat URDF for the Overview CAD view, or null), `training.error` (jobs.py failed to import), `training.jobs[].options` (enum choices per config key, when jobs.py gives them), `training.history[]` = {job_id, kind, status, finished_at, metrics, summary, file}, `hardware.docs[]` also has `file` |
 | `workspace_switch` | `status`: "ok" \| "refused" \| "confirm", `from`, `to`, `reason`. "ok" is broadcast; "refused" / "confirm" go to the requesting client only |
 | `setup` | `robot`, `steps`: [{id, title, doc_url, action, done, done_at, `auto`, `skill`?, `check`?, `check_status`?, `check_error`?}], `progress` 0..1 — see "Setup" below. Re-sent whenever a check status changes or a check auto-passes a step |
@@ -50,7 +50,10 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `imu` | relayed FWP1 IMU at ≤ 30 Hz: `t_ms`, `ax`, `ay`, `az` (g, body frame x fwd / z up), `gx`, `gy`, `gz` (°/s), `pitch` (° fused, + = forward, ±180), `roll` (°), `accel_trust` (0…1, filter accel weight scale), `robot`, `rx_hz` |
 | `actuators` | relayed FWP1 ACTUATORS at ≤ 30 Hz: `t_ms`, `thrust_l`, `thrust_r` (m/s² wheel accel command), `duty_l`, `duty_r` (−1…1; steppers: wheel speed cmd / max speed), `stand_deg`, `stand_cmd_deg` (rear stand joint °, 0 = stowed), `front_stand_deg`, `front_stand_cmd_deg` (front stand joint °; `null` on a robot without a front stand, i.e. a 20-byte ACTUATORS), `phase` (int) + `phase_name` ("none" \| "detect" \| "stand_push" \| "swing_up" \| "catch" \| "balance" \| "lower" \| "settle"), `skill_id` + `skill` (name, "none" when idle), `skill_t_ms`, `robot`, `rx_hz` |
 | `log` | `level`, `text`, `source` ("robot" \| "studio" \| "phone") , `t` (unix s) |
-| `phone` | `connected`, `name`, `battery`, `thermal`, `brain_state` ("idle" \| "listening" \| "thinking" \| "acting") |
+| `phone` | `connected`, `name`, `battery`, `thermal`, `brain_state` ("idle" \| "listening" \| "thinking" \| "acting"): the native app only. `web`: [{`name`, `addr`, `role`: "phone" \| "face", `standalone`, `secure`, `showing`, `sensors`}]: phone web app connections and face displays (see "Phone app") |
+| `sessions` | `sessions`: [Session], `brain`: session id or null (see "Sessions") |
+| `phone_nav` | the phone app's autopilot status (see "Phone app") |
+| `discovered` | reply to `discover`: `robots`: [{`addr`, `name`, `board`, `fw`, `robot`}] (see "Phone app") |
 | `phone_frame` | `jpeg_b64`, `w`, `h`, `t`, `detections`: [{label, conf, box:[x,y,w,h] normalized}] |
 | `phone_pose` | `x`,`y`,`z` (m, ARKit world), `yaw` (rad), `tracking`: "normal" \| "limited" \| "none" |
 | `speech` | `role`: "user" \| "flamy", `text`, `final`: bool |
@@ -230,3 +233,64 @@ Studio holds one face: `{expr, theme}` (ids of `studio/web/js/face/face_model.js
   telemetry) and may send `hello {name, standalone, w, h}`, `face {expr?, theme?}` and `ping` (→ `pong`).
 - Studio → UI: `face_displays {displays: [{name, addr, standalone, w, h}], urls}`; `urls` are the addresses to open
   on the phone (`http://<this PC on the LAN>:<http port>/face.html`).
+
+## Phone app (the phone web app on `/ui`; `studio/web/phone.html`)
+
+The phone app uses the same `/ui` socket as the desktop (over `wss` on the secure address) and says what it is.
+A connection that never sends `client` is a desktop window and gets everything, as before.
+
+- Phone → Studio, first message and again whenever something changes (only the fields sent are updated):
+  `client {role: "phone", name, standalone, secure, w, h, showing, want: [types]}`.
+  `showing` is what the app has on screen ("control" | "face" | "autopilot" | ...). From then on Studio sends
+  this connection only the message types listed in `want` (`hello` always passes), and `state` at 10 Hz.
+  Direct replies to its own requests (`discovered`, firmware and tune replies) are not filtered. The welcome burst
+  is sent before `client` arrives and is complete. `client` with any other `role` makes it a desktop window again.
+- Studio → UI: `phone.web` lists these connections (`role: "phone"`) and the `/face` displays (`role: "face"`,
+  `showing: "face"`). `phone.connected` still means the native app; missions and `via_phone` routing depend on
+  that only. A phone app connection with `showing: "face"` is also listed in `face_displays.displays`
+  (with `role: "phone"`), and its `face` / `face_react` messages count as coming from the "phone screen".
+- Phone → Studio, besides the normal UI commands:
+  - `sensors {status, motion, att, mic, geo, ...}`: same handling as on `/face`, relayed as `phone_sensors`.
+  - `frame {jpeg_b64, w, h, camera, detections}`: relayed as `phone_frame`. `detections` is
+    `[{label, conf, box: [x, y, w, h]}]`, box normalized 0..1 from the top left; malformed entries are dropped,
+    `label` is cut to 24 characters, `conf` clamped to 0..1, at most 20 are kept.
+  - `nav {mode, status, reason, free: [l, c, r], blocked, target, v, w}`: the autopilot's status. Studio relays
+    it to the other connections as `phone_nav {name, t, mode, status, reason, free, blocked, target, v, w}`
+    (`free`: three numbers 0..100 or null; `target`: null, a short string or a small flat object; `reason` cut
+    to 80 characters). The last one is kept and put in the welcome while it is under 3 s old.
+  - `say` reaches a phone app connection when `"say"` is in its `want` (and no native app is connected).
+- Safety: when a phone app connection closes within 1 s of a non-zero `drive`, or stays connected but sends no
+  `drive` for 0.6 s after a non-zero one, Studio sends a zero drive setpoint on the active transport and logs
+  `drive stopped: ...`. Nothing is done when a newer `drive` came from another connection. (For every client
+  the link already stops re-sending DRIVE after 300 ms of silence and the robot's DRIVE ttl is 300 ms.)
+- `discover` (any `/ui` connection): Studio broadcasts HELLO on the robot port for 1.5 s from a socket of its
+  own (the current link is not touched) and replies to the asker with
+  `discovered {robots: [{addr: "ip:port", name, board, fw, robot}]}`; `robot` is the workspace id the name
+  belongs to ("Flamy-A1B2" → "flamy") or null. Pick one with `connect {target: "real", addr}`;
+  `connect {target: "real"}` without `addr` takes the first robot that answers.
+
+## Sessions (who is connected, and who is the brain)
+
+Studio keeps one session per WebSocket connection on `/ui`, `/face` and `/phone` and sends
+`sessions {sessions: [Session], brain}` in the welcome, on every connect and disconnect, and when a role
+changes (at most once a second). `hello.session` tells a `/ui` connection its own id.
+
+Session: `{id, kind, name, device, browser, addr, network, secure, since, last_activity, role, computing}`
+
+- `kind`: "studio" (a desktop window) | "phone" (the phone web app) | "face" (a face display) | "app" (the native
+  iOS app) | "host" (the first entry: this Studio process, `id: "studio"`, `name: "Studio on <hostname>"`).
+- `device`, `browser`: parsed from the handshake User-Agent ("iPhone", "Windows PC", "Linux PC", "Mac", "iPad",
+  "Android phone"; "Safari 17", "Chrome 141", "Edge 141", "Firefox 131", "Home Screen app (iOS 17)" for an
+  installed web app, "Script" for a non-browser client). `name` is what the client reported (`client.name`,
+  `hello.name`) or null.
+- `network`: "this PC" (loopback, or the address the client reached Studio on), "tailnet" (100.64.0.0/10,
+  fd7a:115c:a1e0::/48), otherwise "wifi". `secure`: the connection is `wss`.
+- `since`, `last_activity`: unix seconds. `last_activity` is as of when the message was built; it does not
+  cause a new `sessions` message by itself.
+- `role` is derived by Studio, not declared: "brain" (it sent `nav` with an active mode in the last 2 s, or it is
+  the native app owning the robot; `computing: ["perception", "navigation"]`), "controller" (a non-zero `drive`
+  in the last 2 s), "face" (a face display, or the phone app showing the face), otherwise "viewer". `nav` modes
+  "off", "stop", "idle", "manual" and "" are not active. The host has `role: "host"` and
+  `computing: ["virtual robot"]` while the simulation runs (the simulated robot, its balance controller
+  included, runs in this process), plus `"missions"` while a Studio-side mission runs.
+- `brain`: the id of the session with role "brain", or null.

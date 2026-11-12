@@ -301,12 +301,23 @@ Action RestDown::step(const Obs& o) {
     a.stand = q_touch_;
     a.trim = -k.REST_LEAN_DEG * minf(1.0f, stage_t_ / k.REST_LEAN_S);
     // tail: hand over early in the lean, while the base has barely moved (later the loop swings back upright)
-    if (tilt < -(tail_ ? TAIL_LEAN_FRAC : 0.6f) * k.REST_LEAN_DEG || stage_t_ > 2 * k.REST_LEAN_S) { stage_ = 2; stage_t_ = 0; }
+    // ... and only while the body is really tipping back: let go leaning back but swinging forward and it
+    // comes upright again and falls on its face
+    const bool lean = tilt < -(tail_ ? TAIL_LEAN_FRAC : 0.6f) * k.REST_LEAN_DEG;
+    if ((lean && (!tail_ || o.pitch_rate < -TAIL_LEAN_RATE_DPS)) || stage_t_ > 2 * k.REST_LEAN_S) { stage_ = 2; stage_t_ = 0; }
   } else if (stage_ == 2) {
     a.phase = PH_LOWER;
     a.wheels = tail_ ? W_OFF : W_HOLD;  // tail: wheels free, the body settles onto the foot instead of being thrown at it
     a.stand = q_touch_;
-    if (tilt < -(touch_ - 1.5f) || stage_t_ > 1.5f) { stage_ = 3; stage_t_ = 0; }
+    if (tilt < -(touch_ - 1.5f) || stage_t_ > 1.5f) {
+      stage_ = 3;
+      stage_t_ = 0;
+    } else if (tail_ && tilt > TAIL_RETRY_DEG) {  // it came back up instead: balance again and lean once more
+      stage_ = 1;
+      stage_t_ = 0;
+      a.wheels = W_BALANCE;
+      a.reset_balance = true;
+    }
   } else {
     a.phase = PH_SETTLE;
     a.wheels = W_OFF;

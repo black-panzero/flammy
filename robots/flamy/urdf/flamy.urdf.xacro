@@ -18,7 +18,8 @@
   Optical frames follow REP-103 camera conventions (z forward, x right, y down).
 
   Rear kickstand: stand_joint (revolute, axis -y, 0 = stowed flat against the back, + = leg swings back and
-  down, 0 .. stand_max) driven by a DS3218MG servo; limits from the servo datasheet (6 V).
+  down, 0 .. stand_max = on the bracket's hard stop) driven by an MG90S micro servo; limits from the servo
+  datasheet (6 V). It is a parking leg: it cannot lift the body.
   Front bumper nose is part of base_link (collision cylinder below). The phone sits in a detachable case
   (bayonet mount on the tilt block); the case box is the head's collision.
 

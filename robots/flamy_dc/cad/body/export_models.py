@@ -11,8 +11,8 @@ body_report_<head>.json, and writes into robots/flamy_shell (locked holder) and 
   urdf/<id>.urdf        flat URDF for the Studio CAD view
   robot.yaml            the `physical:` and `mass_properties:` sections only (the rest is hand-written)
 Frames: base_link = axle centre, x forward, y left, z up.  Joint order = the other Flamys: wheels, stand_joint,
-neck_pan_joint, neck_tilt_joint.  stand_joint is the tail: axis -y (parallel to the wheel axle), 0 = stowed in its
-slot on the back, + = the leg swings back and down.
+neck_pan_joint, neck_tilt_joint.  stand_joint is the parking tail on an MG90S: axis -y (parallel to the wheel axle),
+0 = stowed in its slot on the back, + = the leg swings back and down; the joint range ends on the hard stop.
 """
 import json
 import math
@@ -30,7 +30,6 @@ TT_STALL = 0.8 * 0.0980665            # N m per motor at 6 V
 ROTOR = 1.6e-4                        # reflected TT rotor inertia at the wheel, kg m^2 (same estimate as Flamy 1)
 MG90S_STALL, MG90S_W0 = 0.18, 10.5    # N m at 5 V, rad/s no-load (0.1 s / 60 deg)
 PAN_Z = 117.5                         # neck_pan frame height (top of the turntable), mm
-DS_STALL, DS_W0 = 1.96, 6.98         # tail servo (DS3218MG at 6 V): stall N m, no-load rad/s
 
 
 def read_stl(path):
@@ -112,6 +111,7 @@ def export(head):
     xb0, xb1, yb0, yb1, zb0, zb1 = [v / 1000.0 for v in F["body_box_mm"]]
     FOOT = (np.array(F["tail_foot_mm"]) - TAILP) / 1000.0       # foot centre in the tail frame, stowed
     FR, SMAX, TWH = F["tail_foot_r_mm"] / 1000.0, math.radians(F["tail_max_deg"]), F["tail_w_mm"] / 2000.0
+    TL_ = rep["tail"]
     names = {p["name"] for p in man}
     box_of = "holder_cradle" if "holder_cradle" in names else "iphone13"
     hv = np.concatenate([read_stl(os.path.join(bdir, p["file"])).reshape(-1, 3) for p in man
@@ -133,10 +133,11 @@ def export(head):
      Shell Flamy, {head_txt}: two-wheeled balancer in a two-half printed body, frame = axle centre, x forward
      (screen), y left, z up.  Wheels: TT DC gear motors (1:48); the sim applies the motor torque itself
      (robots/flamy_dc/sim/flamy_dc_sim.py), the velocity actuators only carry the 6 V stall limit.
-     stand_joint = the tail: a leg in a centre slot on the back, on a DS3218MG-class servo whose axis is parallel to
-     the wheel axle (0 = stowed flush in the slot, + = swings back and down).  It props the parked robot, catches a
-     backward fall and pushes the body up from its back: kp 22 N m/rad, force limit = stall 1.96 N m at 6 V, joint
-     damping = stall / no-load speed.
+     stand_joint = the parking tail: a leg in a centre slot on the back, on an MG90S whose axis is parallel to the
+     wheel axle (0 = stowed flush in the slot, + = swings back and down).  It is stowed or fully down
+     ({TL_['q_down_deg']:g} deg); the joint range ends on the hard stop in the body ({TL_['q_stop_deg']:g} deg).  Down, the body rests on
+     it leaning back {-TL_['park_pitch_deg']:g} deg and the floor force passes {TL_['park']['lever_arm_mm']:g} mm from the servo axis.  It cannot lift the body
+     or catch a fall.  kp 4 N m/rad, force limit = MG90S stall {MG90S_STALL:g} N m at 5 V, joint damping = stall / no-load speed.
      Contacts: tyres, tail foot, body shell box, neck stalk, phone holder / phone. -->
 <mujoco model="{rid}">
   <compiler angle="radian" meshdir="../meshes" autolimits="true"/>
@@ -179,7 +180,7 @@ def export(head):
               friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
       </body>
       <body name="stand" pos="{vec(TAILP / 1000.0)}">
-        <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 {f(SMAX)}" damping="{f(DS_STALL / DS_W0)}" armature="0.002" frictionloss="0.03"/>
+        <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 {f(SMAX)}" damping="{f(s_damp)}" armature="0.0005" frictionloss="0.004"/>
         <inertial pos="{vec(tc)}" mass="{f(tm)}" fullinertia="{full(tI)}"/>
         <geom name="stand_visual" class="flamy_visual" type="mesh" mesh="flamy_stand" material="flamy_ember"/>
         <geom name="stand_foot" type="capsule" fromto="{f(FOOT[0])} {f(-TWH)} {f(FOOT[2])} {f(FOOT[0])} {f(TWH)} {f(FOOT[2])}" size="{f(FR)}"
@@ -188,7 +189,7 @@ def export(head):
         <site name="stand_foot" type="capsule" fromto="{f(FOOT[0])} {f(-TWH)} {f(FOOT[2])} {f(FOOT[0])} {f(TWH)} {f(FOOT[2])}" size="{f(FR + 0.002)}" rgba="0 0 0 0" group="4"/>
       </body>
       <!-- the head: turntable + mast + stalk + hood pan about z; tilt block + mount + phone nod about -y (+ = look up).
-           Two MG90S position servos.  Declared after the wheels and the tail so their joint indices match the other Flamys. -->
+           Two more MG90S position servos.  Declared after the wheels and the tail so their joint indices match the other Flamys. -->
       <body name="neck_pan" pos="{vec([NX / 1000.0, 0, PAN_Z / 1000.0])}">
         <joint name="neck_pan_joint" type="hinge" axis="0 0 1" range="-1.5708 1.5708" damping="{f(s_damp)}" armature="0.0005" frictionloss="0.004"/>
         <inertial pos="{vec(pcm)}" mass="{f(pm)}" fullinertia="{full(pI)}"/>
@@ -215,10 +216,14 @@ def export(head):
     <exclude body1="base_link" body2="neck_tilt"/>
     <exclude body1="neck_pan" body2="neck_tilt"/>
   </contact>
+  <custom>
+    <!-- joint angle of the tail when it is down (parked): read by sim/ to build the parking-tail model -->
+    <numeric name="stand_down_rad" data="{f(math.radians(F['tail_down_deg']))}"/>
+  </custom>
   <actuator>
     <velocity name="left_motor" joint="left_wheel_joint" kv="0.25" forcerange="{f(-TT_STALL)} {f(TT_STALL)}"/>
     <velocity name="right_motor" joint="right_wheel_joint" kv="0.25" forcerange="{f(-TT_STALL)} {f(TT_STALL)}"/>
-    <position name="stand_servo" joint="stand_joint" kp="22" ctrlrange="0 {f(SMAX)}" forcerange="{f(-DS_STALL)} {f(DS_STALL)}"/>
+    <position name="stand_servo" joint="stand_joint" kp="4" ctrlrange="0 {f(SMAX)}" forcerange="{f(-MG90S_STALL)} {f(MG90S_STALL)}"/>
     <position name="neck_pan_servo" joint="neck_pan_joint" kp="4" ctrlrange="-1.5708 1.5708" forcerange="{f(-MG90S_STALL)} {f(MG90S_STALL)}"/>
     <position name="neck_tilt_servo" joint="neck_tilt_joint" kp="4" ctrlrange="-0.523599 1.0472" forcerange="{f(-MG90S_STALL)} {f(MG90S_STALL)}"/>
   </actuator>
@@ -286,10 +291,10 @@ def export(head):
     rw = (wm, np.array([wc[0], -wc[1], wc[2]]), wI)
     urdf = f"""<?xml version="1.0"?>
 <!-- GENERATED by robots/flamy_dc/cad/body/export_models.py. Shell Flamy ({head_txt}).
-     Frames and joints as mjcf/flamy.xml; stand_joint is the tail (axis -y, 0 = stowed, + = back and down). -->
+     Frames and joints as mjcf/flamy.xml; stand_joint is the parking tail on an MG90S (axis -y, 0 = stowed, + = back and down). -->
 <robot name="{rid}">
 """ + ulink("base_link", "base_link", prop["base_link"], BODY) + ulink("stand", "tail", prop["tail"], EMBER) + \
-        ujoint("stand_joint", "revolute", "base_link", "stand", TAILP / 1000.0, "0 -1 0", (0, SMAX, DS_STALL, DS_W0)) + \
+        ujoint("stand_joint", "revolute", "base_link", "stand", TAILP / 1000.0, "0 -1 0", (0, SMAX, MG90S_STALL, MG90S_W0)) + \
         ulink("left_wheel", "wheel", prop["left_wheel"], BODY) + \
         ujoint("left_wheel_joint", "continuous", "base_link", "left_wheel", [0, WY, 0], "0 1 0") + \
         ulink("right_wheel", "wheel", rw, BODY, rpy="0 0 3.141592653589793") + \
@@ -316,9 +321,13 @@ def export(head):
   neck_tilt_deg: [-30, 60]         # MG90S on the fork, + = look up
   axle_height: {F['wheel_r_mm']:g}
   ground_clearance: {F['wheel_r_mm'] + F['body_box_mm'][4]:g}
-  stand_pivot: [{TAILP[0]:g}, {TAILP[2]:g}]         # x, z from the axle: servo axis of the tail (parallel to the wheel axle)
+  stand_pivot: [{TAILP[0]:g}, {TAILP[2]:g}]         # x, z from the axle: servo axis of the parking tail (parallel to the wheel axle)
   stand_leg_length: {math.hypot(FOOT[0], FOOT[2]) * 1000:.1f}        # pivot -> foot centre
-  stand_max_deg: {F['tail_max_deg']:g}               # joint range 0 (stowed in the back slot) .. max
+  stand_down_deg: {F['tail_down_deg']:g}           # joint angle with the leg down (parked); 0 = stowed in the back slot
+  stand_max_deg: {F['tail_max_deg']:g}            # joint range ends here, on the hard stop in the body
+  park_lean_deg: {-F['tail_park_pitch_deg']:g}                # body lean (back) resting on the tail
+  park_axis_offset: {TL_['park']['lever_arm_mm']:g}          # mm from the servo axis to the floor force, parked (+ = pushes the leg to its stop)
+  park_holding_torque_nm: {TL_['park']['holding_torque_nm']:g}   # what the tail servo holds, parked (MG90S stall {MG90S_STALL:g} at 5 V)
 
 """
     massp = f"""mass_properties:                # SI, generated from CAD by robots/flamy_dc/cad/body/export_models.py
