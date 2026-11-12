@@ -1,0 +1,359 @@
+{
+ "source": "Crab.FCStd",
+ "note": "one STEP + STL per distinct part, in the robot frame, at the pose of its first occurrence",
+ "parts": [
+  {
+   "file": "shell_belly",
+   "count": 1,
+   "names": [
+    "shell_belly"
+   ],
+   "volume_mm3": 70333.5
+  },
+  {
+   "file": "shell_lid",
+   "count": 1,
+   "names": [
+    "shell_lid"
+   ],
+   "volume_mm3": 75859.1
+  },
+  {
+   "file": "rim_bumper",
+   "count": 1,
+   "names": [
+    "rim_bumper"
+   ],
+   "volume_mm3": 16516.3
+  },
+  {
+   "file": "power_switch",
+   "count": 1,
+   "names": [
+    "power_switch"
+   ],
+   "volume_mm3": 429.5
+  },
+  {
+   "file": "belly_pod",
+   "count": 1,
+   "names": [
+    "belly_pod"
+   ],
+   "volume_mm3": 23754.8
+  },
+  {
+   "file": "battery_3s",
+   "count": 1,
+   "names": [
+    "battery_3s"
+   ],
+   "volume_mm3": 68864.6
+  },
+  {
+   "file": "coxa_servo0_case",
+   "count": 4,
+   "names": [
+    "coxa_servo0_case",
+    "coxa_servo2_case",
+    "coxa_servo3_case",
+    "coxa_servo5_case"
+   ],
+   "volume_mm3": 29494.7
+  },
+  {
+   "file": "coxa_servo0_caps",
+   "count": 4,
+   "names": [
+    "coxa_servo0_caps",
+    "coxa_servo2_caps",
+    "coxa_servo3_caps",
+    "coxa_servo5_caps"
+   ],
+   "volume_mm3": 10110.0
+  },
+  {
+   "file": "coxa_servo0_label",
+   "count": 4,
+   "names": [
+    "coxa_servo0_label",
+    "coxa_servo2_label",
+    "coxa_servo3_label",
+    "coxa_servo5_label"
+   ],
+   "volume_mm3": 74.9
+  },
+  {
+   "file": "coxa_servo0_gearbox",
+   "count": 8,
+   "names": [
+    "coxa_servo0_gearbox",
+    "coxa_servo1_gearbox",
+    "coxa_servo2_gearbox",
+    "coxa_servo3_gearbox",
+    "coxa_servo4_gearbox",
+    "coxa_servo5_gearbox",
+    "femur_servo_gearbox",
+    "tibia_servo_gearbox"
+   ],
+   "volume_mm3": 2277.7
+  },
+  {
+   "file": "coxa_servo0_horn",
+   "count": 8,
+   "names": [
+    "coxa_servo0_horn",
+    "coxa_servo1_horn",
+    "coxa_servo2_horn",
+    "coxa_servo3_horn",
+    "coxa_servo4_horn",
+    "coxa_servo5_horn",
+    "femur_servo_horn",
+    "tibia_servo_horn"
+   ],
+   "volume_mm3": 872.7
+  },
+  {
+   "file": "coxa_servo1_case",
+   "count": 4,
+   "names": [
+    "coxa_servo1_case",
+    "coxa_servo4_case",
+    "femur_servo_case",
+    "tibia_servo_case"
+   ],
+   "volume_mm3": 29494.7
+  },
+  {
+   "file": "coxa_servo1_caps",
+   "count": 4,
+   "names": [
+    "coxa_servo1_caps",
+    "coxa_servo4_caps",
+    "femur_servo_caps",
+    "tibia_servo_caps"
+   ],
+   "volume_mm3": 10110.0
+  },
+  {
+   "file": "coxa_servo1_label",
+   "count": 4,
+   "names": [
+    "coxa_servo1_label",
+    "coxa_servo4_label",
+    "femur_servo_label",
+    "tibia_servo_label"
+   ],
+   "volume_mm3": 74.9
+  },
+  {
+   "file": "deck",
+   "count": 1,
+   "names": [
+    "deck"
+   ],
+   "volume_mm3": 22682.3
+  },
+  {
+   "file": "esp32s3_devkit",
+   "count": 1,
+   "names": [
+    "esp32s3_devkit"
+   ],
+   "volume_mm3": 2870.4
+  },
+  {
+   "file": "esp32s3_module",
+   "count": 1,
+   "names": [
+    "esp32s3_module"
+   ],
+   "volume_mm3": 1036.8
+  },
+  {
+   "file": "bus_adapter",
+   "count": 1,
+   "names": [
+    "bus_adapter"
+   ],
+   "volume_mm3": 1228.8
+  },
+  {
+   "file": "buck_mp1584",
+   "count": 1,
+   "names": [
+    "buck_mp1584"
+   ],
+   "volume_mm3": 598.4
+  },
+  {
+   "file": "imu_mpu6050",
+   "count": 1,
+   "names": [
+    "imu_mpu6050"
+   ],
+   "volume_mm3": 537.6
+  },
+  {
+   "file": "standoffs",
+   "count": 1,
+   "names": [
+    "standoffs"
+   ],
+   "volume_mm3": 235.6
+  },
+  {
+   "file": "wiring_harness",
+   "count": 1,
+   "names": [
+    "wiring_harness"
+   ],
+   "volume_mm3": 1508.0
+  },
+  {
+   "file": "fasteners_misc",
+   "count": 1,
+   "names": [
+    "fasteners_misc"
+   ],
+   "volume_mm3": 268.1
+  },
+  {
+   "file": "cradle_pedestal",
+   "count": 1,
+   "names": [
+    "cradle_pedestal"
+   ],
+   "volume_mm3": 13709.9
+  },
+  {
+   "file": "tilt_knob",
+   "count": 1,
+   "names": [
+    "tilt_knob"
+   ],
+   "volume_mm3": 1070.1
+  },
+  {
+   "file": "phone_cradle",
+   "count": 1,
+   "names": [
+    "phone_cradle"
+   ],
+   "volume_mm3": 19991.8
+  },
+  {
+   "file": "iphone13",
+   "count": 1,
+   "names": [
+    "iphone13"
+   ],
+   "volume_mm3": 79259.7
+  },
+  {
+   "file": "iphone13_screen",
+   "count": 1,
+   "names": [
+    "iphone13_screen"
+   ],
+   "volume_mm3": 1946.3
+  },
+  {
+   "file": "iphone13_cam_bump",
+   "count": 1,
+   "names": [
+    "iphone13_cam_bump"
+   ],
+   "volume_mm3": 1547.7
+  },
+  {
+   "file": "iphone13_lens_glass",
+   "count": 1,
+   "names": [
+    "iphone13_lens_glass"
+   ],
+   "volume_mm3": 24.4
+  },
+  {
+   "file": "face_eyes",
+   "count": 1,
+   "names": [
+    "face_eyes"
+   ],
+   "volume_mm3": 245.2
+  },
+  {
+   "file": "status_led",
+   "count": 1,
+   "names": [
+    "status_led"
+   ],
+   "volume_mm3": 9.1
+  },
+  {
+   "file": "coxa_bracket",
+   "count": 1,
+   "names": [
+    "coxa_bracket"
+   ],
+   "volume_mm3": 11955.4
+  },
+  {
+   "file": "femur_link",
+   "count": 1,
+   "names": [
+    "femur_link"
+   ],
+   "volume_mm3": 28256.4
+  },
+  {
+   "file": "femur_idler",
+   "count": 2,
+   "names": [
+    "femur_idler",
+    "tibia_idler"
+   ],
+   "volume_mm3": 345.6
+  },
+  {
+   "file": "femur_cap",
+   "count": 1,
+   "names": [
+    "femur_cap"
+   ],
+   "volume_mm3": 356.3
+  },
+  {
+   "file": "tibia_shank",
+   "count": 1,
+   "names": [
+    "tibia_shank"
+   ],
+   "volume_mm3": 36768.2
+  },
+  {
+   "file": "knee_cap",
+   "count": 1,
+   "names": [
+    "knee_cap"
+   ],
+   "volume_mm3": 317.8
+  },
+  {
+   "file": "tibia_tip",
+   "count": 1,
+   "names": [
+    "tibia_tip"
+   ],
+   "volume_mm3": 2172.2
+  },
+  {
+   "file": "foot_cap",
+   "count": 1,
+   "names": [
+    "foot_cap"
+   ],
+   "volume_mm3": 2186.7
+  }
+ ]
+}

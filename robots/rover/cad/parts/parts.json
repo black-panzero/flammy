@@ -1,0 +1,639 @@
+{
+ "source": "Rover.FCStd",
+ "note": "one STEP + STL per distinct part, in the robot frame, at the pose of its first occurrence",
+ "parts": [
+  {
+   "file": "base_link_body_shell",
+   "count": 1,
+   "names": [
+    "base_link_body_shell"
+   ],
+   "volume_mm3": 287905.2
+  },
+  {
+   "file": "base_link_outrigger",
+   "count": 2,
+   "names": [
+    "base_link_outrigger_rr",
+    "base_link_outrigger_fr"
+   ],
+   "volume_mm3": 21786.3
+  },
+  {
+   "file": "base_link_bogie_bolt",
+   "count": 4,
+   "names": [
+    "base_link_bogie_bolt_rr",
+    "base_link_bogie_bolt_rl",
+    "base_link_bogie_bolt_fr",
+    "base_link_bogie_bolt_fl"
+   ],
+   "volume_mm3": 3614.8
+  },
+  {
+   "file": "base_link_outrigger_2",
+   "count": 2,
+   "names": [
+    "base_link_outrigger_rl",
+    "base_link_outrigger_fl"
+   ],
+   "volume_mm3": 21786.3
+  },
+  {
+   "file": "base_link_top_deck",
+   "count": 1,
+   "names": [
+    "base_link_top_deck"
+   ],
+   "volume_mm3": 82068.1
+  },
+  {
+   "file": "base_link_battery_hatch",
+   "count": 1,
+   "names": [
+    "base_link_battery_hatch"
+   ],
+   "volume_mm3": 40051.4
+  },
+  {
+   "file": "base_link_battery_tab",
+   "count": 1,
+   "names": [
+    "base_link_battery_tab"
+   ],
+   "volume_mm3": 768.7
+  },
+  {
+   "file": "base_link_electronics_hatch",
+   "count": 1,
+   "names": [
+    "base_link_electronics_hatch"
+   ],
+   "volume_mm3": 47851.4
+  },
+  {
+   "file": "base_link_status_window",
+   "count": 1,
+   "names": [
+    "base_link_status_window"
+   ],
+   "volume_mm3": 68.8
+  },
+  {
+   "file": "base_link_headlight_bezel",
+   "count": 2,
+   "names": [
+    "base_link_headlight_bezel_r",
+    "base_link_headlight_bezel_l"
+   ],
+   "volume_mm3": 309.8
+  },
+  {
+   "file": "base_link_headlight",
+   "count": 2,
+   "names": [
+    "base_link_headlight_r",
+    "base_link_headlight_l"
+   ],
+   "volume_mm3": 132.7
+  },
+  {
+   "file": "base_link_front_bar",
+   "count": 1,
+   "names": [
+    "base_link_front_bar"
+   ],
+   "volume_mm3": 528.0
+  },
+  {
+   "file": "base_link_tail_bar",
+   "count": 1,
+   "names": [
+    "base_link_tail_bar"
+   ],
+   "volume_mm3": 792.0
+  },
+  {
+   "file": "base_link_kill_switch",
+   "count": 1,
+   "names": [
+    "base_link_kill_switch"
+   ],
+   "volume_mm3": 907.9
+  },
+  {
+   "file": "base_link_mast",
+   "count": 1,
+   "names": [
+    "base_link_mast"
+   ],
+   "volume_mm3": 43735.9
+  },
+  {
+   "file": "base_link_mast_collar",
+   "count": 1,
+   "names": [
+    "base_link_mast_collar"
+   ],
+   "volume_mm3": 4687.6
+  },
+  {
+   "file": "base_link_phone_cradle",
+   "count": 1,
+   "names": [
+    "base_link_phone_cradle"
+   ],
+   "volume_mm3": 19287.2
+  },
+  {
+   "file": "base_link_cradle_pin",
+   "count": 1,
+   "names": [
+    "base_link_cradle_pin"
+   ],
+   "volume_mm3": 961.3
+  },
+  {
+   "file": "base_link_iphone13",
+   "count": 1,
+   "names": [
+    "base_link_iphone13"
+   ],
+   "volume_mm3": 79259.7
+  },
+  {
+   "file": "base_link_iphone13_screen",
+   "count": 1,
+   "names": [
+    "base_link_iphone13_screen"
+   ],
+   "volume_mm3": 1946.3
+  },
+  {
+   "file": "base_link_iphone13_cam_bump",
+   "count": 1,
+   "names": [
+    "base_link_iphone13_cam_bump"
+   ],
+   "volume_mm3": 1587.1
+  },
+  {
+   "file": "base_link_battery_2s",
+   "count": 1,
+   "names": [
+    "base_link_battery_2s"
+   ],
+   "volume_mm3": 115772.5
+  },
+  {
+   "file": "base_link_battery_cradle",
+   "count": 1,
+   "names": [
+    "base_link_battery_cradle"
+   ],
+   "volume_mm3": 28064.0
+  },
+  {
+   "file": "base_link_battery_strap",
+   "count": 1,
+   "names": [
+    "base_link_battery_strap"
+   ],
+   "volume_mm3": 1294.4
+  },
+  {
+   "file": "base_link_electronics_tray",
+   "count": 1,
+   "names": [
+    "base_link_electronics_tray"
+   ],
+   "volume_mm3": 26537.1
+  },
+  {
+   "file": "base_link_esp32s3_devkit",
+   "count": 1,
+   "names": [
+    "base_link_esp32s3_devkit"
+   ],
+   "volume_mm3": 2569.0
+  },
+  {
+   "file": "base_link_esp32s3_module",
+   "count": 1,
+   "names": [
+    "base_link_esp32s3_module"
+   ],
+   "volume_mm3": 1036.8
+  },
+  {
+   "file": "base_link_tb6612",
+   "count": 2,
+   "names": [
+    "base_link_tb6612_0",
+    "base_link_tb6612_1"
+   ],
+   "volume_mm3": 672.0
+  },
+  {
+   "file": "base_link_tb6612_0_chip",
+   "count": 2,
+   "names": [
+    "base_link_tb6612_0_chip",
+    "base_link_tb6612_1_chip"
+   ],
+   "volume_mm3": 86.4
+  },
+  {
+   "file": "base_link_mp1584_buck",
+   "count": 1,
+   "names": [
+    "base_link_mp1584_buck"
+   ],
+   "volume_mm3": 598.4
+  },
+  {
+   "file": "base_link_mp1584_coil",
+   "count": 1,
+   "names": [
+    "base_link_mp1584_coil"
+   ],
+   "volume_mm3": 256.0
+  },
+  {
+   "file": "base_link_imu_gy521",
+   "count": 1,
+   "names": [
+    "base_link_imu_gy521"
+   ],
+   "volume_mm3": 536.2
+  },
+  {
+   "file": "base_link_standoffs",
+   "count": 1,
+   "names": [
+    "base_link_standoffs"
+   ],
+   "volume_mm3": 1019.4
+  },
+  {
+   "file": "base_link_wiring_harness",
+   "count": 1,
+   "names": [
+    "base_link_wiring_harness"
+   ],
+   "volume_mm3": 6880.1
+  },
+  {
+   "file": "base_link_fasteners_misc",
+   "count": 1,
+   "names": [
+    "base_link_fasteners_misc"
+   ],
+   "volume_mm3": 268.1
+  },
+  {
+   "file": "base_link_tie_post_front",
+   "count": 4,
+   "names": [
+    "base_link_tie_post_front_l",
+    "base_link_tie_post_rear_l",
+    "base_link_tie_post_front_r",
+    "base_link_tie_post_rear_r"
+   ],
+   "volume_mm3": 358.9
+  },
+  {
+   "file": "base_link_tie_sheave_post",
+   "count": 2,
+   "names": [
+    "base_link_tie_sheave_post_l",
+    "base_link_tie_sheave_post_r"
+   ],
+   "volume_mm3": 2488.9
+  },
+  {
+   "file": "base_link_tie_sheave",
+   "count": 2,
+   "names": [
+    "base_link_tie_sheave_l",
+    "base_link_tie_sheave_r"
+   ],
+   "volume_mm3": 295.8
+  },
+  {
+   "file": "base_link_tie_axle",
+   "count": 2,
+   "names": [
+    "base_link_tie_axle_l",
+    "base_link_tie_axle_r"
+   ],
+   "volume_mm3": 223.2
+  },
+  {
+   "file": "base_link_tie_cable",
+   "count": 2,
+   "names": [
+    "base_link_tie_cable_l",
+    "base_link_tie_cable_r"
+   ],
+   "volume_mm3": 223.1
+  },
+  {
+   "file": "base_link_tie_spring",
+   "count": 2,
+   "names": [
+    "base_link_tie_spring_l",
+    "base_link_tie_spring_r"
+   ],
+   "volume_mm3": 540.0
+  },
+  {
+   "file": "base_link_tie_turnbuckle",
+   "count": 2,
+   "names": [
+    "base_link_tie_turnbuckle_l",
+    "base_link_tie_turnbuckle_r"
+   ],
+   "volume_mm3": 201.1
+  },
+  {
+   "file": "left_front_bogie_link_bogie_frame",
+   "count": 4,
+   "names": [
+    "left_front_bogie_link_bogie_frame",
+    "left_rear_bogie_link_bogie_frame",
+    "right_front_bogie_link_bogie_frame",
+    "right_rear_bogie_link_bogie_frame"
+   ],
+   "volume_mm3": 19706.9
+  },
+  {
+   "file": "left_front_bogie_link_bogie_bearing",
+   "count": 4,
+   "names": [
+    "left_front_bogie_link_bogie_bearing",
+    "left_rear_bogie_link_bogie_bearing",
+    "right_front_bogie_link_bogie_bearing",
+    "right_rear_bogie_link_bogie_bearing"
+   ],
+   "volume_mm3": 1753.0
+  },
+  {
+   "file": "left_front_bogie_link_roll_pin",
+   "count": 8,
+   "names": [
+    "left_front_bogie_link_roll_pin_r",
+    "left_front_bogie_link_roll_pin_f",
+    "left_rear_bogie_link_roll_pin_r",
+    "left_rear_bogie_link_roll_pin_f",
+    "right_front_bogie_link_roll_pin_r",
+    "right_front_bogie_link_roll_pin_f",
+    "right_rear_bogie_link_roll_pin_r",
+    "right_rear_bogie_link_roll_pin_f"
+   ],
+   "volume_mm3": 176.7
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_housing",
+   "count": 8,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_housing",
+    "left_front_bogie_rear_pair_link_tt_housing",
+    "left_rear_bogie_front_pair_link_tt_housing",
+    "left_rear_bogie_rear_pair_link_tt_housing",
+    "right_front_bogie_front_pair_link_tt_housing",
+    "right_front_bogie_rear_pair_link_tt_housing",
+    "right_rear_bogie_front_pair_link_tt_housing",
+    "right_rear_bogie_rear_pair_link_tt_housing"
+   ],
+   "volume_mm3": 18916.3
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_shaft",
+   "count": 8,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_shaft",
+    "left_front_bogie_rear_pair_link_tt_shaft",
+    "left_rear_bogie_front_pair_link_tt_shaft",
+    "left_rear_bogie_rear_pair_link_tt_shaft",
+    "right_front_bogie_front_pair_link_tt_shaft",
+    "right_front_bogie_rear_pair_link_tt_shaft",
+    "right_rear_bogie_front_pair_link_tt_shaft",
+    "right_rear_bogie_rear_pair_link_tt_shaft"
+   ],
+   "volume_mm3": 718.7
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_can",
+   "count": 8,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_can",
+    "left_front_bogie_rear_pair_link_tt_can",
+    "left_rear_bogie_front_pair_link_tt_can",
+    "left_rear_bogie_rear_pair_link_tt_can",
+    "right_front_bogie_front_pair_link_tt_can",
+    "right_front_bogie_rear_pair_link_tt_can",
+    "right_rear_bogie_front_pair_link_tt_can",
+    "right_rear_bogie_rear_pair_link_tt_can"
+   ],
+   "volume_mm3": 2234.0
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_endcap",
+   "count": 4,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_endcap",
+    "left_front_bogie_rear_pair_link_tt_endcap",
+    "left_rear_bogie_front_pair_link_tt_endcap",
+    "left_rear_bogie_rear_pair_link_tt_endcap"
+   ],
+   "volume_mm3": 1588.3
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_strap",
+   "count": 8,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_strap",
+    "left_front_bogie_rear_pair_link_tt_strap",
+    "left_rear_bogie_front_pair_link_tt_strap",
+    "left_rear_bogie_rear_pair_link_tt_strap",
+    "right_front_bogie_front_pair_link_tt_strap",
+    "right_front_bogie_rear_pair_link_tt_strap",
+    "right_rear_bogie_front_pair_link_tt_strap",
+    "right_rear_bogie_rear_pair_link_tt_strap"
+   ],
+   "volume_mm3": 515.4
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_tag_a",
+   "count": 16,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_tag_a",
+    "left_front_bogie_front_pair_link_tt_tag_b",
+    "left_front_bogie_rear_pair_link_tt_tag_a",
+    "left_front_bogie_rear_pair_link_tt_tag_b",
+    "left_rear_bogie_front_pair_link_tt_tag_a",
+    "left_rear_bogie_front_pair_link_tt_tag_b",
+    "left_rear_bogie_rear_pair_link_tt_tag_a",
+    "left_rear_bogie_rear_pair_link_tt_tag_b",
+    "right_front_bogie_front_pair_link_tt_tag_a",
+    "right_front_bogie_front_pair_link_tt_tag_b",
+    "right_front_bogie_rear_pair_link_tt_tag_a",
+    "right_front_bogie_rear_pair_link_tt_tag_b",
+    "right_rear_bogie_front_pair_link_tt_tag_a",
+    "right_rear_bogie_front_pair_link_tt_tag_b",
+    "right_rear_bogie_rear_pair_link_tt_tag_a",
+    "right_rear_bogie_rear_pair_link_tt_tag_b"
+   ],
+   "volume_mm3": 0.7
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_vent",
+   "count": 8,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_vent",
+    "left_front_bogie_rear_pair_link_tt_vent",
+    "left_rear_bogie_front_pair_link_tt_vent",
+    "left_rear_bogie_rear_pair_link_tt_vent",
+    "right_front_bogie_front_pair_link_tt_vent",
+    "right_front_bogie_rear_pair_link_tt_vent",
+    "right_rear_bogie_front_pair_link_tt_vent",
+    "right_rear_bogie_rear_pair_link_tt_vent"
+   ],
+   "volume_mm3": 2.5
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_dual_carrier",
+   "count": 8,
+   "names": [
+    "left_front_bogie_front_pair_link_dual_carrier",
+    "left_front_bogie_rear_pair_link_dual_carrier",
+    "left_rear_bogie_front_pair_link_dual_carrier",
+    "left_rear_bogie_rear_pair_link_dual_carrier",
+    "right_front_bogie_front_pair_link_dual_carrier",
+    "right_front_bogie_rear_pair_link_dual_carrier",
+    "right_rear_bogie_front_pair_link_dual_carrier",
+    "right_rear_bogie_rear_pair_link_dual_carrier"
+   ],
+   "volume_mm3": 4506.7
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_roll_bushing",
+   "count": 16,
+   "names": [
+    "left_front_bogie_front_pair_link_roll_bushing_r",
+    "left_front_bogie_front_pair_link_roll_bushing_f",
+    "left_front_bogie_rear_pair_link_roll_bushing_r",
+    "left_front_bogie_rear_pair_link_roll_bushing_f",
+    "left_rear_bogie_front_pair_link_roll_bushing_r",
+    "left_rear_bogie_front_pair_link_roll_bushing_f",
+    "left_rear_bogie_rear_pair_link_roll_bushing_r",
+    "left_rear_bogie_rear_pair_link_roll_bushing_f",
+    "right_front_bogie_front_pair_link_roll_bushing_r",
+    "right_front_bogie_front_pair_link_roll_bushing_f",
+    "right_front_bogie_rear_pair_link_roll_bushing_r",
+    "right_front_bogie_rear_pair_link_roll_bushing_f",
+    "right_rear_bogie_front_pair_link_roll_bushing_r",
+    "right_rear_bogie_front_pair_link_roll_bushing_f",
+    "right_rear_bogie_rear_pair_link_roll_bushing_r",
+    "right_rear_bogie_rear_pair_link_roll_bushing_f"
+   ],
+   "volume_mm3": 102.6
+  },
+  {
+   "file": "left_front_bogie_front_pair_link_tt_bolts",
+   "count": 8,
+   "names": [
+    "left_front_bogie_front_pair_link_tt_bolts",
+    "left_front_bogie_rear_pair_link_tt_bolts",
+    "left_rear_bogie_front_pair_link_tt_bolts",
+    "left_rear_bogie_rear_pair_link_tt_bolts",
+    "right_front_bogie_front_pair_link_tt_bolts",
+    "right_front_bogie_rear_pair_link_tt_bolts",
+    "right_rear_bogie_front_pair_link_tt_bolts",
+    "right_rear_bogie_rear_pair_link_tt_bolts"
+   ],
+   "volume_mm3": 441.5
+  },
+  {
+   "file": "left_wheel_1_tyre",
+   "count": 16,
+   "names": [
+    "left_wheel_1_tyre",
+    "left_wheel_2_tyre",
+    "left_wheel_3_tyre",
+    "left_wheel_4_tyre",
+    "left_wheel_5_tyre",
+    "left_wheel_6_tyre",
+    "left_wheel_7_tyre",
+    "left_wheel_8_tyre",
+    "right_wheel_1_tyre",
+    "right_wheel_2_tyre",
+    "right_wheel_3_tyre",
+    "right_wheel_4_tyre",
+    "right_wheel_5_tyre",
+    "right_wheel_6_tyre",
+    "right_wheel_7_tyre",
+    "right_wheel_8_tyre"
+   ],
+   "volume_mm3": 18828.2
+  },
+  {
+   "file": "left_wheel_1_hub",
+   "count": 16,
+   "names": [
+    "left_wheel_1_hub",
+    "left_wheel_2_hub",
+    "left_wheel_3_hub",
+    "left_wheel_4_hub",
+    "left_wheel_5_hub",
+    "left_wheel_6_hub",
+    "left_wheel_7_hub",
+    "left_wheel_8_hub",
+    "right_wheel_1_hub",
+    "right_wheel_2_hub",
+    "right_wheel_3_hub",
+    "right_wheel_4_hub",
+    "right_wheel_5_hub",
+    "right_wheel_6_hub",
+    "right_wheel_7_hub",
+    "right_wheel_8_hub"
+   ],
+   "volume_mm3": 14877.0
+  },
+  {
+   "file": "left_wheel_1_shaft_clip",
+   "count": 16,
+   "names": [
+    "left_wheel_1_shaft_clip",
+    "left_wheel_2_shaft_clip",
+    "left_wheel_3_shaft_clip",
+    "left_wheel_4_shaft_clip",
+    "left_wheel_5_shaft_clip",
+    "left_wheel_6_shaft_clip",
+    "left_wheel_7_shaft_clip",
+    "left_wheel_8_shaft_clip",
+    "right_wheel_1_shaft_clip",
+    "right_wheel_2_shaft_clip",
+    "right_wheel_3_shaft_clip",
+    "right_wheel_4_shaft_clip",
+    "right_wheel_5_shaft_clip",
+    "right_wheel_6_shaft_clip",
+    "right_wheel_7_shaft_clip",
+    "right_wheel_8_shaft_clip"
+   ],
+   "volume_mm3": 18.1
+  },
+  {
+   "file": "right_front_bogie_front_pair_link_tt_endcap",
+   "count": 4,
+   "names": [
+    "right_front_bogie_front_pair_link_tt_endcap",
+    "right_front_bogie_rear_pair_link_tt_endcap",
+    "right_rear_bogie_front_pair_link_tt_endcap",
+    "right_rear_bogie_rear_pair_link_tt_endcap"
+   ],
+   "volume_mm3": 1588.3
+  }
+ ]
+}

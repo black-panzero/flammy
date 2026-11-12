@@ -87,8 +87,8 @@
       <child link="${side}_wheel_${k}"/>
       <origin xyz="${dx} ${reflect * dy} ${wheel_dz}" rpy="0 0 0"/>
       <axis xyz="0 1 0"/>
-      <!-- N20 6 V 100 rpm: stall ~0.24 N m at 6 V, ~0.32 N m at 8 V; no-load 10.5 rad/s at 6 V -->
-      <limit effort="0.3" velocity="14.0"/>
+      <!-- half of a dual-shaft TT 1:120: stall ~0.095 N m per tyre at 6 V, ~0.13 at 8 V; no-load 9.4 rad/s at 6 V -->
+      <limit effort="0.13" velocity="12.6"/>
       <dynamics damping="0.0002" friction="0.0015"/>
     </joint>
   </xacro:macro>

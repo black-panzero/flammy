@@ -1,0 +1,531 @@
+{
+ "source": "Flamy_TT.FCStd",
+ "note": "one STEP + STL per distinct part, in the robot frame, at the pose of its first occurrence",
+ "parts": [
+  {
+   "file": "chassis",
+   "count": 1,
+   "names": [
+    "chassis"
+   ],
+   "volume_mm3": 36310.7
+  },
+  {
+   "file": "motor",
+   "count": 2,
+   "names": [
+    "motor_L",
+    "motor_R"
+   ],
+   "volume_mm3": 14989.9
+  },
+  {
+   "file": "motor_L_cap",
+   "count": 2,
+   "names": [
+    "motor_L_cap",
+    "motor_R_cap"
+   ],
+   "volume_mm3": 7051.9
+  },
+  {
+   "file": "imu_pedestal",
+   "count": 1,
+   "names": [
+    "imu_pedestal"
+   ],
+   "volume_mm3": 6549.5
+  },
+  {
+   "file": "imu_gy521",
+   "count": 1,
+   "names": [
+    "imu_gy521"
+   ],
+   "volume_mm3": 536.2
+  },
+  {
+   "file": "imu_chip",
+   "count": 1,
+   "names": [
+    "imu_chip"
+   ],
+   "volume_mm3": 14.4
+  },
+  {
+   "file": "standoff_0__25",
+   "count": 4,
+   "names": [
+    "standoff_0__25__47",
+    "standoff_0__25__001",
+    "standoff_0__25__002",
+    "standoff_0__25__003"
+   ],
+   "volume_mm3": 1833.8
+  },
+  {
+   "file": "standoff_1__25",
+   "count": 4,
+   "names": [
+    "standoff_1__25__47",
+    "standoff_1__25__001",
+    "standoff_1__25__002",
+    "standoff_1__25__003"
+   ],
+   "volume_mm3": 785.9
+  },
+  {
+   "file": "deck_electronics",
+   "count": 1,
+   "names": [
+    "deck_electronics"
+   ],
+   "volume_mm3": 24604.5
+  },
+  {
+   "file": "esp32_sockets",
+   "count": 1,
+   "names": [
+    "esp32_sockets"
+   ],
+   "volume_mm3": 2040.0
+  },
+  {
+   "file": "esp32_devkit",
+   "count": 1,
+   "names": [
+    "esp32_devkit"
+   ],
+   "volume_mm3": 2330.5
+  },
+  {
+   "file": "esp32_module",
+   "count": 1,
+   "names": [
+    "esp32_module"
+   ],
+   "volume_mm3": 948.6
+  },
+  {
+   "file": "esp32_usb",
+   "count": 1,
+   "names": [
+    "esp32_usb"
+   ],
+   "volume_mm3": 144.0
+  },
+  {
+   "file": "drv8833_sock",
+   "count": 1,
+   "names": [
+    "drv8833_sock"
+   ],
+   "volume_mm3": 1020.0
+  },
+  {
+   "file": "drv8833",
+   "count": 1,
+   "names": [
+    "drv8833"
+   ],
+   "volume_mm3": 760.4
+  },
+  {
+   "file": "drv8833_chip",
+   "count": 1,
+   "names": [
+    "drv8833_chip"
+   ],
+   "volume_mm3": 38.4
+  },
+  {
+   "file": "bulk_cap_100uF",
+   "count": 1,
+   "names": [
+    "bulk_cap_100uF"
+   ],
+   "volume_mm3": 603.2
+  },
+  {
+   "file": "battery_2s",
+   "count": 1,
+   "names": [
+    "battery_2s"
+   ],
+   "volume_mm3": 65189.8
+  },
+  {
+   "file": "battery_label",
+   "count": 1,
+   "names": [
+    "battery_label"
+   ],
+   "volume_mm3": 31.2
+  },
+  {
+   "file": "buck_pcb",
+   "count": 1,
+   "names": [
+    "buck_pcb"
+   ],
+   "volume_mm3": 1444.8
+  },
+  {
+   "file": "buck_inductor",
+   "count": 1,
+   "names": [
+    "buck_inductor"
+   ],
+   "volume_mm3": 1065.6
+  },
+  {
+   "file": "buck_caps",
+   "count": 1,
+   "names": [
+    "buck_caps"
+   ],
+   "volume_mm3": 1105.8
+  },
+  {
+   "file": "buck_spacers",
+   "count": 1,
+   "names": [
+    "buck_spacers"
+   ],
+   "volume_mm3": 128.7
+  },
+  {
+   "file": "switch_housing",
+   "count": 1,
+   "names": [
+    "switch_housing"
+   ],
+   "volume_mm3": 4632.0
+  },
+  {
+   "file": "power_switch",
+   "count": 1,
+   "names": [
+    "power_switch"
+   ],
+   "volume_mm3": 1356.7
+  },
+  {
+   "file": "deck_top",
+   "count": 1,
+   "names": [
+    "deck_top"
+   ],
+   "volume_mm3": 25587.8
+  },
+  {
+   "file": "neck_base001",
+   "count": 1,
+   "names": [
+    "neck_base001"
+   ],
+   "volume_mm3": 29008.3
+  },
+  {
+   "file": "neck_retainer",
+   "count": 1,
+   "names": [
+    "neck_retainer"
+   ],
+   "volume_mm3": 5806.7
+  },
+  {
+   "file": "pan_servo",
+   "count": 2,
+   "names": [
+    "pan_servo",
+    "tilt_servo"
+   ],
+   "volume_mm3": 6971.2
+  },
+  {
+   "file": "pan_servo_spline",
+   "count": 2,
+   "names": [
+    "pan_servo_spline",
+    "tilt_servo_spline"
+   ],
+   "volume_mm3": 57.9
+  },
+  {
+   "file": "pan_turntable",
+   "count": 1,
+   "names": [
+    "pan_turntable"
+   ],
+   "volume_mm3": 19072.5
+  },
+  {
+   "file": "neck_mast",
+   "count": 1,
+   "names": [
+    "neck_mast"
+   ],
+   "volume_mm3": 19941.6
+  },
+  {
+   "file": "tilt_idler_screw",
+   "count": 1,
+   "names": [
+    "tilt_idler_screw"
+   ],
+   "volume_mm3": 670.7
+  },
+  {
+   "file": "pan_horn",
+   "count": 1,
+   "names": [
+    "pan_horn"
+   ],
+   "volume_mm3": 318.6
+  },
+  {
+   "file": "tilt_block",
+   "count": 1,
+   "names": [
+    "tilt_block"
+   ],
+   "volume_mm3": 10700.9
+  },
+  {
+   "file": "tilt_horn",
+   "count": 1,
+   "names": [
+    "tilt_horn"
+   ],
+   "volume_mm3": 315.0
+  },
+  {
+   "file": "case_mount",
+   "count": 1,
+   "names": [
+    "case_mount"
+   ],
+   "volume_mm3": 2317.9
+  },
+  {
+   "file": "holder_cradle",
+   "count": 1,
+   "names": [
+    "holder_cradle"
+   ],
+   "volume_mm3": 52731.5
+  },
+  {
+   "file": "holder_cap",
+   "count": 1,
+   "names": [
+    "holder_cap"
+   ],
+   "volume_mm3": 6135.0
+  },
+  {
+   "file": "iphone13",
+   "count": 1,
+   "names": [
+    "iphone13"
+   ],
+   "volume_mm3": 79259.7
+  },
+  {
+   "file": "iphone13_screen",
+   "count": 1,
+   "names": [
+    "iphone13_screen"
+   ],
+   "volume_mm3": 1946.3
+  },
+  {
+   "file": "iphone13_cam_bump",
+   "count": 1,
+   "names": [
+    "iphone13_cam_bump"
+   ],
+   "volume_mm3": 1587.1
+  },
+  {
+   "file": "phone_cover",
+   "count": 1,
+   "names": [
+    "phone_cover"
+   ],
+   "volume_mm3": 26504.1
+  },
+  {
+   "file": "face_eyes",
+   "count": 1,
+   "names": [
+    "face_eyes"
+   ],
+   "volume_mm3": 110.8
+  },
+  {
+   "file": "wiring_harness",
+   "count": 1,
+   "names": [
+    "wiring_harness"
+   ],
+   "volume_mm3": 2176.5
+  },
+  {
+   "file": "fasteners_misc",
+   "count": 1,
+   "names": [
+    "fasteners_misc"
+   ],
+   "volume_mm3": 268.1
+  },
+  {
+   "file": "neck_servo_leads",
+   "count": 1,
+   "names": [
+    "neck_servo_leads"
+   ],
+   "volume_mm3": 530.1
+  },
+  {
+   "file": "stand_servo",
+   "count": 1,
+   "names": [
+    "stand_servo"
+   ],
+   "volume_mm3": 29422.3
+  },
+  {
+   "file": "stand_servo_spline",
+   "count": 1,
+   "names": [
+    "stand_servo_spline"
+   ],
+   "volume_mm3": 331.5
+  },
+  {
+   "file": "stand_bracket",
+   "count": 1,
+   "names": [
+    "stand_bracket"
+   ],
+   "volume_mm3": 8738.7
+  },
+  {
+   "file": "stand_idler_pin",
+   "count": 1,
+   "names": [
+    "stand_idler_pin"
+   ],
+   "volume_mm3": 136.2
+  },
+  {
+   "file": "servo_buck_pcb",
+   "count": 1,
+   "names": [
+    "servo_buck_pcb"
+   ],
+   "volume_mm3": 1054.6
+  },
+  {
+   "file": "servo_buck_parts",
+   "count": 1,
+   "names": [
+    "servo_buck_parts"
+   ],
+   "volume_mm3": 1268.0
+  },
+  {
+   "file": "servo_buck_spacers",
+   "count": 1,
+   "names": [
+    "servo_buck_spacers"
+   ],
+   "volume_mm3": 128.7
+  },
+  {
+   "file": "stand_servo_lead",
+   "count": 1,
+   "names": [
+    "stand_servo_lead"
+   ],
+   "volume_mm3": 120.6
+  },
+  {
+   "file": "stand_leg",
+   "count": 1,
+   "names": [
+    "stand_leg"
+   ],
+   "volume_mm3": 16772.2
+  },
+  {
+   "file": "stand_foot_pad",
+   "count": 1,
+   "names": [
+    "stand_foot_pad"
+   ],
+   "volume_mm3": 3520.8
+  },
+  {
+   "file": "stand_horn",
+   "count": 1,
+   "names": [
+    "stand_horn"
+   ],
+   "volume_mm3": 740.2
+  },
+  {
+   "file": "stand_bushing",
+   "count": 1,
+   "names": [
+    "stand_bushing"
+   ],
+   "volume_mm3": 50.6
+  },
+  {
+   "file": "front_bumper",
+   "count": 1,
+   "names": [
+    "front_bumper"
+   ],
+   "volume_mm3": 7501.9
+  },
+  {
+   "file": "bumper_frame",
+   "count": 1,
+   "names": [
+    "bumper_frame"
+   ],
+   "volume_mm3": 16658.5
+  },
+  {
+   "file": "left_wheel_tire",
+   "count": 2,
+   "names": [
+    "left_wheel_tire",
+    "right_wheel_tire"
+   ],
+   "volume_mm3": 26903.8
+  },
+  {
+   "file": "left_wheel_hub",
+   "count": 2,
+   "names": [
+    "left_wheel_hub",
+    "right_wheel_hub"
+   ],
+   "volume_mm3": 15539.9
+  },
+  {
+   "file": "left_wheel_shaft",
+   "count": 2,
+   "names": [
+    "left_wheel_shaft",
+    "right_wheel_shaft"
+   ],
+   "volume_mm3": 170.1
+  }
+ ]
+}

@@ -416,7 +416,7 @@ class Workspace:
                 row = parts.setdefault(f.stem, {"name": f.stem, "files": []})
                 row["files"].append(entry(f, f"{rel}/{f.name}"))
         files = self.cad_files()
-        return {"assembly": assembly, "parts": list(parts.values()), "parts_kind": "printed parts" if own else "link meshes",
+        return {"assembly": assembly, "parts": list(parts.values()), "parts_kind": ("parts" if (parts_dir / "parts.json").is_file() else "printed parts") if own else "link meshes",
                 "exploded": [u for u in self.renders() if "explod" in u.lower()],
                 "zip_url": self.url("cad.zip") if files else None, "zip_name": f"{self.id}_cad.zip",
                 "zip_files": len(files), "zip_bytes": sum(f.stat().st_size for f in files)}

@@ -49,12 +49,32 @@ class CadDescriptorTest(unittest.TestCase):
             self.assertEqual({f["name"] for f in c["assembly"]}, {f"{rid}.step", f"{rid}.FCStd"})
         self.assertNotIn("mag_face", {p["name"] for p in self.ws["flamy_shell"].cad()["parts"]})
 
-    def test_other_robots_fall_back_to_link_meshes(self):
-        c = self.ws["crab"].cad()
-        self.assertEqual(c["parts_kind"], "link meshes")
-        self.assertTrue(all(f["url"].startswith("/robots/crab/meshes/") for p in c["parts"] for f in p["files"]))
+    def test_the_other_robots_list_every_distinct_part_as_step_and_stl(self):
+        import json
+        for rid, some in (("flamy", "chassis"), ("flamy_dc", "chassis"), ("rover", None), ("rover6", None), ("crab", None)):
+            c = self.ws[rid].cad()
+            self.assertEqual(c["parts_kind"], "parts", rid)
+            self.assertGreater(len(c["parts"]), 30, rid)
+            for p in c["parts"]:
+                self.assertEqual({f["format"] for f in p["files"]}, {"STEP", "STL"}, f"{rid} {p['name']}")
+                self.assertTrue(all(f["url"].startswith(f"/robots/{rid}/cad/parts/") for f in p["files"]))
+            man = json.loads((REPO_ROOT / "robots" / rid / "cad" / "parts" / "parts.json").read_text())
+            self.assertEqual({p["file"] for p in man["parts"]}, {p["name"] for p in c["parts"]})
+            self.assertGreaterEqual(sum(p["count"] for p in man["parts"]), len(man["parts"]))
+            if some:
+                self.assertIn(some, {p["name"] for p in c["parts"]})
         d = self.ws["crab"].descriptor("offline", (True, None))
         self.assertEqual(d["hardware"]["cad"]["zip_name"], "crab_cad.zip")
+
+    def test_a_robot_without_part_files_falls_back_to_its_link_meshes(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            shutil.copytree(REPO_ROOT / "robots" / "crab", root / "robots" / "crab", ignore=shutil.ignore_patterns("parts", "build", "__pycache__"))
+            c = workspace.discover(root, root / "data")["crab"].cad()
+            self.assertEqual(c["parts_kind"], "link meshes")
+            self.assertTrue(c["parts"])
+            self.assertTrue(all(f["url"].startswith("/robots/crab/meshes/") for p in c["parts"] for f in p["files"]))
 
 
 class CadHttpTest(unittest.TestCase):
@@ -89,9 +109,11 @@ class CadHttpTest(unittest.TestCase):
         self.assertTrue(all(n.endswith((".step", ".stl")) for n in names), "STEP and STL only")
         src = REPO_ROOT / "robots/flamy_shell/cad/parts/wheel.stl"
         self.assertEqual(z.read("flamy_shell_cad/parts/wheel.stl"), src.read_bytes())
-        status, _, body = self.get("/robots/rover/cad.zip")                 # no cad/parts: the link meshes
+        status, _, body = self.get("/robots/rover/cad.zip")
         self.assertEqual(status, 200)
-        self.assertTrue([n for n in zipfile.ZipFile(io.BytesIO(body)).namelist() if n.startswith("rover_cad/meshes/")])
+        names = zipfile.ZipFile(io.BytesIO(body)).namelist()
+        self.assertIn("rover_cad/rover.step", names)
+        self.assertGreater(len([n for n in names if n.startswith("rover_cad/parts/") and n.endswith(".step")]), 30)
 
     def test_single_files_and_what_stays_private(self):
         self.assertEqual(self.get("/robots/flamy_shell/cad/flamy_shell.step")[0], 200)
