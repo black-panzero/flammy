@@ -1,0 +1,88 @@
+# Builds the native Flamy iPhone app without a Mac of our own: an unsigned .ipa to sign and install from
+# Windows (Sideloadly / SideStore) with an Apple ID. See docs/IOS_IMPLEMENTATION.md.
+# The repo is private, so macOS minutes are billed tenfold: this runs only on the ios-ci branch or by hand.
+name: iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-ci]
+    paths:
+      - "mobile/ios/**"
+      - "protocol/test_vectors.json"
+      - ".github/workflows/ios-build.yml"
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: mobile/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            mobile/ios
+            protocol
+          sparse-checkout-cone-mode: true
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          swift --version
+          which xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          xcodegen --version
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build (device, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Flamy.xcodeproj -scheme Flamy -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)|^\*\* " || true
+          grep -q "BUILD SUCCEEDED" "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Errors
+        if: failure()
+        run: |
+          grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | sed -E "s#^.*/mobile/ios/##" | sort -u > "$RUNNER_TEMP/errors.txt" || true
+          wc -l < "$RUNNER_TEMP/errors.txt"
+          { echo '### Compile errors'; echo '```'; head -200 "$RUNNER_TEMP/errors.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/errors.txt"
+
+      - name: Package the unsigned .ipa
+        run: |
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Flamy.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$RUNNER_TEMP/Flamy-unsigned.ipa" Payload)
+          ls -la "$RUNNER_TEMP/Flamy-unsigned.ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flamy-unsigned-ipa
+          path: ${{ runner.temp }}/Flamy-unsigned.ipa
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/errors.txt
+          retention-days: 7
