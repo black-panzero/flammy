@@ -52,10 +52,10 @@
 #define STAND_PIVOT_Z_M 0.040f   // the stand servo hangs under the electronics deck (small wheels: floor clearance at a lean)
 #endif
 #ifndef STAND_LEG_M
-#define STAND_LEG_M 0.130269f   // pivot (-33, 40) -> stowed foot (-62, 167) mm, robots/flamy_dc/cad/mass_properties.json
+#define STAND_LEG_M 0.120540f   // pivot (-33, 40) -> stowed foot (-62, 157) mm, robots/flamy_dc/cad/mass_properties.json
 #endif
 #ifndef STAND_PHI0_RAD
-#define STAND_PHI0_RAD 0.224497f
+#define STAND_PHI0_RAD 0.242967f
 #endif
 #ifndef STAND_WHEEL_R_M
 #define STAND_WHEEL_R_M 0.033f

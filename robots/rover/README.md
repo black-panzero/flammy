@@ -14,16 +14,17 @@ The second Perceptx robot: a 16-wheel, all-terrain skid-steer rover with an iPho
 On each side there are two **inverted-V bogies**, one at the front and one at the rear. Each V hangs from
 a passive pitch pivot on the body side at its apex. Each leg of the V ends in a
 **dual-wheel carrier**, like the twin rear wheels of a lorry: two tyres side by side on one axle line (outer + inner),
-each driven by its own N20 gearmotor. The carrier rolls freely (+-20 deg) on a pin along x at the leg end, so the two
+both on the shaft of one yellow TT gear motor (dual shaft, 1:120). The carrier rolls freely (+-20 deg) on a pin along x at the leg end, so the two
 tyres share the load on cross-slopes and over stones. From the side you see **4 wheel positions per side**, each a dual.
 That gives 2 sides x 2 Vs x 2 legs x 2 tyres = **16 wheels**. Every suspension joint is passive, so the wheel train follows the ground the
 way a Mars-rover bogie does, and the body is carried at the average of the four pivots. Steering is skid steer: all
 8 wheels on a side get the same command.
 
-The two N20s of a dual sit back to back in the gap between the tyres. Each gearbox is sunk into its tyre's hub cup
-and the motor can is held in a printed sleeve, so the gap (48 mm) is set by the motor length. The bogie leg comes
-straight down into that gap. Its thin end lug drops into the 11 mm slot between the two motor end caps and carries
-the roll pin **on the axle line** (`pair_pivot_h = 0`). The legs therefore run in the plane of the dual-set centre
+The TT motor of a dual stands upright in the 36 mm gap between the tyres, one tyre on each shaft stub (the model is
+`robots/parts/tt_motor/`). Its printed carrier is a mount plate on the motor's nub face with a roll tube fore and
+aft of the gearbox, both **on the axle line** (`pair_pivot_h = 0`). The bogie leg ends in a boss beside the
+carrier, on the apex side, and a 3 mm pin pressed into that boss runs in the carrier's tube. One carrier part fits
+all 8 positions (the tube on the far side stays empty). The legs therefore run in the plane of the dual-set centre
 (y = +-142 mm), and each bogie turns on a 45 mm printed outrigger boss from the body side.
 
 Each side also has a **bogie tie**: one pre-tensioned cable (0.5 mm Dyneema, a 0.1 N/mm extension spring and an M3
@@ -38,13 +39,13 @@ and the screen faces back and up toward the user, where it shows the robot's fac
 
 | | |
 |---|---|
-| mass (CAD) | **1.88 kg** (body + phone + 4 outriggers and M8 bolts + bogie-tie hardware 1.055 kg, 4 bogies x 27 g, 8 dual carriers x 30 g incl. 2 N20 each, 16 wheels x 29.7 g). The bogie tie adds 22 g |
+| mass (CAD) | **1.98 kg** (body + phone + 4 outriggers and M8 bolts + bogie-tie hardware 1.053 kg, 4 bogies x 23 g, 8 dual carriers x 40 g incl. the TT motor, 16 wheels x 32 g). The bogie tie adds 22 g |
 | CoM | 11.1 mm ahead of centre, **87.7 mm above the ground** (base frame: +11.1, +0.1, +3.7 mm) |
 | size | 446 x 376 x 353 mm (L x W x H, to the top of the phone); body 380 x 180 x 70 mm |
 | wheels | 56 mm x 22 mm TPU chevron tread on symmetric ember PLA hubs (one mesh serves outer and inner tyres) |
-| duals | tyre centres 70 mm apart (dual_gap 48 mm between the tyre faces); track 284 mm between dual-set centres; inner tyre face 96 mm off the centreline |
+| duals | tyre centres 58 mm apart (dual_gap 36 mm between the tyre faces); track 284 mm between dual-set centres; inner tyre face 96 mm off the centreline |
 | suspension | bogie pivots 84 mm above the ground, 260 mm apart; legs span 130 mm (wheel positions at x = +-195, +-65 mm: an even 130 mm pitch); carrier roll pin on the axle line, 56 mm below the apex; limits +-35 deg (bogie pitch) and +-20 deg (carrier roll) |
-| bogie tie | per side: cable posts 24 mm (front bogie) / 16 mm (rear bogie) above the hubs, cable plane y = +-124 mm, sheave (r 4 mm) at x = -175 mm; spring 0.1 N/mm, 3 N preload (30 mm pre-stretch) |
+| bogie tie | per side: cable posts 24 mm (front bogie) / 16 mm (rear bogie) above the hubs, cable plane y = +-106 mm, sheave (r 4 mm) at x = -175 mm; spring 0.1 N/mm, 3 N preload (30 mm pre-stretch) |
 | ground clearance | 70 mm under the body |
 | speed | 0.35 m/s default (max_speed_mm_s); no-load 0.40 m/s at 8 V |
 
@@ -102,7 +103,12 @@ stalled at mu 0.7 (0.006 m/s, note 5). The full table is in `sim_results.md`, an
    low on the body side. Turning in place still saturates traction on every wheel, so each bogie stands on about
    2 wheels while it turns (contact 0.30). That is physics and not a sim artifact. A mechanical fix would be lower,
    wider bogies. A rigid differential bar was tried and it lowered turning contact to 0.30 (note 7).
-2. **Gearmotor ratio: use N20 100 rpm, not 300 rpm.** The firmware drives the motors open loop (no encoders),
+2. **Motors: one 1:120 TT gear motor per dual set (was two N20s).** A 1:120 TT motor gives about 90 rpm and
+   0.19 N m at 6 V on the common shaft of the two tyres: 0.26 m/s no-load at 6 V on the 56 mm wheels, about
+   0.32 m/s from the 2S pack. It passes every eval scenario at 0.25 m/s. The drive is still open loop, so at low
+   commanded speed the available torque is low: at 0.15 m/s it stalled in the rocks in sim. The usual 1:48 TT
+   motor (200 rpm, 0.078 N m) is too weak here. The earlier note on N20 ratios, kept for reference:
+   **use N20 100 rpm, not 300 rpm.** The firmware drives the motors open loop (no encoders),
    with duty = speed / no-load speed. At 0.25 m/s a 300 rpm N20 runs at about 25 % duty and has only about
    0.02 N m of stalled torque. That is less than the torque needed to lift its own wheel load up a ledge, and in
    sim it stalled on the 60 mm step and in the rocks. A 100 rpm N20 (about 0.24 N m stall at 6 V) reaches
@@ -119,7 +125,8 @@ stalled at mu 0.7 (0.006 m/s, note 5). The full table is in `sim_results.md`, an
    of (R + pair_pivot_h). The tyre load difference resists it with an arm of half the tyre spacing, a. The carrier
    stays on both tyres while mu < a / (R + h). With the pin above the motors (h = 15 mm) and a 38 mm gap, that ratio
    is 0.70, and rough-terrain contact fell to 0.57. Putting the pin on the axle line, in the slot between the two
-   end caps, gives a / R = 35 / 28 = 1.25. That costs a wider 48 mm gap (and a 376 mm overall width), but contact
+   end caps, gave a / R = 35 / 28 = 1.25 with the N20s (48 mm gap). With the TT motor the pin stays on the axle line
+   (roll tubes fore and aft of the gearbox) and the gap is 36 mm: a / R = 29 / 28 = 1.04. Contact
    on the heightfield is back to the tandem value (0.63-0.68 vs 0.67). Carrier roll damping and a centring spring
    (0.3-1 N m/rad) were tried and did not help, so the carrier stays free.
 5. **Step climbing needs mu ~0.8 (honest regression).** With tandem beams, the wheel behind on the same beam
@@ -191,7 +198,7 @@ stalled at mu 0.7 (0.006 m/s, note 5). The full table is in `sim_results.md`, an
    Sensitivity: the step still passes at mu 0.7 with a 1.8 N preload (0.11 m/s), and with a 0.2 N/mm spring. The
    ramp loses a little contact (0.98 -> 0.95-0.97, no slip). The bias is directional. Reversing up the step passes
    at mu 1.0 (6.1 s instead of 4.4 s without the tie), and fails at mu 0.7 with or without it. The cable plane
-   (y = +-124 mm) lies between the outriggers and the carriers' inner sleeves. Over the full +-35 deg of both bogies,
+   (y = +-106 mm) lies inboard of anything an upright TT motor can reach when its bogie pitches and its carrier rolls (the motor's top stays outside y = 112 mm). Over the full +-35 deg of both bogies,
    the strand keeps at least 5 mm from the rear post and the outrigger cones. The carriers stay more than 13 mm
    below it.
 
@@ -199,7 +206,9 @@ stalled at mu 0.7 (0.006 m/s, note 5). The full table is in `sim_results.md`, an
 
 | qty | part | notes | mass |
 |---|---|---|---|
-| 16 | N20 6 V **100 rpm** micro gearmotor, 3 mm D-shaft | one per wheel (manifest says 300 rpm, see note 2) | 12 g |
+| 8 | TT gear motor **1:120**, **dual shaft**, 3-6 V (yellow) | one per dual set, a tyre on each shaft stub (note 2) | 30.6 g |
+| 16 | M3 x 25 screw + nyloc nut | 2 per motor | |
+| 16 | M2.5 x 12 self-tapping screw | hub onto the TT shaft end | |
 | 2 (4 recommended) | TB6612FNG dual H-bridge carrier | 4 channels FL, RL, FR, RR; see current note below | 2 g |
 | 1 | ESP32-S3-DevKitC-1 N16R8 | BLE + Wi-Fi, FWP1 | 9 g |
 | 1 | MPU-6050 (GY-521) | on the electronics tray, 38 mm left of centre | 2.5 g |
@@ -222,7 +231,7 @@ stalled at mu 0.7 (0.006 m/s, note 5). The full table is in `sim_results.md`, an
 ## Wiring plan (4 drive channels, pins from robot.yaml `firmware.boards.esp32s3`)
 
 ```
-2S pack -- BMS -- KCD1 -- +VBAT (7.4 V) --+-- TB6612 #A VM --- FL (left front bogie: wheels L1-L4, 4 N20 parallel)
+2S pack -- BMS -- KCD1 -- +VBAT (7.4 V) --+-- TB6612 #A VM --- FL (left front bogie: wheels L1-L4, 2 TT motors parallel)
                                           |                 `- RL (left rear bogie:  wheels L5-L8)
                                           +-- TB6612 #B VM --- FR (right front bogie: R1-R4)
                                           |                 `- RR (right rear bogie:  R5-R8)
@@ -237,7 +246,7 @@ In each dual the two motors sit back to back (mirror images), so the **inner mot
 to the outer motor. Then all four motors of a channel turn their tyres forward for the same command.
 The right side is inverted in firmware.
 
-**Current check (must fix before hardware):** at 8 V a 100 rpm N20 stalls at about 1 A, so 4 in parallel can
+**Current check (must fix before hardware):** a TT motor stalls at about 1.5 A at 6 V, so 2 in parallel can
 draw 3-4 A on one TB6612 channel, against 1.2 A continuous / 3.2 A peak. The sim's worst sustained total draw is
 about 2.3 A (turning in place). Either use **4 x TB6612 (8 channels, 2 motors each, with the A/B outputs paralleled)**
 or a higher-current dual driver (DRV8874 x 4, or a DRV8412). The firmware keeps the 4-channel logic either way.
@@ -267,7 +276,8 @@ Reuse the Flamy firmware layout (`robots/flamy/firmware`: PlatformIO, `lib/{fwp1
 
 - All masses are CAD estimates (printed parts use a shell + 20 % infill model). Weigh the prototype and set
   `mass_properties.measured`.
-- The N20 torque and current figures are typical datasheet values for generic N20s. Bench-test one motor at 7.4 V.
+- The TT motor torque and current figures are typical values for generic 1:120 TT motors. Bench-test one at 7.4 V.
+- Each tyre hangs on a 5.4 mm plastic shaft stub through an 18 mm hub boss. Check for wobble on the first print.
 - MuJoCo uses isotropic tyre friction and cylinder contacts. The real chevron tread on loose ground will turn
   more easily and climb less well than the sim shows.
 - The FreeCAD model has no fasteners or wiring detail beyond lumped masses, and has not been print-tested.

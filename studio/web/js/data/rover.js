@@ -9,7 +9,7 @@ export const ROVER = {
   suspension: { bogies_per_side: 2, legs_per_bogie: 2, wheels_per_pair: 2, pair_layout: 'dual', total_wheels: 16, differential: false },
   physical: { wheel_diameter: 56, wheel_width: 22, body_length: 380, body_width: 180, body_height: 70, track: 278, ground_clearance: 70, bogie_spacing: 276, leg_span: 140 },
   components: {
-    drive_motors: { type: 'N20 6V 300rpm gearmotor', count: 16, mass: 12 },
+    drive_motors: { type: 'TT gear motor 1:120, dual shaft', count: 8, mass: 30.6 },
     drivers: { type: 'TB6612FNG dual H-bridge', count: 2, note: '4 channels: FL, RL, FR, RR bogies; 4 motors wired in parallel per channel' },
     mcu: { type: 'ESP32-S3-DevKitC-1 N16R8' },
     imu: { type: 'MPU-6050' },
@@ -43,7 +43,7 @@ export const ROVER = {
 // pivot (axis +x, + = left tyre up). pair_pitch is only used if a manifest says pair_layout: tandem.
 // The manifest (`physical`, `suspension.pair_layout`) wins where it has a value: see roverGeom().
 export const ROVER_GEOM = {
-  pair_layout: 'dual', wheel_d: 56, wheel_w: 22, dual_gap: 48, pair_pitch: 62, pair_pivot_h: 0,
+  pair_layout: 'dual', wheel_d: 56, wheel_w: 22, dual_gap: 36, pair_pitch: 62, pair_pivot_h: 0,
   leg_span: 130, apex_h: 56, bogie_spacing: 260,
   body_l: 380, body_h: 70, body_z0: -14, mast_x: 150, mast_h: 62, track: 284,
 };

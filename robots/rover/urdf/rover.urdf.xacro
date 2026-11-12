@@ -11,7 +11,7 @@
     base_link -> 4 x <side>_<front|rear>_bogie_link        revolute, joint names = manifest `joints:`
               -> 2 x <bogie>_<front|rear>_pair_link       revolute: DUAL-wheel carrier, passive ROLL,
                                                           axis +x on both sides, + = left tyre up
-              -> 2 x <side>_wheel_<1..8>                  continuous, N20 gearmotor each; position p = 1..4
+              -> 2 x <side>_wheel_<1..8>                  continuous, half of the set's dual-shaft TT gear motor; position p = 1..4
                                                           front to rear, wheel 2p-1 = OUTER tyre, 2p = INNER
   Bogie tie (default on): per side one pre-tensioned cable + extension spring runs from a post 24 mm above the
   front bogie hub, back to a sheave on the rear of the body, and forward to a post 16 mm above the rear bogie hub.

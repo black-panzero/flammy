@@ -14,6 +14,7 @@ import { human } from './common.js';
 import { imuTile, driveBars, recoveryPanel } from '../components/recovery.js';
 import { headPad } from '../components/head_pad.js';
 import { movesPad } from '../components/moves_pad.js';
+import { facePanel } from '../components/face_panel.js';
 import { imu } from '../model.js';
 
 const GAITS = [['tripod', 'Tripod'], ['ripple', 'Ripple'], ['wave', 'Wave']];
@@ -34,8 +35,10 @@ export function liveView(ws) {
   const swap = (to, label) => h('button.btn.btn-icon.btn-sm.pane-swap', { title: `Show the ${label} large`, 'aria-label': `Show the ${label} large`, onclick: () => setMode(to) }, icon('arrowRight'));
   const camPane = h('div.stage-pane.pane-cam', h('div.cam-well', camCanvas, camEmpty), h('span.pane-tag', 'Camera'), swap('cam', 'camera'));
   const cadPane = h('div.stage-pane.pane-cad', h('div.ov-stage.live-cad-stage', cad.el), h('span.pane-tag', 'CAD'), swap('cad', 'CAD'));
-  const stage = h('div.live-stage', camPane, cadPane);
-  const MODES = [['cam', 'Camera'], ['cad', 'CAD'], ['split', 'Side by side']];
+  // the face (every robot wears the phone as its face): a third pane, shown by the Face tab or the stage control
+  const face = facePanel(ws);
+  const stage = h('div.live-stage', camPane, cadPane, face.pane);
+  const MODES = [['cam', 'Camera'], ['cad', 'CAD'], ['face', 'Face'], ['split', 'Side by side']];
   const modeKey = `live.stage.${id}`;
   let mode = (() => { try { return localStorage.getItem(modeKey); } catch { return null; } })();
   if (!MODES.some(([m]) => m === mode)) mode = matchMedia('(min-width: 1800px) and (min-height: 1000px)').matches ? 'split' : 'cam';
@@ -48,8 +51,12 @@ export function liveView(ws) {
   }
   function renderMode() {
     const phone = !root.classList.contains('no-phone');
-    stage.dataset.mode = phone ? mode : 'cad-only';
-    stageSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === mode)));
+    stage.dataset.mode = mode === 'face' ? 'face' : phone ? mode : 'cad-only';
+    const shown = mode === 'face' ? 'face' : phone ? mode : 'cad';
+    stageSeg.querySelectorAll('button').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.m === shown));
+      b.hidden = !phone && (b.dataset.m === 'cam' || b.dataset.m === 'split');
+    });
   }
   const camCard = h('section.card.cam-card', { 'aria-label': 'Camera and CAD' },
     h('div.card-head', stageTitle, stageSeg, camMeta),
@@ -191,17 +198,31 @@ export function liveView(ws) {
     modeSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));
   });
 
+  // ---------- face tab: one panel, shown in whichever side card this robot has ----------
+  let modeBeforeFace = null;
+  function faceTab(on) {
+    if (on && mode !== 'face') { modeBeforeFace = mode; setMode('face'); }
+    else if (!on && mode === 'face' && modeBeforeFace) { setMode(modeBeforeFace); modeBeforeFace = null; }
+  }
+  const tabSeg = (label, tabs, pick) => h('div.seg.inst-seg', { role: 'tablist', 'aria-label': label },
+    tabs.map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => pick(k) }, l)));
+  const press = (sg, k) => sg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
+
   // ---------- telemetry ----------
   const T = {};
   const row = (k, label, unit) => { T[k] = h('span.num'); return h('div.tl-row', h('span.tl-label', label), h('span.tl-val', T[k], unit ? h('span.unit', unit) : null)); };
+  const teleFace = h('div.card-body.rec-face', { hidden: true });
+  const teleSeg = tabSeg('Telemetry and face', [['tele', 'Telemetry'], ['face', 'Face']], (k) => setTele(k, true));
   const teleCard = h('section.card.tele-card',
-    h('div.card-head', h('h2', 'Telemetry'), h('span.sub.num', { 'data-k': 'rx' })),
+    h('div.card-head', teleSeg, h('span.sub.num', { 'data-k': 'rx' })), teleFace,
     h('div.card-body.tl-grid',
       row('rate', 'Pitch rate', '°/s'), row('yaw', 'Yaw rate', '°/s'),
       row('speed', 'Speed', 'mm/s'), row('cmd', 'Command', 'mm/s'),
       row('heading', 'Heading', '°'), row('loop', 'Loop', 'µs'),
       row('owner', 'Owner'), row('faults', 'Faults')));
   const rxEl = teleCard.querySelector('[data-k="rx"]');
+  function setTele(k, user) { press(teleSeg, k); teleCard.classList.toggle('is-face', k === 'face'); teleFace.hidden = k !== 'face'; if (user) faceTab(k === 'face'); }
+  setTele('tele');
   const teleGrid = teleCard.querySelector('.tl-grid');
 
   // ---------- stand & skills (robots that send ACTUATORS), sharing a card with the telemetry ----------
@@ -212,8 +233,8 @@ export function liveView(ws) {
   // schema can arrive after this view is built, so the tab is created hidden and filled when the neck shows up.
   let head = null;
   const headPanel = h('div.card-body.rec-head', { hidden: true });
-  const recSeg = h('div.seg.inst-seg', { role: 'tablist', 'aria-label': 'Side panel' },
-    [['rec', 'Stand & skills'], ['head', 'Head'], ['tele', 'Telemetry']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setSide(k) }, l)));
+  const recFace = h('div.card-body.rec-face', { hidden: true });
+  const recSeg = tabSeg('Side panel', [['rec', 'Stand & skills'], ['head', 'Head'], ['face', 'Face'], ['tele', 'Telemetry']], (k) => setSide(k, true));
   const headTab = recSeg.querySelector('[data-k="head"]');
   headTab.hidden = true;
   const ensureHead = () => {
@@ -225,10 +246,11 @@ export function liveView(ws) {
   };
   ws.on('descRev', ensureHead); ws.on('robotInfo', ensureHead);
   const recRx = h('span.sub.num');
-  const recCard = h('section.card.recovery-card', { 'aria-label': 'Stand, skills, head and telemetry' }, h('div.card-head', recSeg, recRx), recPanel, headPanel, telePanel);
-  function setSide(k) {
-    recSeg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
-    recPanel.hidden = k !== 'rec'; headPanel.hidden = k !== 'head'; telePanel.hidden = k !== 'tele';
+  const recCard = h('section.card.recovery-card', { 'aria-label': 'Stand, skills, head and telemetry' }, h('div.card-head', recSeg, recRx), recPanel, headPanel, recFace, telePanel);
+  function setSide(k, user) {
+    press(recSeg, k);
+    recPanel.hidden = k !== 'rec'; headPanel.hidden = k !== 'head'; recFace.hidden = k !== 'face'; telePanel.hidden = k !== 'tele';
+    if (user) faceTab(k === 'face');
   }
   setSide('rec');
   ensureHead();
@@ -239,13 +261,14 @@ export function liveView(ws) {
   let mv = null;
   const mvTele = h('div.card-body.rec-tele', { hidden: true });
   const mvBody = h('div.card-body.mv-body');
-  const mvSeg = h('div.seg.inst-seg', { role: 'tablist', 'aria-label': 'Moves and telemetry' },
-    [['moves', 'Moves'], ['tele', 'Telemetry']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setMv(k) }, l)));
+  const mvFace = h('div.card-body.rec-face', { hidden: true });
+  const mvSeg = tabSeg('Moves, face and telemetry', [['moves', 'Moves'], ['face', 'Face'], ['tele', 'Telemetry']], (k) => setMv(k, true));
   const mvRx = h('span.sub.num');
-  const movesCard = h('section.card.moves-card', { 'aria-label': 'Moves and telemetry', hidden: true }, h('div.card-head', mvSeg, mvRx), mvBody, mvTele);
-  function setMv(k) {
-    mvSeg.querySelectorAll('button').forEach(b => { const on = b.dataset.k === k; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-selected', String(on)); });
-    mvBody.hidden = k !== 'moves'; mvTele.hidden = k !== 'tele';
+  const movesCard = h('section.card.moves-card', { 'aria-label': 'Moves and telemetry', hidden: true }, h('div.card-head', mvSeg, mvRx), mvBody, mvFace, mvTele);
+  function setMv(k, user) {
+    press(mvSeg, k);
+    mvBody.hidden = k !== 'moves'; mvFace.hidden = k !== 'face'; mvTele.hidden = k !== 'tele';
+    if (user) faceTab(k === 'face');
   }
   setMv('moves');
   const ensureMoves = () => {
@@ -309,6 +332,8 @@ export function liveView(ws) {
     recCard.hidden = !hasAct; teleCard.hidden = hasAct || !!mv;
     const home = hasAct ? telePanel : mv ? mvTele : teleCard;
     if (teleGrid.parentElement !== home) home.append(teleGrid);
+    const faceHome = hasAct ? recFace : mv ? mvFace : teleFace;
+    if (face.el.parentElement !== faceHome) faceHome.append(face.el);
     setText(wheelSub, hasAct ? 'speed v · thrust a' : 'mm/s');
   };
   ws.on('hasImu', applyCaps); ws.on('hasAct', applyCaps);
@@ -319,10 +344,10 @@ export function liveView(ws) {
   store.on('phone', (p) => {
     const has = !!p?.connected;
     root.classList.toggle('no-phone', !has);
-    speech.hidden = !has; stageSeg.hidden = !has; stageTitle.hidden = has;
+    speech.hidden = !has; stageTitle.hidden = true;
     setText(camMeta, has ? camStats : 'Design, moving with the robot');
     renderMode();
   }, { now: true });
 
-  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); head?.destroy(); mv?.destroy(); } };
+  return { el: root, title: 'Live', destroy: () => { host?.destroy(); cad.destroy(); imuT.destroy(); rec.destroy(); head?.destroy(); mv?.destroy(); face.destroy(); } };
 }

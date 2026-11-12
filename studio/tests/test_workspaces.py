@@ -132,6 +132,9 @@ class WorkspaceDescriptorTest(unittest.TestCase):
         rover = self.ws["rover"].descriptor("offline", (True, None))
         self.assertIn("step", rover["sim"]["terrains"])
         self.assertEqual((rover["firmware"]["project_exists"], rover["firmware"]["status"]), (True, "ready"))
+        # the face (Live -> Face tab) follows how each robot carries its phone
+        self.assertEqual({rid: self.ws[rid].descriptor("offline", (True, None))["face"]["orientation"] for rid in self.ws},
+                         {**{rid: "landscape" for rid in self.ws}, "rover": "portrait"})
 
     def test_setup_persistence(self) -> None:
         w = self.ws["crab"]
@@ -373,7 +376,7 @@ class WorkspaceServerTest(unittest.IsolatedAsyncioTestCase):
                     "/robots/flamy/meshes/../robot.yaml", "/robots/flamy/meshes/%2e%2e/robot.yaml",
                     "/robots/flamy/meshes/..%2f..%2frobot.yaml", "/robots/flamy/urdf/../cad/Flamy.FCStd",
                     "/robots/flamy/meshes/%2e%2e/urdf/flamy.urdf", "/robots/flamy/mjcf/scene.xml",
-                    "/robots/flamy/cad/flamy.step", "/robots/flamy/urdf/.hidden.urdf", "/robots/nope/urdf/nope.urdf",
+                    "/robots/flamy/cad/build_flamy.py", "/robots/flamy/cad/mass_properties.json", "/robots/flamy/urdf/.hidden.urdf", "/robots/nope/urdf/nope.urdf",
                     "/robots/flamy/meshes/wheel.STL.py", "/assets/robots/flamy/meshes/wheel.stl",
                     "/robots/flamy/urdf/flamy.stl", "/robots/flamy/meshes/flamy.urdf"):
             status, _, _ = await loop.run_in_executor(None, get, bad)

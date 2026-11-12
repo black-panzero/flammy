@@ -54,8 +54,39 @@ From the top deck up:
 - **Phone out:** press both pads with thumb and finger, lift the cap, slide the phone out of the top.
 - **On the robot:** hold the holder 45° turned, push it onto the puck (the four lugs go through the four
   notches), turn it 45° until the ball clicks. Turn it back and lift to take the phone off with the holder.
-- **Portrait ↔ landscape:** the bayonet locks every 90°: take the holder off and put it back on turned.
-- The holder is sized from the phone in `build_flamy.py` (`FLAMY_PHONE`): print one per phone model.
+- **Landscape is the default** (the CAD, simulator, URDF and 3D view are built that way): the wide screen gives the
+  eyes room for the facial expressions. **Portrait** still works: the bayonet locks every 90°, so take the holder off
+  and put it back on turned (`FLAMY_ORIENT=portrait` builds a preview of it).
+- **The phone goes in with its cover on.** The cover is the shock absorber: when the robot tumbles
+  the printed holder lands, the cover takes the knock, the phone sits inside it. Do not put a bare phone
+  in a holder printed for a covered one (it rattles), and do not force a covered phone into a holder
+  printed for a bare one.
+
+### Chamber size
+
+| | height | width | depth |
+|---|---|---|---|
+| iPhone 13, bare (Apple) | 146.7 | 71.5 | 7.65 |
+| iPhone 13 in a slim cover (default; Spigen Ultra Hybrid class) | 150.6 | 75.4 | 10.7 |
+| **Chamber in the holder as printed** | **151.2** | **76.0** | **11.1** |
+| iPhone 13 in a rugged two-layer cover (OtterBox Commuter class) | 153.2 | 79.2 | 13.8 |
+
+The chamber is the cover plus 0.3 mm on every side and 0.35 mm in depth: snug, so the cover is held by
+its whole edge. The holder outside is 155.4 × 84.6 × 17.3 mm and weighs 68 g.
+
+**Measure your own cover** (phone in it, calipers or a ruler: height, width, thickness at the edge, not
+at the camera ring) and rebuild if it differs from the default by more than about 0.5 mm:
+
+```bash
+# cover outside height,width,thickness in mm, then its weight in g
+FLAMY_COVER=153.2,79.2,13.8,45 FLAMY_LABEL=mycover freecadcmd robots/flamy/cad/build_flamy.py
+```
+
+That writes a preview with the holder for that cover (`cad/build/preview/`); to make it the robot's
+model, change `COVER_DEFAULT` in `build_flamy.py` and rebuild both robots. `FLAMY_COVER=none` sizes the
+chamber for the bare phone. The openings follow the phone inside the cover: side-button slots are 2 mm
+longer for the cover's button covers, the camera window is 2 mm bigger for its ring, and the Lightning
+opening is 14.4 × 7.2 mm so a plug passes.
 
 ### Motion
 
@@ -63,13 +94,15 @@ From the top deck up:
 |---|---|---|---|
 | Pan (sideways) | ±90° | MG90S in the neck base | + = look left |
 | Tilt (up/down) | −30° … +60° | MG90S on the fork | + = look up |
-| Roll | 0 / 90 / 180 / 270° | by hand, on the bayonet | portrait / landscape |
+| Roll | 0 / 90 / 180 / 270° | by hand, on the bayonet | landscape (default) / portrait |
 
-The tilt axis passes 30 mm behind the centre of mass of everything that tilts (252 g with an
-iPhone 13 in its 61 g holder), which loads the tilt servo with **0.073 N·m — 41 % of the MG90S stall torque at
-4.8 V, 34 % at 6 V** — at any tilt angle and in either orientation. The bayonet axis sits 10 mm above the
-tilt axis so the holder's bottom clears the mast at full tilt-down and Flamy 2's stowed stand foot with the
-head turned fully left or right and down. Run the neck servos from the 6 V servo regulator.
+The tilt axis passes 26 mm from the centre of mass of everything that tilts (290 g: iPhone 13, its 33 g
+cover and the 68 g holder), which loads the tilt servo with **0.074 N·m — 42 % of the MG90S stall torque at
+4.8 V, 35 % at 6 V** in landscape (41 % / 33 % in portrait), at any tilt angle. The holder's back sits 17 mm from the
+tilt axis (it clears the mast at full tilt-down with 1.7 mm to spare) and the bayonet axis 10 mm above it;
+the mast is 95 mm so the holder's bottom clears Flamy 2's stowed stand foot with the head turned fully left
+or right and down. A heavier cover raises the servo load: a 45 g rugged one gives about 45 % at 4.8 V. Run
+the neck servos from the 6 V servo regulator.
 
 ### Parts to buy for the head
 
@@ -125,6 +158,11 @@ speed, so the holder is where the fall simulations had it.
 - **Live page → Head tab** (beside Stand & skills): a pad where the dot is the target. Left on the pad
   = the head looks left, up = up. Keys with the pad focused: J L pan, I K tilt, 0 centres. Slow /
   Normal / Fast set `neck_speed_dps`.
+- **Live page → Face tab** (after Head; on every robot): the phone face in seven styles (Classic white on black,
+  Pixel, Neon, Ember, Soft, Scanline, Paper), each with 21 expressions (calm, happy, content, excited, laugh, love,
+  wink, shy, sad, cry, angry, surprised, scared, sleepy, bored, curious, thinking, confused, focused, listening,
+  dizzy), drawn on an iPhone outline in landscape (the Flamies' default) or portrait; One / All views, eyes that
+  wander, follow the pointer or stay still, blinks. It mirrors the phone's live emote and a running move's face.
 - **3D view**: the head follows the commanded angles (the servos have no feedback, so the commanded
   pose is all the firmware knows too).
 - **Simulator**: the head is two jointed bodies (`neck_pan_joint`, `neck_tilt_joint`) with MG90S-class
@@ -140,17 +178,16 @@ speed, so the holder is where the fall simulations had it.
   detects a fall, and the fall tests start with it straight.
 - **Hard falls land on the holder.** With no guard bar or jaw noses, a hard forward shove tips either Flamy
   over its bumper onto the holder, screen side down: the lips land, the glass does not. Simulated touchdown
-  0.4–2.4 m/s (like dropping a phone in a case from 1–30 cm). Slow topples still stop on the bumper with the
+  on Flamy 2: 1.6–2.5 m/s (like dropping the phone in its cover from 13–32 cm); on Flamy 1: 0.9–1.2 m/s.
+  The phone's cover inside the holder is what absorbs it. Slow topples still stop on the bumper with the
   holder off the floor (`python3 robots/flamy/cad/stand_feasibility.py --only fwdfall`).
-- **Flamy 1, landscape, head turned fully right and fully down:** the phone meets the stowed kickstand leg (it
-  did with the old clamp too). Keep tilt above −20° in that pose until the firmware limits it.
 - **Bumper was tuned on Flamy 2**; Flamy 1 was checked with the same position (`robots/flamy_dc/docs/BRINGUP.md`).
 
 ## 4. Other phones, poses, previews
 
 ```bash
-# a Pro Max-size phone, landscape, looking up and left (writes build/preview/ + build/parts_<label>/ only)
-FLAMY_PHONE=160.8,78.1,7.65,240 FLAMY_ORIENT=landscape FLAMY_PAN=30 FLAMY_TILT=20 \
+# a Pro Max-size phone, portrait, looking up and left (writes build/preview/ + build/parts_<label>/ only)
+FLAMY_PHONE=160.8,78.1,7.65,240 FLAMY_COVER=165.5,82.6,11.5,40 FLAMY_ORIENT=portrait FLAMY_PAN=30 FLAMY_TILT=20 \
   FLAMY_LABEL=promax freecadcmd robots/flamy/cad/build_flamy.py
 FLAMY_BUILD=_promax python3 robots/flamy/cad/render.py front34     # _tt_<label> for a Flamy 1 preview
 ```

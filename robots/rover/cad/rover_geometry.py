@@ -9,8 +9,8 @@ camera side), y left, z up.  Millimetres here; exporters convert to metres.
 Suspension (per side): a FRONT and a REAR inverted-V bogie pivot on the body side at their apex.
 Each V leg ends in a pivoting wheel carrier:
   pair_layout = "dual":   (default, the evaluated design) a lorry-style DUAL wheel set: 2 tyres side by
-                          side on one axle line, outer + inner, each with its own N20 in a carrier block
-                          that sits in the gap between the tyres and ROLLS about x on the leg-end pin.
+                          side on the two shaft stubs of ONE dual-shaft TT gear motor (robots/parts/tt_motor) that
+                          stands upright in the gap between the tyres; its carrier ROLLS about x on the leg-end pin.
                           The bogie leg comes down into that gap, so carrier centre = leg plane = track/2.
   pair_layout = "tandem": (legacy, not evaluated) 2 wheels fore-aft on a beam that pitches about y.
 All suspension joints are passive.  Bogie joints: axis -y, + = nose up.  Dual carrier (pair) joints:
@@ -33,10 +33,10 @@ P = dict(
     # wheels
     wheel_d=56.0, wheel_w=22.0,
     track=float(os.environ.get("ROVER_TRACK", 284.0)),          # left-right distance of the dual-set centres
-    # dual carrier: tyre inner faces dual_gap apart.  The gap holds the two N20s back to back (gearbox sunk
-    # into the hub cup, motor + end cap 18.5 mm proud of the tyre face, cap ends 5.5 mm off the centre) and,
-    # in the 11 mm slot between the two end caps, the leg-end lug with the roll pin ON the axle line.
-    dual_gap=48.0,
+    # dual carrier: tyre inner faces dual_gap apart.  The gap holds ONE dual-shaft TT gear motor (18.8 mm housing,
+    # upright, a tyre on each shaft stub), its mount plate and bolt heads, and the carrier's roll tubes fore and aft
+    # of the gearbox ON the axle line; the leg ends in a boss beside the carrier, a 3 mm pin runs into the tube.
+    dual_gap=36.0,
     pair_pivot_h=0.0,                # carrier roll pin above the axle line: 0 = on it (max roll stability)
     pair_pitch=62.0,                 # wheel centre spacing on one beam (tandem only)
     # inverted-V bogie
@@ -57,13 +57,16 @@ P = dict(
     phone_h=146.7, phone_w=71.5, phone_t=7.65, phone_mass=174.0,
     # masses / materials
     pla_density=1.24e-3, tpu_density=1.21e-3, infill=0.20, shell=0.8,
-    n20_mass=12.0, battery_mass=95.0,
-    n20_rotor_reflected=2.0e-5,      # kg m^2: N20 rotor ~0.8 g cm^2 x (ratio 50)^2, seen at the wheel
+    motor_mass=30.6, battery_mass=95.0,
+    # one TT gear motor 1:120 per dual set (6 V: ~90 rpm no-load, ~0.19 N m stall), both tyres on its shaft
+    motor_ratio=120, motor_no_load_rpm=90.0, motor_stall_nm=0.19,
+    motor_rotor_reflected=8.6e-4,    # kg m^2 per motor at the shaft: 130-size rotor ~0.6 g cm^2 x (ratio 120)^2
+    leg_boss_in=31.0,                # dual: leg-end boss centre this far towards the apex from the carrier centre
     # bogie tie (pre-tensioned cable + spring, per side; see the module docstring and README note 7)
     bogie_tie=os.environ.get("ROVER_BOGIE_TIE", "1") not in ("0", "false", "off"),
     tie_arm_f=24.0,                  # cable post above the FRONT bogie hub (radius on the bogie lever)
     tie_arm_r=16.0,                  # cable post above the REAR bogie hub
-    tie_y=124.0,                     # |y| of the cable plane (between the outrigger face and the carriers' sleeves)
+    tie_y=106.0,                     # |y| of the cable plane: inboard of where an upright TT motor can swing (bogie pitch + carrier roll)
     tie_pulley_x=-175.0,             # sheave axle (along y) on a post from the rear of the body side
     tie_k=0.10,                      # N/mm, extension spring rate in series with the cable
     tie_preload=3.0,                 # N, cable tension at zero joint angles (set with the turnbuckle)

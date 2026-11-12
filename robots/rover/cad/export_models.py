@@ -172,16 +172,18 @@ def write_mjcf(mp, meshes=True):
     P = mp["params"]; L = mp["links"]; fr = mp["frames"]
     R = P["wheel_d"] / 2000.0; WW = P["wheel_w"] / 1000.0
     z0 = mp["total"]["base_origin_height_m"]
-    rotor = P["n20_rotor_reflected"]
+    rotor = P["motor_rotor_reflected"] / 2          # per tyre: the two tyres of a set share one motor
     full = lambda I: f"{f(I['ixx'])} {f(I['iyy'])} {f(I['izz'])} {f(I['ixy'])} {f(I['ixz'])} {f(I['iyz'])}"
     tr = G.tree()
     kids = {}
     for n in tr:
         kids.setdefault(n["parent"], []).append(n)
-    # N20 6 V 100 rpm (50:1 -> 150:1 family) at the wheel: no-load 10.5 rad/s, stall ~0.24 N m.  A DC motor
+    # TT gear motor 1:120 at 6 V at the wheel shaft (rover_geometry.P motor_*).  A DC motor
     # driven by PWM duty u is tau = Ts*u - (Ts/w0)*w, i.e. exactly a velocity servo with kv = Ts/w0 and
-    # ctrl = u*w0 (no-load speed).  (300 rpm N20s were rejected: too little stalled torque, see README.)
-    TS, W0 = 0.24, 100 * 2 * math.pi / 60
+    # ctrl = u*w0 (no-load speed).
+    # (now: ONE TT gear motor 1:120 per dual set; each tyre's actuator is half of it and the two wheel joints of a set
+    # are locked together by an equality constraint = the common shaft)
+    TS, W0 = P["motor_stall_nm"] / 2, P["motor_no_load_rpm"] * 2 * math.pi / 60
     kv = TS / W0
     b = L["base_link"]
     pz = fr["phone_link"]["xyz_m"]
@@ -200,7 +202,7 @@ def write_mjcf(mp, meshes=True):
      Rover: 16-wheel double inverted-V bogie rover, skid steer.  base_link origin = centreline at the bogie-pivot
      height ({z0 * 1000:.0f} mm above flat ground), x forward (mast/camera), y left, z up.
      Suspension: 4 passive bogie hinges (axis -y: + = nose up) + 8 passive {"dual-wheel carrier ROLL hinges (axis +x: + = left tyre up)" if P["pair_layout"] != "tandem" else "pair-beam hinges (axis -y)"}, light damping.{chr(10) + "     Bogie tie (one pre-tensioned cable + spring per side, front post -> rear sheave -> rear post): spatial tendon, see <tendon>." if G.tie_on() else ""}{chr(10) + "     Rigid bogie coupling " + G.P["differential"] + ": equality constraints, see <equality>." if G.differential_pairs() else ""}
-     Wheels: 16 N20 6 V 100 rpm gearmotors as velocity actuators: kv = Ts/w0 so force = Ts*u - (Ts/w0)*qvel,
+     Wheels: 8 TT gear motors (1:120, 6 V), one per dual set, as 16 half-motor velocity actuators + shaft equalities: kv = Ts/w0 so force = Ts*u - (Ts/w0)*qvel,
      the exact DC-motor torque-speed line with ctrl = duty x no-load speed (rad/s).  forcerange = stall torque.
      RoverSim rescales ctrl/forcerange with the battery voltage.  Robot geoms never collide with each other
      (contype 2 / conaffinity 0); terrain geoms use conaffinity 2. -->
@@ -215,7 +217,7 @@ def write_mjcf(mp, meshes=True):
     <default class="bogie_hinge"><joint type="hinge" damping="0.02" armature="0.0002" frictionloss="0.002"/></default>
     <default class="pair_hinge"><joint type="hinge" damping="0.006" armature="0.0001" frictionloss="0.001"/></default>
     <default class="wheel_hinge"><joint type="hinge" axis="0 1 0" damping="0.0002" frictionloss="0.0015" armature="{f(rotor)}"/></default>
-    <default class="n20"><velocity kv="{f(kv)}" forcerange="-{f(TS)} {f(TS)}" ctrlrange="-{f(1.5 * W0)} {f(1.5 * W0)}"/></default>
+    <default class="tt"><velocity kv="{f(kv)}" forcerange="-{f(TS)} {f(TS)}" ctrlrange="-{f(1.5 * W0)} {f(1.5 * W0)}"/></default>
   </default>
   <asset>
 """]
@@ -269,8 +271,8 @@ def write_mjcf(mp, meshes=True):
             cx, cy, cz, sx, sy, sz = pair_collision_box(P)
             if P["pair_layout"] == "tandem":
                 out.append(f'{pad}  <geom class="rover_col" type="box" pos="{f(cx)} {f(n["side"] * cy)} {f(cz)}" size="{f(sx)} {f(sy)} {f(sz)}"/>\n')
-            else:   # rounded motor block between the tyres (rides over rocks instead of snagging)
-                out.append(f'{pad}  <geom class="rover_col" type="capsule" size="{f(sz)}" fromto="0 {f(-(sy - sz))} {f(cz)} 0 {f(sy - sz)} {f(cz)}"/>\n')
+            else:   # the upright TT motor between the tyres (round gearbox end down)
+                out.append(f'{pad}  <geom class="rover_col" type="capsule" size="0.0113" fromto="0 0 {f(cz - 0.005)} 0 0 {f(cz + 0.043)}"/>\n')
         else:
             out.append(f'{pad}  <geom name="{n["name"]}_tyre" class="rover_tyre"/>\n')
         for c in kids.get(n["name"], []):
@@ -298,10 +300,16 @@ def write_mjcf(mp, meshes=True):
         for sl, ms, mu_ in G.differential_pairs():
             out.append(f'    <joint name="diff_{sl}" joint1="{sl}" joint2="{ms}" polycoef="0 {f(mu_)} 0 0 0" solref="0.005 1"/>\n')
         out.append("  </equality>\n")
-    out.append("  <actuator>\n")
     wheels = [n for n in tr if n["kind"] == "wheel"]
+    if P["pair_layout"] != "tandem":
+        out.append("  <!-- the two tyres of a dual set sit on the two ends of one TT motor shaft -->\n  <equality>\n")
+        for pr_ in [n for n in tr if n["kind"] == "pair"]:
+            a_, b_ = [w for w in wheels if w["parent"] == pr_["name"]]
+            out.append(f'    <joint name="{pr_["joint"]}_shaft" joint1="{a_["joint"]}" joint2="{b_["joint"]}" polycoef="0 1 0 0 0" solref="0.004 1"/>\n')
+        out.append("  </equality>\n")
+    out.append("  <actuator>\n")
     for n in wheels:
-        out.append(f'    <velocity name="{n["name"]}_motor" class="n20" joint="{n["joint"]}"/>\n')
+        out.append(f'    <velocity name="{n["name"]}_motor" class="tt" joint="{n["joint"]}"/>\n')
     out.append("  </actuator>\n  <sensor>\n")
     out.append('    <accelerometer name="imu_accel" site="imu"/>\n    <gyro name="imu_gyro" site="imu"/>\n')
     out.append('    <framequat name="base_quat" objtype="site" objname="imu"/>\n')
@@ -412,7 +420,7 @@ def write_yaml(mp, kv, TS, W0):
     width = 2 * max(abs(a[1]) for a in wl) + P["wheel_w"]
     dual = P["pair_layout"] != "tandem"
     if dual:
-        pair_lines = f"""  dual_gap: {P['dual_gap']:g}                 # tyre-to-tyre gap of one dual set (holds the two N20s + pivot lug)
+        pair_lines = f"""  dual_gap: {P['dual_gap']:g}                 # tyre-to-tyre gap of one dual set (holds the dual-shaft TT motor + its carrier)
   dual_spacing: {P['wheel_w'] + P['dual_gap']:g}             # inner-to-outer tyre centre distance
   pair_pivot_h: {P['pair_pivot_h']:g}             # carrier roll pin above the axle line
   apex_h: {P['apex_h']:g}                   # bogie apex above the carrier pins
@@ -452,8 +460,8 @@ def write_yaml(mp, kv, TS, W0):
   com_height_above_ground_m: {tot['com_height_above_ground_m']:.4f}
   body:  {{mass_kg: {T['base']['mass_kg']:.4f}, com_m: [{', '.join(f'{c:.4f}' for c in T['base']['com_m'])}]}}
   bogie: {{mass_kg: {T['bogie']['mass_kg']:.4f}, count: 4}}
-  pair:  {{mass_kg: {T['pair']['mass_kg']:.4f}, count: 8, note: {"dual-wheel carrier block + 2 N20" if dual else "beam + 2 motor pods + 2 N20"}}}
-  wheel: {{mass_kg: {T['wheel']['mass_kg']:.4f}, count: 16, rotor_reflected_kg_m2: {P['n20_rotor_reflected']:g}}}
+  pair:  {{mass_kg: {T['pair']['mass_kg']:.4f}, count: 8, note: {"carrier + 1 dual-shaft TT motor" if dual else "beam + 2 motor pods + 2 N20"}}}
+  wheel: {{mass_kg: {T['wheel']['mass_kg']:.4f}, count: 16, rotor_reflected_kg_m2: {P['motor_rotor_reflected'] / 2:g}}}
   measured: null
 """
     y = re.sub(r"(?ms)^physical:.*?(?=^\S)", phys + "\n", y, count=1)

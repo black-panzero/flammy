@@ -13,7 +13,9 @@ export function movesPad(ws) {
   const moves = D.moves || [];
   if (!moves.length) return null;
   let running = null, canPlay = false;
-  const status = h('span.mv-status.faint', 'Stand up to play a move');
+  // walkers (a gait control) stand up first; wheeled robots only need to be armed
+  const IDLE = (D.live?.controls || []).includes('gait') ? 'Stand up to play a move' : 'Arm to play a move';
+  const status = h('span.mv-status.faint', IDLE);
   const btns = moves.map((m) => h('button.mv-btn', {
     type: 'button', 'data-name': m.name, 'aria-pressed': 'false',
     title: `${m.description}${m.arg ? ` (arg: ${m.arg})` : ''} · face: ${FACE[m.face] || m.face} · ${m.duration_s.toFixed(1)} s`,
@@ -35,7 +37,7 @@ export function movesPad(ws) {
     const was = canPlay;
     canPlay = s.state_name === 'active';
     if (!canPlay) running = null;
-    if (was !== canPlay && !running) setText(status, canPlay ? 'Press a move. Press it again or drive to stop.' : 'Stand up to play a move');
+    if (was !== canPlay && !running) setText(status, canPlay ? 'Press a move. Press it again or drive to stop.' : IDLE);
     paint();
   }, { now: true });
   const offMove = ws.on('move', (m) => {

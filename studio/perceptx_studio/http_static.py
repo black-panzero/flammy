@@ -46,8 +46,12 @@ ROBOT_SERVED = {
     ("docs",): (".md",) + ASSET_EXT,
     ("cad", "renders"): ASSET_EXT,
     ("urdf",): (".urdf",),          # the flat (xacro-expanded) URDF and the STL meshes it names: the
-    ("meshes",): (".stl",),         # Overview's live CAD view (never .xacro, never the FreeCAD sources)
+    ("meshes",): (".stl",),         # Overview's live CAD view (never .xacro)
+    ("cad", "parts"): (".stl", ".step", ".stp"),   # Hardware page "CAD files": one file per part ...
+    ("cad",): (".step", ".stp", ".fcstd"),         # ... and the whole robot (files directly in cad/ only)
 }
+ROBOT_FLAT = {("cad",)}             # folders whose subfolders are NOT served (cad/build, cad/body, scripts ...)
+CAD_ZIP = "cad.zip"                 # /robots/<id>/cad.zip: every STEP and STL of the robot, packed on request
 
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
@@ -79,6 +83,8 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             return self._send_bytes(body, "application/json")
         if path.startswith(ASSET_PREFIX):  # legacy alias: /assets/robots/<id>/cad/renders/<file>
             return self._robot_file(path[len(ASSET_PREFIX):], only=("cad", "renders"))
+        if path.startswith(ROBOT_PREFIX) and path.endswith("/" + CAD_ZIP) and path.count("/") == 3:
+            return self._cad_zip(path[len(ROBOT_PREFIX):-len(CAD_ZIP) - 1])
         if path.startswith(ROBOT_PREFIX):
             return self._robot_file(path[len(ROBOT_PREFIX):])
         if path in ("/", "/index.html") and not (Path(self.directory) / "index.html").exists():
@@ -105,7 +111,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
                 sub = parts[1:]
                 if tuple(sub[:n]) != folder or len(sub) < n + 1 or Path(sub[-1]).suffix.lower() not in exts:
                     continue
-                if only is not None and len(sub) != n + 1:  # the alias never had subfolders
+                if (only is not None or folder in ROBOT_FLAT) and len(sub) != n + 1:  # no subfolders
                     continue
                 base = (self.robots_dir / parts[0]).joinpath(*folder).resolve()
                 cand = base.joinpath(*sub[n:]).resolve()
@@ -116,6 +122,39 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(404, "not found")
             return
         self._send_bytes(f.read_bytes(), content_type(f.suffix))
+
+    def _cad_zip(self, rid: str) -> None:
+        """Every STEP and STL of robot `rid` as one zip (the Hardware page's "Download all")."""
+        import io
+        import zipfile
+        from .workspace import CAD_ZIP_EXT
+        ok = (self.robots_dir is not None and rid and rid not in (".", "..") and not rid.startswith(".")
+              and "/" not in rid and "\\" not in rid and "%" not in rid and (self.robots_dir / rid / "robot.yaml").is_file())
+        files = []
+        if ok:
+            pkg = self.robots_dir / rid
+            cad, parts = pkg / "cad", pkg / "cad" / "parts"
+            groups = [("", cad)]
+            groups.append(("parts/", parts) if parts.is_dir() and any(parts.iterdir()) else ("meshes/", pkg / "meshes"))
+            for prefix, d in groups:
+                if d.is_dir():
+                    files += [(prefix + f.name, f) for f in sorted(d.iterdir())
+                              if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in CAD_ZIP_EXT]
+        if not files:
+            self.send_error(404, "not found")
+            return
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+            for name, f in files:
+                z.write(f, f"{rid}_cad/{name}")
+        body = buf.getvalue()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", f'attachment; filename="{rid}_cad.zip"')
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def log_message(self, fmt: str, *args) -> None:
         log.debug("http %s", fmt % args)

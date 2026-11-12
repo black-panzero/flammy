@@ -36,7 +36,7 @@
       <site name="bumper" type="capsule" fromto="0.11 -0.046 0.06 0.11 0.046 0.06" size="0.008" rgba="0 0 0 0" group="4"/>
       <geom name="col_stack" class="flamy_col" type="box" pos="0 0 0.0675" size="0.038 0.059 0.0275"/>
       <site name="imu" pos="0 0 0" size="0.006" rgba="0.1 0.6 1 1"/>
-      <site name="com" pos="0.00286225 0.000603056 0.100181" size="0.004" rgba="1 0 0 1"/>
+      <site name="com" pos="0.00212499 -0.000271465 0.107788" size="0.004" rgba="1 0 0 1"/>
       <camera name="chase" pos="-0.9 -0.5 0.45" xyaxes="0.5 -0.866 0 0.2 0.12 0.97" mode="trackcom"/>
       <body name="left_wheel" pos="0 0.07775 0">
         <joint name="left_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="0.00016" frictionloss="0.004"/>
@@ -54,32 +54,32 @@
       </body>
       <body name="stand" pos="-0.033 0 0.04">
         <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 2.35619" damping="0.280802" armature="0.002" frictionloss="0.03"/>
-        <inertial pos="-0.0160995 0.0026694 0.0629069" mass="0.0305228" fullinertia="9.59392e-05 8.26207e-05 2.17646e-05 -1.31175e-06 1.71934e-05 5.1255e-06"/>
+        <inertial pos="-0.0159812 0.00276397 0.0579827" mass="0.0294781" fullinertia="8.21114e-05 6.95696e-05 2.08887e-05 -1.3021e-06 1.56376e-05 4.72424e-06"/>
         <geom name="stand_visual" class="flamy_visual" type="mesh" mesh="flamy_stand" material="flamy_ember"/>
-        <geom name="stand_foot" type="capsule" fromto="-0.029 -0.028 0.127 -0.029 0.028 0.127" size="0.006"
+        <geom name="stand_foot" type="capsule" fromto="-0.029 -0.028 0.117 -0.029 0.028 0.117" size="0.006"
               group="3" density="0" friction="1.0 0.005 0.0001" rgba="0.1 0.1 0.1 0.5"/>
         <geom name="stand_arm_l" class="flamy_col" type="capsule" fromto="0 0.028 0 -0.01 0.028 0.014" size="0.004"/>
-        <geom name="stand_arm_l2" class="flamy_col" type="capsule" fromto="-0.01 0.028 0.014 -0.029 0.028 0.127" size="0.0035"/>
+        <geom name="stand_arm_l2" class="flamy_col" type="capsule" fromto="-0.01 0.028 0.014 -0.029 0.028 0.117" size="0.0035"/>
         <geom name="stand_arm_r" class="flamy_col" type="capsule" fromto="0 -0.028 0 -0.01 -0.028 0.014" size="0.004"/>
-        <geom name="stand_arm_r2" class="flamy_col" type="capsule" fromto="-0.01 -0.028 0.014 -0.029 -0.028 0.127" size="0.0035"/>
-        <site name="stand_foot" type="capsule" fromto="-0.029 -0.028 0.127 -0.029 0.028 0.127" size="0.008" rgba="0 0 0 0" group="4"/>
+        <geom name="stand_arm_r2" class="flamy_col" type="capsule" fromto="-0.01 -0.028 0.014 -0.029 -0.028 0.117" size="0.0035"/>
+        <site name="stand_foot" type="capsule" fromto="-0.029 -0.028 0.117 -0.029 0.028 0.117" size="0.008" rgba="0 0 0 0" group="4"/>
       </body>
       <!-- the head: turntable + mast + fork pan about z; tilt block + bayonet puck + phone case + phone nod about -y (+ = look up).
            Two MG90S position servos (stall 0.216 N m at 6 V, 13.1 rad/s no-load). Declared after the wheels and
            the stand so their joint indices do not move. -->
       <body name="neck_pan" pos="-0.01 0 0.1175">
         <joint name="neck_pan_joint" type="hinge" axis="0 0 1" range="-1.5708 1.5708" damping="0.0164818" armature="0.0005" frictionloss="0.004"/>
-        <inertial pos="-0.0107087 0.00374307 0.0457882" mass="0.0613795" fullinertia="0.000124212 0.000122045 2.56851e-05 -9.67428e-07 3.6264e-06 -1.01576e-05"/>
+        <inertial pos="-0.0107977 0.00371703 0.0484446" mass="0.0617948" fullinertia="0.000136984 0.000134818 2.58405e-05 -9.87762e-07 3.81119e-06 -1.06935e-05"/>
         <geom name="neck_pan_visual" class="flamy_visual" type="mesh" mesh="flamy_neck_pan" material="flamy_body"/>
-        <body name="neck_tilt" pos="0 0 0.09">
+        <body name="neck_tilt" pos="0 0 0.095">
           <joint name="neck_tilt_joint" type="hinge" axis="0 -1 0" range="-0.523599 1.0472" damping="0.0164818" armature="0.0005" frictionloss="0.004"/>
-          <inertial pos="0.0285031 3.90324e-05 0.00755096" mass="0.251971" fullinertia="0.00055304 0.000445013 0.000132198 -5.69472e-08 -4.81358e-06 -9.65672e-07"/>
+          <inertial pos="0.0242561 -0.00253142 0.00971744" mass="0.290381" fullinertia="0.000678836 0.000165446 0.000534866 -3.63946e-06 -2.40679e-06 -1.67224e-06"/>
           <geom name="neck_tilt_visual" class="flamy_visual" type="mesh" mesh="flamy_neck_tilt" material="flamy_ember"/>
-          <geom name="col_case" class="flamy_col" type="box" pos="0.030125 0 0.01" size="0.007125 0.04035 0.07575" friction="0.6 0.005 0.0001"/>
-          <geom name="col_phone" type="box" pos="0.030825 0 0.01" size="0.003825 0.03575 0.07335" contype="0" conaffinity="0" group="4" density="0" rgba="0 0 0 0"/>
-          <site name="phone" pos="0.030825 0 0.01" size="0.004" rgba="1 1 0 1"/>
-          <camera name="phone_rear" pos="0.0254 0.02655 0.07415" xyaxes="0 -1 0 0 0 1" fovy="60"/>
-          <camera name="phone_front" pos="0.03465 -0.008 0.07785" xyaxes="0 1 0 0 0 1" fovy="70"/>
+          <geom name="col_case" class="flamy_col" type="box" pos="0.02565 0 0.01" size="0.00865 0.0777 0.0423" friction="0.6 0.005 0.0001"/>
+          <geom name="col_phone" type="box" pos="0.026655 0 0.01" size="0.003825 0.03575 0.07335" contype="0" conaffinity="0" group="4" density="0" rgba="0 0 0 0"/>
+          <site name="phone" pos="0.026655 0 0.01" size="0.004" rgba="1 1 0 1"/>
+          <camera name="phone_rear" pos="0.02123 0.06415 -0.01655" xyaxes="0 -1 0 0 0 1" fovy="60"/>
+          <camera name="phone_front" pos="0.03048 0.06785 0.018" xyaxes="0 1 0 0 0 1" fovy="70"/>
         </body>
       </body>
     </body>

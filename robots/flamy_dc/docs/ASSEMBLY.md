@@ -14,8 +14,9 @@ FLAMY_DOC=robots/flamy_dc/cad/Flamy_TT.FCStd freecadcmd robots/flamy/cad/check_i
 
 ![front](../cad/renders/flamy_dc_front34.png)
 
-CAD result: **961 g** with an iPhone 13, centre of mass 95 mm above the axle and 0.5 mm behind it, 314 mm
-tall to the top of the phone, wheels 66 mm on a 155.5 mm track.
+CAD result: **980 g** with an iPhone 13 in a 33 g cover, centre of mass 100 mm above the axle and 0.4 mm
+ahead of it, 293 mm
+tall to the top of the phone (landscape), wheels 66 mm on a 155.5 mm track.
 
 ## Layout
 
@@ -24,7 +25,7 @@ tall to the top of the phone, wheels 66 mm on a 155.5 mm track.
 | −14 … 36 mm | printed PETG U-chassis, 58 mm deep: bottom deck + two 2 mm motor plates; TT motors upright on the inner faces, standing on the deck |
 | −11 … 10 mm | 2 × 18650 holder (77 × 41 × 21) flat on the bottom deck between the gearboxes |
 | +14 mm | MPU-6050 on a printed bridge over the battery |
-| +10 … 57 mm, rear | kickstand servo (DS3218MG) hanging under the electronics deck; 130 mm leg stowed up the back, leaning back |
+| +10 … 57 mm, rear | kickstand servo (DS3218MG) hanging under the electronics deck; 120 mm leg stowed up the back, leaning back |
 | 59 mm | electronics deck: ESP32 on sockets, DRV8833, 5 V buck (right), kill switch (left) |
 | 92 mm | top deck: neck base on slotted screws, 6 V servo regulator (left) |
 | 95–218 mm | neck (pan + tilt) and the detachable phone holder — see `robots/flamy/docs/HEAD_AND_DRIVES.md` |

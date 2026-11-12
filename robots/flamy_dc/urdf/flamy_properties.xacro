@@ -9,25 +9,25 @@
   <xacro:property name="base_com" value="-0.00187561 0.000506913 0.0378441"/>
   <xacro:macro name="base_inertia"><inertia ixx="0.0012989" ixy="-5.74902e-06" ixz="-2.32963e-05" iyy="0.00112657" iyz="-3.05663e-05" izz="0.000986672"/></xacro:macro>
   <xacro:property name="neck_pan_xyz" value="-0.01 0 0.1175"/>
-  <xacro:property name="neck_tilt_xyz" value="0 0 0.09"/>
+  <xacro:property name="neck_tilt_xyz" value="0 0 0.095"/>
   <xacro:property name="neck_pan_min" value="-1.5708"/>
   <xacro:property name="neck_pan_max" value="1.5708"/>
   <xacro:property name="neck_tilt_min" value="-0.523599"/>
   <xacro:property name="neck_tilt_max" value="1.0472"/>
   <xacro:property name="neck_effort" value="0.215746"/>
   <xacro:property name="neck_velocity" value="13.09"/>
-  <xacro:property name="neck_pan_mass" value="0.0613795"/>
-  <xacro:property name="neck_pan_com" value="-0.0107087 0.00374307 0.0457882"/>
-  <xacro:macro name="neck_pan_inertia"><inertia ixx="0.000124212" ixy="-9.67428e-07" ixz="3.6264e-06" iyy="0.000122045" iyz="-1.01576e-05" izz="2.56851e-05"/></xacro:macro>
-  <xacro:property name="neck_tilt_mass" value="0.251971"/>
-  <xacro:property name="neck_tilt_com" value="0.0285031 3.90324e-05 0.00755096"/>
-  <xacro:macro name="neck_tilt_inertia"><inertia ixx="0.00055304" ixy="-5.69472e-08" ixz="-4.81358e-06" iyy="0.000445013" iyz="-9.65672e-07" izz="0.000132198"/></xacro:macro>
+  <xacro:property name="neck_pan_mass" value="0.0617948"/>
+  <xacro:property name="neck_pan_com" value="-0.0107977 0.00371703 0.0484446"/>
+  <xacro:macro name="neck_pan_inertia"><inertia ixx="0.000136984" ixy="-9.87762e-07" ixz="3.81119e-06" iyy="0.000134818" iyz="-1.06935e-05" izz="2.58405e-05"/></xacro:macro>
+  <xacro:property name="neck_tilt_mass" value="0.290381"/>
+  <xacro:property name="neck_tilt_com" value="0.0242561 -0.00253142 0.00971744"/>
+  <xacro:macro name="neck_tilt_inertia"><inertia ixx="0.000678836" ixy="-3.63946e-06" ixz="-2.40679e-06" iyy="0.000165446" iyz="-1.67224e-06" izz="0.000534866"/></xacro:macro>
   <xacro:property name="wheel_mass" value="0.036"/>
   <xacro:property name="wheel_com_abs_y" value="0.000667529"/>
   <xacro:macro name="wheel_inertia"><inertia ixx="9.47831e-05" ixy="-1.92221e-15" ixz="-2.27952e-14" iyy="0.000186001" iyz="1.31049e-15" izz="9.4784e-05"/></xacro:macro>
-  <xacro:property name="phone_xyz" value="0.030825 0 0.01"/>  <!-- in the neck_tilt frame -->
-  <xacro:property name="rear_cam_xyz" value="-0.005425 0.02655 0.06415"/>
-  <xacro:property name="front_cam_xyz" value="0.003825 -0.008 0.06785"/>
+  <xacro:property name="phone_xyz" value="0.026655 0 0.01"/>  <!-- in the neck_tilt frame -->
+  <xacro:property name="rear_cam_xyz" value="-0.005425 0.06415 -0.02655"/>
+  <xacro:property name="front_cam_xyz" value="0.003825 0.06785 0.008"/>
   <!-- rear kickstand: stand link frame = servo axis (pivot); 0 = stowed, + = leg swings back/down (axis -y) -->
   <xacro:property name="stand_xyz" value="-0.033 0 0.04"/>
   <xacro:property name="stand_max" value="2.35619"/>
@@ -35,15 +35,15 @@
   <xacro:property name="stand_velocity" value="6.98"/>
   <xacro:property name="stand_damping" value="0.280802"/>
   <xacro:property name="stand_friction" value="0.03"/>
-  <xacro:property name="stand_mass" value="0.0305228"/>
-  <xacro:property name="stand_com" value="-0.0160995 0.0026694 0.0629069"/>
-  <xacro:macro name="stand_inertia"><inertia ixx="9.59392e-05" ixy="-1.31175e-06" ixz="1.71934e-05" iyy="8.26207e-05" iyz="5.1255e-06" izz="2.17646e-05"/></xacro:macro>
-  <xacro:property name="stand_foot_xyz" value="-0.029 0 0.127"/>
+  <xacro:property name="stand_mass" value="0.0294781"/>
+  <xacro:property name="stand_com" value="-0.0159812 0.00276397 0.0579827"/>
+  <xacro:macro name="stand_inertia"><inertia ixx="8.21114e-05" ixy="-1.3021e-06" ixz="1.56376e-05" iyy="6.95696e-05" iyz="4.72424e-06" izz="2.08887e-05"/></xacro:macro>
+  <xacro:property name="stand_foot_xyz" value="-0.029 0 0.117"/>
   <xacro:property name="stand_foot_r" value="0.006"/>
   <xacro:property name="stand_foot_len" value="0.062"/>
   <xacro:property name="bumper_xyz" value="0.11 0 0.06"/>
   <xacro:property name="bumper_r" value="0.006"/>
   <xacro:property name="bumper_w" value="0.104"/>
-  <xacro:property name="case_xyz" value="0.030125 0 0.01"/>  <!-- in the neck_tilt frame -->
-  <xacro:property name="case_size" value="0.01425 0.0807 0.1515"/>
+  <xacro:property name="case_xyz" value="0.02565 0 0.01"/>  <!-- in the neck_tilt frame -->
+  <xacro:property name="case_size" value="0.0173 0.1554 0.0846"/>
 </robot>

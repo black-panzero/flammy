@@ -8,7 +8,7 @@
 
 const D2R = Math.PI / 180;
 // side-view geometry (mm), from robots/rover/cad/rover_geometry.py; x forward, z up, origin at the bogie pivots
-const GEOM = { pair_layout: 'dual', wheel_d: 56, wheel_w: 22, dual_gap: 48, pair_pitch: 62, pair_pivot_h: 0, leg_span: 130, apex_h: 56, bogie_spacing: 260, body_l: 380, body_h: 70, body_z0: -14, mast_x: 150, mast_h: 62 };
+const GEOM = { pair_layout: 'dual', wheel_d: 56, wheel_w: 22, dual_gap: 36, pair_pitch: 62, pair_pivot_h: 0, leg_span: 130, apex_h: 56, bogie_spacing: 260, body_l: 380, body_h: 70, body_z0: -14, mast_x: 150, mast_h: 62 };
 const rot = (x, z, a) => [x * Math.cos(a) - z * Math.sin(a), x * Math.sin(a) + z * Math.cos(a)];
 const sfmt = (v, d = 1) => (v == null || Number.isNaN(v)) ? '—' : (v < 0 && Number(Math.abs(v).toFixed(d)) !== 0 ? '−' : '+') + Math.abs(v).toFixed(d);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };

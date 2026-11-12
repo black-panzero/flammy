@@ -7,6 +7,8 @@ import { human, pageHead } from './common.js';
 
 const PART = { drive_motors: 'Drive motors', servos: 'Servos', bus: 'Servo bus adapter', motors: 'Motors', drivers: 'Motor drivers', alt_motors: 'DC gearmotors', imu: 'IMU', mcu: 'Microcontroller', battery: 'Battery', regulator: 'Regulator', phone: 'Phone', wheels: 'Wheels' };
 const MM = (v) => `${v} mm`;
+const size = (b) => b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} kB`;
+const fileLink = (f) => h('a.cad-file', { href: f.url, download: f.name, title: `${f.name} · ${size(f.bytes)}` }, f.format);
 
 function physRows(P) {
   return Object.entries(P || {}).filter(([, v]) => typeof v === 'number').map(([k, v]) => [human(k), /_deg$/.test(k) ? `${v}°` : MM(v)]);
@@ -84,6 +86,25 @@ export function hardwareView(ws) {
       h('div.card-head', h('h2', 'Joints'), h('span.sub', joints.length ? `${joints.length} · JOINTS order, radians` : '')),
       h('div.card-body', joints.length ? jointBody : h('p.faint', D.capabilities?.includes('balance') ? 'Two wheels, no articulated joints. Pitch comes from the IMU.' : 'No articulated joints.')));
 
+    // ---- CAD files: the whole robot, the disassembled view, one row per part, and everything as one zip
+    const C = D.hardware?.cad || {};
+    const asm = C.assembly || [], cparts = C.parts || [], expl = C.exploded || [];
+    const cadCard = h('section.card.cad-card',
+      h('div.card-head', h('h2', 'CAD files'),
+        C.zip_url ? h('a.btn.btn-sm.cad-zip', { href: C.zip_url, download: C.zip_name, title: `${C.zip_files} STEP and STL files, ${size(C.zip_bytes)} before zipping` }, icon('download'), 'Download all (.zip)') : null),
+      h('div.card-body', (asm.length || cparts.length) ? [
+        h('h3.cad-group', 'Whole robot'),
+        asm.length ? h('ul.cad-list', asm.map(f => h('li', h('span.cad-name.mono', f.name), h('span.faint.num', size(f.bytes)), fileLink(f))))
+          : h('p.faint', 'No assembly file yet.'),
+        expl.length ? h('h3.cad-group', 'Disassembled') : null,
+        expl.length ? h('ul.cad-list', expl.map(u => h('li',
+          h('button.cad-explode', { type: 'button', onclick: () => { const i = renders.indexOf(u); if (i >= 0) { shown = i; render(); } } }, icon('layers'), 'Show the exploded view'),
+          h('a.cad-file', { href: u, download: decodeURIComponent(u.split('/').pop()) }, 'PNG')))) : null,
+        h('h3.cad-group', `Individual files · ${cparts.length} ${C.parts_kind || 'parts'}`),
+        cparts.length ? h('ul.cad-list', cparts.map(p => h('li', h('span.cad-name.mono', p.name), h('span.cad-links', p.files.map(fileLink)))))
+          : h('p.faint', 'No part files yet.'),
+      ] : h('p.faint', `No CAD files yet. STEP files in robots/${id}/cad/ and parts in cad/parts/ appear here.`)));
+
     // ---- docs
     const docs = D.hardware?.docs || [];
     const docsCard = h('section.card.docs',
@@ -93,9 +114,9 @@ export function hardwareView(ws) {
 
     // every lower card scrolls inside itself, so the page never does
     // a robot without articulated joints gives that slot to the docs
-    for (const c of [bom, jointsCard, docsCard]) c.querySelector('.card-body')?.classList.add('scroll-y');
+    for (const c of [bom, jointsCard, docsCard, cadCard]) c.querySelector('.card-body')?.classList.add('scroll-y');
     replace(specs, dims, mass, joints.length ? docsCard : null);
-    replace(lower, bom, joints.length ? jointsCard : docsCard);
+    replace(lower, bom, cadCard, joints.length ? jointsCard : docsCard);
   }
 
   ws.on('descRev', render, { now: true });

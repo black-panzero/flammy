@@ -43,7 +43,7 @@ export const WORKSPACE_BLOCKS = {
     live: { instrument: 'ui/instrument.js', controls: ['drive', 'terrain'] },
     setup: [
       { id: 'print', title: 'Print body, bogies and dual-wheel carriers', doc: 'docs/ASSEMBLY.md' },
-      { id: 'motors', title: 'Fit 16 N20 motors and wheels', doc: 'docs/ASSEMBLY.md' },
+      { id: 'motors', title: 'Fit 8 TT motors and 16 wheels', doc: 'docs/ASSEMBLY.md' },
       { id: 'wire', title: 'Wire 4x TB6612 (8 channels)', doc: 'docs/WIRING.md' },
       { id: 'flash', title: 'Flash firmware', action: 'firmware.upload', check: "link == 'real' and state != 'boot'" },
       { id: 'batt', title: 'Charge the 2S pack (above 7.0 V)', doc: 'docs/BRINGUP.md', check: "vbat_mv > 7000 and 'low_batt' not in faults" },
@@ -135,7 +135,7 @@ export const JOBS = {
 
 const human = (s) => String(s || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 export const KIND_LABEL = {
-  two_wheel_balancer: 'Two-wheel balancer', double_bogie_rover: 'Sixteen-wheel bogie rover', radial_hexapod: 'Radial hexapod',
+  two_wheel_balancer: 'Two-wheel balancer', double_bogie_rover: 'Sixteen-wheel bogie rover', rocker_bogie_rover: 'Six-wheel rocker-bogie rover', radial_hexapod: 'Radial hexapod',
 };
 export const kindLabel = (k) => KIND_LABEL[k] || human(k);
 

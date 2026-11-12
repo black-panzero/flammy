@@ -38,7 +38,12 @@ SERVED = {
     "cad/renders": RENDER_EXT,
     "urdf": (".urdf",),
     "meshes": (".stl",),
+    "cad": (".step", ".stp", ".fcstd"),          # the whole robot (files directly in cad/, no subfolders)
+    "cad/parts": (".stl", ".step", ".stp"),      # one file per part
 }
+CAD_ASSEMBLY_EXT = (".step", ".stp", ".fcstd")
+CAD_PART_EXT = (".stl", ".step", ".stp")
+CAD_ZIP_EXT = (".step", ".stp", ".stl")          # what "download all" packs
 LEGACY_ROBOT = "flamy"   # pre-workspace studio/data/{recordings,train} belonged to the only robot of v0.1
 
 
@@ -382,6 +387,40 @@ class Workspace:
             out.append({"title": title, "url": self.url(f"docs/{f.name}"), "file": f.name})
         return out
 
+    def cad_files(self) -> List[Path]:
+        """Every file "download all" packs: cad/*.step, cad/parts/*.{stl,step}; for a robot without cad/parts,
+        its link meshes (meshes/*.stl) stand in as the individual files."""
+        cad, out = self.pkg_dir / "cad", []
+        if cad.is_dir():
+            out += [f for f in sorted(cad.iterdir()) if f.is_file() and f.suffix.lower() in CAD_ZIP_EXT]
+        parts = cad / "parts"
+        src = parts if parts.is_dir() and any(parts.iterdir()) else self.pkg_dir / "meshes"
+        if src.is_dir():
+            out += [f for f in sorted(src.iterdir()) if f.is_file() and f.suffix.lower() in CAD_ZIP_EXT]
+        return out
+
+    def cad(self) -> Dict[str, Any]:
+        """Hardware page "CAD files": the whole robot (STEP / FreeCAD), the disassembled (exploded) views, and one
+        row per part with its STL and STEP."""
+        cad = self.pkg_dir / "cad"
+        entry = lambda f, rel: {"name": f.name, "url": self.url(rel), "bytes": f.stat().st_size,  # noqa: E731
+                                "format": {".fcstd": "FreeCAD", ".stp": "STEP"}.get(f.suffix.lower(), f.suffix[1:].upper())}
+        assembly = [entry(f, f"cad/{f.name}") for f in sorted(cad.iterdir())
+                    if f.is_file() and f.suffix.lower() in CAD_ASSEMBLY_EXT] if cad.is_dir() else []
+        parts_dir = cad / "parts"
+        own = parts_dir.is_dir() and any(parts_dir.iterdir())
+        src, rel = (parts_dir, "cad/parts") if own else (self.pkg_dir / "meshes", "meshes")
+        parts: Dict[str, Dict[str, Any]] = {}
+        for f in sorted(src.iterdir()) if src.is_dir() else []:
+            if f.is_file() and f.suffix.lower() in CAD_PART_EXT:
+                row = parts.setdefault(f.stem, {"name": f.stem, "files": []})
+                row["files"].append(entry(f, f"{rel}/{f.name}"))
+        files = self.cad_files()
+        return {"assembly": assembly, "parts": list(parts.values()), "parts_kind": "printed parts" if own else "link meshes",
+                "exploded": [u for u in self.renders() if "explod" in u.lower()],
+                "zip_url": self.url("cad.zip") if files else None, "zip_name": f"{self.id}_cad.zip",
+                "zip_files": len(files), "zip_bytes": sum(f.stat().st_size for f in files)}
+
     def urdf_url(self) -> Optional[str]:
         """The flat URDF the Overview's CAD view loads: urdf/<id>.urdf, else the only *.urdf in urdf/."""
         d = self.pkg_dir / "urdf"
@@ -401,6 +440,12 @@ class Workspace:
                 "render_url": self.render_url(), "status": status, "sim_available": bool(sim[0]),
                 "setup_progress": self.setup_progress(), "last_session": self.session().get("last_session"),
                 "firmware_status": self.firmware()["status"]}
+
+    def face(self) -> Dict[str, Any]:
+        """Manifest `workspace.face`: how the robot carries the phone it wears as a face (Live page, Face tab)."""
+        f = self.ws.get("face") or {}
+        orient = str(f.get("orientation", "landscape")).lower()
+        return {"orientation": orient if orient in ("portrait", "landscape") else "landscape"}
 
     def descriptor(self, status: str, sim: Tuple[bool, Optional[str]]) -> Dict[str, Any]:
         m = self.manifest
@@ -425,13 +470,14 @@ class Workspace:
             "moves": list(self.moves().values()),
             "pages": list(PAGES),
             "live": {"instrument_url": self.instrument_url(), "controls": list(live.get("controls") or [])},
+            "face": self.face(),
             "setup": self.setup(),
             "firmware": self.firmware(),
             "training": self.training(),
             "sim": {"available": bool(sim[0]), "error": sim[1], "scenarios": list(wsim.get("scenarios") or []),
                     "terrains": list(wsim.get("terrains") or [])},
             "missions": {"skills": list(missions.get("skills") or []), "history": self.mission_history()},
-            "hardware": {"renders": self.renders(), "docs": self.docs(), "bom": m.get("components") or {},
+            "hardware": {"renders": self.renders(), "docs": self.docs(), "bom": m.get("components") or {}, "cad": self.cad(),
                          "urdf_url": self.urdf_url()},
             "link": {"last_addr": self.last_addr()},
             "data_dir": str(self.data_dir),

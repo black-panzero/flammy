@@ -1,0 +1,169 @@
+# Rover 6 — robot manifest. The CAD exporter (cad/export_models.py) owns `physical` + `mass_properties` and rewrites them.
+id: rover6
+name: Rover 6
+kind: rocker_bogie_rover
+version: 0.1.0
+status: sim                     # sim | hardware
+drive:
+  interface: ackermann          # accepts v (m/s), w (rad/s); 4 steered corners, turns in place about the middle axle; DRIVE3 vy ignored
+  max_speed_m_s: 0.35
+  max_turn_rad_s: 1.5
+capabilities: [drive, imu, battery, terrain_adaptive, active_suspension, steering, phone_brain, camera_via_phone, speech_via_phone, face_display]
+
+suspension:                     # Curiosity-style rocker-bogie with motors in the body joints
+  description: >
+    Per side a ROCKER turns on a servo-driven hip on the body side (STS3215, axis -y, + = nose up). Its front arm
+    carries the front steering corner, its rear arm the passive BOGIE (axis -y, + = nose up), which carries the
+    fixed middle wheel and the rear steering corner. The hips run a virtual differential (only the common mode is
+    held, the difference is free), so the body rides at the average of the two rockers like Curiosity's
+    differential bar, and the common mode keeps the deck level on slopes. Moves can also hold the difference
+    (lean / sway) or lift the front-left wheel off the ground (wave). Wheels: 1 front, 2 middle, 3 rear per side.
+  rockers: 2
+  bogies: 2
+  steered_wheels: 4
+  total_wheels: 6
+  hips: servo                   # servo | passive
+  differential: virtual         # hips hold the common mode only (software differential)
+
+physical:                       # mm / g, from CAD (robots/rover6/cad/build_rover6.py + rover6_geometry.py)
+  wheel_diameter: 80             # flat, thick drums
+  wheel_width: 46
+  wheelbase: 300               # front to rear wheel centre (middle wheel under the hips)
+  track: 354                   # left-right wheel centre distance
+  body_length: 260
+  body_width: 180
+  body_height: 80
+  overall_length: 380          # front tyre to rear tyre
+  overall_width: 400            # outer tyre face to outer tyre face
+  overall_height: 386           # floor -> top of the phone head
+  ground_clearance: 70
+  hip_height: 125                # = base_link origin above flat ground
+  wheel_x: 150
+  wheel_y: 177
+  bogie_x: 75                 # bogie pivot x (base frame; + = bogie in front)
+  bogie_z: -35
+  mast_x: 92
+  mast_h: 150
+  joint_limits_deg: {hip: 35, bogie: 35, steer: 70}
+  phone_mount: {type: "iPhone 13 head on a Curiosity-style mast", orientation: landscape, camera: rear camera faces forward, screen faces back toward the user, tilt_deg: 8}
+  motor_model: {stall_torque_nm: 0.19, no_load_rad_s: 9.42, rated_v: 6, mjcf_kv: 0.02016}
+  servo_model: {type: STS3215, stall_torque_nm: 1.9, speed_rad_s: 4.7, mjcf_kp: 20, mjcf_kv: 0.25}
+
+mass_properties:                # SI, generated from CAD by robots/rover6/cad/export_models.py
+  source: robots/rover6/cad/mass_properties.json (cad)
+  total_mass_kg: 2.1311
+  com_m: [0.0061, 0.0001, -0.0088]          # base_link frame
+  com_height_above_ground_m: 0.1162
+  body:   {mass_kg: 0.9528, com_m: [0.0095, 0.0003, 0.0462]}
+  rocker: {mass_kg: 0.1159, count: 2, note: arm + front steering servo}
+  bogie:  {mass_kg: 0.1236, count: 2, note: arm + steering servo + middle wheel TT motor}
+  steer:  {mass_kg: 0.0483, count: 4, note: corner bracket + TT motor}
+  wheel:  {mass_kg: 0.0844, count: 6, rotor_reflected_kg_m2: 0.00086}
+  measured: null
+
+components:
+  drive_motors: {type: "TT gear motor 1:120, dual shaft, 3-6 V (yellow)", count: 6, mass: 30.6, model: "robots/parts/tt_motor", note: "upright beside each wheel; ~90 rpm = 0.38 m/s on the 80 mm wheels at 6 V; the 1:48 version stalls on the 80 mm step"}
+  wheel_encoders: {type: "20-slot disc + slotted opto sensor", count: 6, edges_per_rev: 40, note: "on each motor's inner shaft stub; direction from the command"}
+  servos:       {type: "Feetech STS3215 serial bus servo (7.4 V, 19.5 kg cm)", count: 6, mass: 55, note: "2 hips (rockers) + 4 steering corners, one half-duplex bus"}
+  drivers:      {type: "TB6612FNG dual H-bridge", count: 3, note: "6 channels, one per wheel (Ackermann needs a speed per wheel)"}
+  bus_adapter:  {type: "Feetech URT-1 / 74HC126 half-duplex buffer", count: 1}
+  suspension_hw: {type: "per hip: STS3215 + 6806 (30x42x7) thin bearing in the body side, M3 horn screws; per bogie: 2x F688ZZ on an M8 shoulder bolt"}
+  mcu:          {type: "ESP32-S3-DevKitC-1 N16R8"}
+  imu:          {type: MPU-6050}
+  battery:      {type: "2S Li-ion 18650 7.4V 3000mAh", mass: 95}
+  regulator:    {type: "MP1584 buck 7.4V->5V 3A"}
+  phone:        {type: "iPhone 13", mass: 174}
+
+joints:                         # JOINTS message order (radians). Hips + bogies: axis -y, + = nose up. Steering: axis +z, + = wheel points left
+  - left_rocker
+  - right_rocker
+  - left_bogie
+  - right_bogie
+  - left_front_steer
+  - left_rear_steer
+  - right_front_steer
+  - right_rear_steer
+
+params:                         # ids 32-127, robot-specific
+  - {id: 32, name: max_speed_mm_s, default: 350, min: 50, max: 600, unit: mm/s}
+  - {id: 33, name: max_turn_mrad_s, default: 1500, min: 100, max: 3000, unit: mrad/s}
+  - {id: 34, name: max_accel_mm_s2, default: 600, min: 100, max: 3000, unit: mm/s²}
+  - {id: 35, name: cmd_timeout_ms, default: 500, min: 100, max: 5000, unit: ms}
+  - {id: 36, name: fall_angle_deg, default: 45, min: 20, max: 80, unit: deg}
+  - {id: 37, name: level_gain, default: 1.0, min: 0.0, max: 4.0, unit: 1/s, note: "hips keep the deck level on slopes; 0 = body follows the rockers"}
+  - {id: 38, name: steer_speed_dps, default: 270, min: 60, max: 600, unit: deg/s, note: steering servo slew limit}
+  - {id: 39, name: hip_trim_deg, default: 0, min: -15, max: 15, unit: deg, note: "deck pitch trim (+ = nose down)"}
+
+skills:                         # setup / maintenance skills: SKILL ids 64-127 (PROTOCOL.md "Setup skills"), run from Setup
+  imu_check:        {id: 64, expect: 1, ranges: {noise_dps: [0, 0.5], accel_g: [0.9, 1.1]}, title: IMU check, needs: [disarmed], timeout_s: 10,
+                     description: "Hold still 1 s: reports pitch, roll and gyro bias; PASS when the gyro is still (bias < 1 deg/s, noise < 0.5 deg/s) and |a| is 1 g"}
+  servo_scan:       {id: 65, expect: 6, ranges: {volt: [6.5, 8.5], temp: [0, 60]}, title: Servo bus scan, needs: [disarmed], timeout_s: 10,
+                     description: "Pings servo ids 1-6 on the STS bus (1-2 hips, 3-6 steering), one LOG line per servo; PASS when all 6 answer within limits"}
+  wheel_test:       {id: 66, expect: 6, arg: 40, title: Wheel direction test, needs: [disarmed, lifted], timeout_s: 20,
+                     description: "Spins each of the 6 wheels forward then back for 0.4 s at arg % duty, one LOG line per wheel"}
+  steer_check:      {id: 67, expect: 4, arg: 40, ranges: {max_err_deg: [0, 3]}, title: Steering check, needs: [disarmed], timeout_s: 15,
+                     description: "Sweeps the 4 corners to +arg, -arg and 0 deg; PASS when every corner reaches its target within 3 deg"}
+  suspension_check: {id: 68, expect: 4, ranges: {swing_deg: [0, 40]}, title: Suspension check, needs: [disarmed], timeout_s: 30,
+                     description: "Sim: drives over the 80 mm step lane and reports how far each rocker and bogie swung. Hardware: swing each bogie by hand to its stops"}
+
+moves:                          # expressive moves ("emotes"): SKILL ids 32-41, played while armed and parked; the Live page shows them
+                                # as buttons and an LLM brain picks them by name, pairing each with the phone face emote in `face`
+  hello:       {id: 32, title: Hello,     face: happy,     duration_s: 4.4, description: "Lifts the front-left wheel off the ground and waves it (steering) three times: a greeting"}
+  nod_yes:     {id: 33, title: "Yes",     face: happy,     duration_s: 2.4, description: "Nods the body three times with the hips: agreeing, saying yes"}
+  shake_no:    {id: 34, title: "No",      face: focused,   duration_s: 3.0, description: "Twists left-right on the spot, three times: disagreeing, saying no"}
+  bow:         {id: 35, title: Bow,       face: love,      duration_s: 3.0, description: "Dips the nose low and holds: thanks, respect"}
+  sway:        {id: 36, title: Sway,      face: happy,     duration_s: 4.0, description: "Rolls the body slowly side to side on the rockers: a relaxed dance"}
+  shimmy:      {id: 37, title: Shimmy,    face: love,      duration_s: 2.6, description: "Fast little roll wiggle with the wheels toeing in and out: playful, proud"}
+  look_around: {id: 38, title: Look,      face: curious,   duration_s: 5.0, description: "Lifts the nose, turns left, then right, then back: searching, curious"}
+  spin:        {id: 39, title: Spin,      face: dizzy,     duration_s: 5.7, arg: "angle deg, + left (default 360)", description: "Turns on the spot (arg = angle, default 360): a twirl, a show-off"}
+  sleepy:      {id: 40, title: Sleepy,    face: sleepy,    duration_s: 5.0, description: "Droops the nose slowly, breathes, then wakes up: tired, bored"}
+  excited:     {id: 41, title: Excited,   face: happy,     duration_s: 3.0, description: "Quick bobs with the wheels wiggling: excited, can't wait"}
+
+firmware:
+  status: planned               # robots/rover6/firmware: not written yet (sim only); reuse rover (TB6612) + crab (STS3215 bus)
+  boards:
+    # 6 wheel channels (TB6612 x3) + one STS3215 half-duplex bus (ids 1-2 hips, 3-6 steering: LF, LR, RF, RR)
+    esp32s3: {pio_env: rover6_esp32s3, i2c_sda: 8, i2c_scl: 9,
+              w_lf: [4, 5], w_lm: [6, 7], w_lr: [15, 16], w_rf: [38, 39], w_rm: [40, 41], w_rr: [42, 2],
+              stby: 10, servo_uart_tx: 17, servo_uart_rx: 18, servo_baud: 1000000, vbat_adc: 1, led: 48}
+  servo_ids: "1 left hip, 2 right hip, 3 left front steer, 4 left rear steer, 5 right front steer, 6 right rear steer"
+
+sim:                            # robot package files (paths relative to robots/rover6/)
+  file: sim/rover6_sim.py
+  class: Rover6Sim
+  mjcf: mjcf/scene.xml
+
+workspace:
+  accent_glyph: rover
+  face: {orientation: landscape}          # landscape phone head on the mast; Live page -> Face tab
+  live:
+    instrument: ui/instrument.js          # side view (rockers, bogies, wheels) + top view (steering)
+    controls: [drive, terrain, moves]
+  setup:                                  # action: firmware.<x> | mode.<mode> | skill.<name> (top-level skills:); check: STUDIO_API.md "Setup"
+    - {id: print,  title: "Print body, rockers, bogies, corner brackets and wheels", doc: docs/ASSEMBLY.md}
+    - {id: ids,    title: Set servo IDs 1-6 on the bus,          doc: docs/WIRING.md}
+    - {id: motors, title: Bolt the 6 TT motors to the brackets, fit the wheels, doc: docs/ASSEMBLY.md}
+    - {id: wire,   title: Wire 3x TB6612 and the servo bus,      doc: docs/WIRING.md}
+    - {id: flash,  title: Flash firmware,                        action: firmware.upload, check: "link == 'real' and state != 'boot'"}
+    - {id: batt,   title: Charge the 2S pack (above 7.0 V),      doc: docs/BRINGUP.md, check: "vbat_mv > 7000 and 'low_batt' not in faults"}
+    - {id: scan,   title: Scan the servo bus (all 6 answer),     action: skill.servo_scan, check: servo_scan.pass, doc: docs/BRINGUP.md}
+    - {id: imu,    title: Calibrate the IMU (rover still),       action: mode.calibrate_imu, doc: docs/BRINGUP.md}
+    - {id: imuchk, title: Check the IMU reads level and still,   action: skill.imu_check, check: imu_check.pass}
+    - {id: steer,  title: Check the 4 steering corners,          action: skill.steer_check, check: steer_check.pass, doc: docs/BRINGUP.md}
+    - {id: wheels, title: Check each wheel direction (lifted),   action: skill.wheel_test, doc: docs/BRINGUP.md}
+    - {id: susp,   title: Check rockers and bogies swing freely, action: skill.suspension_check, doc: docs/BRINGUP.md}
+    - {id: phone,  title: Mount the iPhone in the mast head and pair, doc: docs/BRINGUP.md}
+  firmware: {project: firmware, envs: [rover6_esp32s3], default_env: rover6_esp32s3, monitor_baud: 115200}
+  training: {module: training/jobs.py}
+  tune:
+    groups:
+      - {title: Driving,    params: [max_speed_mm_s, max_turn_mrad_s, max_accel_mm_s2, steer_speed_dps]}
+      - {title: Suspension, params: [level_gain, hip_trim_deg]}
+      - {title: Safety,     params: [cmd_timeout_ms, fall_angle_deg]}
+    charts:
+      - {title: Side speeds, unit: mm/s,  series: [v_left, v_right, cmd_v]}
+      - {title: Turn rate,   unit: deg/s, series: [yaw_rate_dps]}
+      - {title: Attitude,    unit: deg,   series: [pitch_deg, roll]}
+      - {title: Battery,     unit: mV,    series: [vbat_mv]}
+  missions: {skills: [go_to, check_place, follow, patrol, explore]}
+  sim: {scenarios: [default], terrains: [flat, rough, rocks, step, ramp]}

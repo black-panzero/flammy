@@ -7,8 +7,8 @@ The mechanical source of truth is the parametric FreeCAD script
 `physical` / `mass_properties` sections of `robots/flamy/robot.yaml`. Electrical wiring is covered in
 `WIRING.md` (this folder).
 
-This robot is **Flamy 2**, the stepper Flamy. The phone head (detachable phone holder — the rover's cradle with a snap-in top cap — on a bayonet, portrait /
-landscape, pan and tilt) is described in `HEAD_AND_DRIVES.md`. **Flamy 1**, the TT DC gear-motor Flamy, is its own robot:
+This robot is **Flamy 2**, the stepper Flamy. The phone head (detachable phone holder — the rover's cradle with a snap-in top cap — on a bayonet, landscape by
+default or portrait, pan and tilt) is described in `HEAD_AND_DRIVES.md`. **Flamy 1**, the TT DC gear-motor Flamy, is its own robot:
 `robots/flamy_dc` (`docs/ASSEMBLY.md` there).
 
 Frame used everywhere: origin at the **axle centre**, x forward (screen side), y left, z up.
@@ -26,14 +26,14 @@ Frame used everywhere: origin at the **axle centre**, x forward (screen side), y
 | 104 mm | battery deck: 3S 18650 pack (strap), LM2596 buck (right), rocker kill switch (left, between the standoffs, faces left) | the pack is mid-high, which raises the CoM and slows the fall |
 | 142 mm | top deck: neck base on four slotted M3 screws (±6 mm fore-aft), 6 V servo regulator on the left strip | the slots trim the CoM over the axle |
 | 145–258 mm | neck: MG90S pan servo through the deck, turntable, mast + fork with the MG90S tilt servo | pan ±90°, tilt −30° … +60° |
-| 191–343 mm | detachable holder (cradle + snap-in top cap) + iPhone 13 (portrait or landscape, screen forward) on the bayonet puck of the tilt block | the tilt axis passes 30 mm behind the head's CoM, so the tilt servo holds it at 41 % of stall (4.8 V) |
+| 230–315 mm | detachable holder (cradle + snap-in top cap) + iPhone 13 **in its cover** (landscape by default, or portrait; screen forward) on the bayonet puck of the tilt block | the tilt axis passes 26 mm from the CoM of what tilts, so the tilt servo holds it at 42 % of stall (4.8 V) |
 | −13 … 27 mm, behind the motors | **rear kickstand**: DS3218MG servo (axis along y at x −33, z +20) in a PETG bracket; PETG leg stowed flat against the back of the stack, TPU foot pad behind the top deck | catches backward falls, holds the body leaning back at `stand_rest_deg`, pushes it back up |
 | +54 … +66 mm, 72 mm ahead of the chassis | **front bumper**: PETG struts on the motor plates, TPU nose bar at x 110, z 60 | a slow forward topple stops on nose + tires at 47°, phone 145 mm off the floor (the old nose at x 90, z 40 let the heavier head roll over it) |
 
-CAD result: **1583 g** total with an iPhone 13, body CoM **87 mm** above the axle and 0.2 mm ahead of it
-with the neck at −7 mm and the leg stowed, pitch inertia about the axle 0.0285 kg·m² (body + stowed
-leg), equivalent pendulum length 220 mm. The battery sits 5 mm behind centre (`bat_x`) to balance the
-phone, which now rides 19 mm ahead of the axle.
+CAD result: **1603 g** total with an iPhone 13 in a 33 g cover, body CoM **92 mm** above the axle and
+0.3 mm ahead of it with the neck at −7 mm and the leg stowed, pitch inertia about the axle 0.0309 kg·m²
+(body + stowed leg), equivalent pendulum length 225 mm. The battery sits 9 mm behind centre (`bat_x`) to
+balance the phone, which rides 20 mm ahead of the axle.
 
 ![on the stand](../cad/renders/flamy_stand_side.png)
 ![resting low](../cad/renders/flamy_stand_resting.png)
@@ -80,6 +80,7 @@ layers, 20 % gyroid**. The mass model assumes exactly these settings. Accent par
 | MG90S micro servo + head screws | 2 | 13.4 | see `HEAD_AND_DRIVES.md` |
 | wiring (motor leads, 18 AWG power, I²C, divider 30 k / 10 k) | — | 25 | |
 | iPhone 13 | 1 | 174 | 146.7 × 71.5 × 7.65 mm |
+| phone cover (yours; default slim TPU / hybrid) | 1 | 33 | 150.6 × 75.4 × 10.7 mm outside; the holder's chamber is 151.2 × 76.0 × 11.1 mm (`HEAD_AND_DRIVES.md`) |
 | **DS3218MG** metal-gear servo, 20 kg·cm @ 6 V, 0.15 s/60°, 180° (PWM 500–2500 µs) | 1 | 60 | kickstand; comes with the 25T aluminium disc horn (4 g) |
 | 6.0 V ≥ 4 A step-down (XL4015 module or Pololu D24V50F6) | 1 | 12.5 | supply for the stand servo and both neck servos, on the top-deck left strip; set 6.0 V before connecting |
 | M3 × 12 shoulder screw + 3 mm brass bushing | 1 | 2.1 | idler pivot of the leg (coaxial with the servo spline) |

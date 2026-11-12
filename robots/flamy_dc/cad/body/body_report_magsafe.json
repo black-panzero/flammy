@@ -295,7 +295,7 @@
    "name": "neck_mast",
    "mass_g": 19.4,
    "material": "bought",
-   "note": "from build_flamy.py (unchanged)"
+   "note": "from build_flamy.py, plus two pilot holes in its foot for the turret screws"
   },
   {
    "name": "tilt_servo",

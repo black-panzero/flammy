@@ -74,9 +74,9 @@
   <!-- rear kickstand leg -->
   <link name="stand">
     <inertial>
-      <origin rpy="0 0 0" xyz="-0.0160995 0.0026694 0.0629069"/>
-      <mass value="0.0305228"/>
-      <inertia ixx="9.59392e-05" ixy="-1.31175e-06" ixz="1.71934e-05" iyy="8.26207e-05" iyz="5.1255e-06" izz="2.17646e-05"/>
+      <origin rpy="0 0 0" xyz="-0.0159812 0.00276397 0.0579827"/>
+      <mass value="0.0294781"/>
+      <inertia ixx="8.21114e-05" ixy="-1.3021e-06" ixz="1.56376e-05" iyy="6.95696e-05" iyz="4.72424e-06" izz="2.08887e-05"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -86,7 +86,7 @@
       <material name="ember"/>
     </visual>
     <collision name="foot">
-      <origin rpy="1.5707963267948966 0 0" xyz="-0.029 0 0.127"/>
+      <origin rpy="1.5707963267948966 0 0" xyz="-0.029 0 0.117"/>
       <geometry>
         <cylinder length="0.062" radius="0.006"/>
       </geometry>
@@ -169,9 +169,9 @@
        about -y, + = look up. MG90S servos. 0 / 0 = facing forward, screen vertical. -->
   <link name="neck_pan">
     <inertial>
-      <origin rpy="0 0 0" xyz="-0.0107087 0.00374307 0.0457882"/>
-      <mass value="0.0613795"/>
-      <inertia ixx="0.000124212" ixy="-9.67428e-07" ixz="3.6264e-06" iyy="0.000122045" iyz="-1.01576e-05" izz="2.56851e-05"/>
+      <origin rpy="0 0 0" xyz="-0.0107977 0.00371703 0.0484446"/>
+      <mass value="0.0617948"/>
+      <inertia ixx="0.000136984" ixy="-9.87762e-07" ixz="3.81119e-06" iyy="0.000134818" iyz="-1.06935e-05" izz="2.58405e-05"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -190,9 +190,9 @@
   </joint>
   <link name="neck_tilt">
     <inertial>
-      <origin rpy="0 0 0" xyz="0.0285031 3.90324e-05 0.00755096"/>
-      <mass value="0.251971"/>
-      <inertia ixx="0.00055304" ixy="-5.69472e-08" ixz="-4.81358e-06" iyy="0.000445013" iyz="-9.65672e-07" izz="0.000132198"/>
+      <origin rpy="0 0 0" xyz="0.0242561 -0.00253142 0.00971744"/>
+      <mass value="0.290381"/>
+      <inertia ixx="0.000678836" ixy="-3.63946e-06" ixz="-2.40679e-06" iyy="0.000165446" iyz="-1.67224e-06" izz="0.000534866"/>
     </inertial>
     <visual>
       <origin rpy="0 0 0" xyz="0 0 0"/>
@@ -202,16 +202,16 @@
       <material name="ember"/>
     </visual>
     <collision name="phone_case">
-      <origin rpy="0 0 0" xyz="0.030125 0 0.01"/>
+      <origin rpy="0 0 0" xyz="0.02565 0 0.01"/>
       <geometry>
-        <box size="0.01425 0.0807 0.1515"/>
+        <box size="0.0173 0.1554 0.0846"/>
       </geometry>
     </collision>
   </link>
   <joint name="neck_tilt_joint" type="revolute">
     <parent link="neck_pan"/>
     <child link="neck_tilt"/>
-    <origin rpy="0 0 0" xyz="0 0 0.09"/>
+    <origin rpy="0 0 0" xyz="0 0 0.095"/>
     <axis xyz="0 -1 0"/>
     <limit effort="0.215746" lower="-0.523599" upper="1.0472" velocity="13.09"/>
   </joint>
@@ -220,14 +220,14 @@
   <joint name="phone_joint" type="fixed">
     <parent link="neck_tilt"/>
     <child link="phone_link"/>
-    <origin rpy="0 0 0" xyz="0.030825 0 0.01"/>
+    <origin rpy="0 0 0" xyz="0.026655 0 0.01"/>
   </joint>
   <!-- iPhone 13 rear wide camera (approx. +-3 mm): x of the camera link points out of the lens (-x of phone) -->
   <link name="phone_camera_link"/>
   <joint name="phone_camera_joint" type="fixed">
     <parent link="phone_link"/>
     <child link="phone_camera_link"/>
-    <origin rpy="0 0 3.141592653589793" xyz="-0.005425 0.02655 0.06415"/>
+    <origin rpy="0 0 3.141592653589793" xyz="-0.005425 0.06415 -0.02655"/>
   </joint>
   <link name="phone_camera_optical_frame"/>
   <joint name="phone_camera_optical_joint" type="fixed">
@@ -240,7 +240,7 @@
   <joint name="phone_front_camera_joint" type="fixed">
     <parent link="phone_link"/>
     <child link="phone_front_camera_link"/>
-    <origin rpy="0 0 0" xyz="0.003825 -0.008 0.06785"/>
+    <origin rpy="0 0 0" xyz="0.003825 0.06785 0.008"/>
   </joint>
   <link name="phone_front_camera_optical_frame"/>
   <joint name="phone_front_camera_optical_joint" type="fixed">

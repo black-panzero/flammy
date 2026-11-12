@@ -7,8 +7,8 @@ The firmware mirrors `robots/rover/sim/rover_sim.py`.
 
 ## Drive: 8 channels on 4x TB6612FNG
 
-Each of the 8 wheel-pair beams is one channel: the 2 N20s of a pair run in parallel (about 1.6 A
-stall at 8 V per channel; a TB6612 channel is 1.2 A continuous / 3.2 A peak). Channel names are
+Each of the 8 wheel-pair beams is one channel: one TT motor (1:120) drives both tyres of a pair (about 1.5 A
+stall at 6 V per channel; a TB6612 channel is 1.2 A continuous / 3.2 A peak). Channel names are
 side (l/r) + bogie (front/rear) + pair (front/rear).
 
 | driver | channel | pair | ESP32-S3 IN1 / IN2 |

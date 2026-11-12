@@ -295,7 +295,7 @@
    "name": "neck_mast",
    "mass_g": 19.4,
    "material": "bought",
-   "note": "from build_flamy.py (unchanged)"
+   "note": "from build_flamy.py, plus two pilot holes in its foot for the turret screws"
   },
   {
    "name": "tilt_servo",
@@ -548,6 +548,18 @@
    ],
    "unsupported_slope_mm2": 0.0,
    "bridged_ceiling_mm2": 82.2
+  },
+  {
+   "file": "print/neck_mast.stl",
+   "material": "bought",
+   "mass_g": 19.4,
+   "bed_mm": [
+    41.5,
+    36.0,
+    104.0
+   ],
+   "unsupported_slope_mm2": 83.0,
+   "bridged_ceiling_mm2": 471.9
   },
   {
    "file": "print/neck_turret.stl",

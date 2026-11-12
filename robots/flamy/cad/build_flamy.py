@@ -7,7 +7,9 @@ Run headless (no window):
 Environment (all optional):
     FLAMY_DRIVE   = stepper | tt
     FLAMY_PHONE   = "height,width,thickness,mass"  mm / g   (default iPhone 13: 146.7,71.5,7.65,174)
-    FLAMY_ORIENT  = portrait | landscape           (case turned 90 deg on its bayonet mount)
+    FLAMY_COVER   = "height,width,thickness,mass"  the cover's OUTSIDE size with the phone in it (default a slim
+                    cover, 150.6,75.4,10.7,33) | none.  The holder's chamber is built around the cover.
+    FLAMY_ORIENT  = landscape (default) | portrait (case turned 90 deg on its bayonet mount)
     FLAMY_PAN, FLAMY_TILT = neck pose in degrees   (+pan = look left, +tilt = look up)
     FLAMY_NECK_X  = fore-aft position of the neck on the top deck, mm (slots, +-6)
     FLAMY_LABEL   = name of a preview build
@@ -63,7 +65,17 @@ TT = DRIVE == "tt"
 TAG = "_tt" if TT else ""
 PHONE_DEFAULT = (146.7, 71.5, 7.65, 174.0)                  # iPhone 13: height, width, thickness (mm), mass (g)
 PHONE = tuple(float(v) for v in os.environ["FLAMY_PHONE"].split(",")) if os.environ.get("FLAMY_PHONE") else PHONE_DEFAULT
-ORIENT = os.environ.get("FLAMY_ORIENT", "portrait").strip().lower()
+# The phone goes into the holder WITH its cover on (the cover is the shock absorber): the chamber is sized to the
+# cover's outside.  Default = a slim TPU / hybrid cover (Spigen Ultra Hybrid for iPhone 13: 150.6 x 75.4 x 10.7 mm,
+# ~33 g).  FLAMY_COVER = "height,width,thickness,mass" for another cover (a rugged two-layer one such as the OtterBox
+# Commuter is 153.2 x 79.2 x 13.8 mm, 45 g), or "none" for the bare phone.
+COVER_DEFAULT = (150.6, 75.4, 10.7, 33.0)
+_cov = os.environ.get("FLAMY_COVER", "").strip().lower()
+COVER = None if _cov == "none" else (tuple(float(v) for v in _cov.split(",")) if _cov else COVER_DEFAULT)
+if COVER and (COVER[0] < PHONE[0] + 1.0 or COVER[1] < PHONE[1] + 1.0 or COVER[2] < PHONE[2] + 1.0):
+    raise SystemExit("FLAMY_COVER %s is not bigger than the phone %s: give the cover's OUTSIDE height,width,thickness" % (COVER, PHONE[:3]))
+ORIENT_DEFAULT = "landscape"                                # landscape face: wide eyes for the expressions
+ORIENT = os.environ.get("FLAMY_ORIENT", ORIENT_DEFAULT).strip().lower()
 if ORIENT not in ("portrait", "landscape"):
     raise SystemExit("FLAMY_ORIENT must be 'portrait' or 'landscape'")
 LANDSCAPE = ORIENT == "landscape"
@@ -71,7 +83,7 @@ PAN = float(os.environ.get("FLAMY_PAN", 0.0))
 TILT = float(os.environ.get("FLAMY_TILT", 0.0))
 NECK_X_DEFAULT = dict(stepper=-7.0, tt=-10.0)[DRIVE]         # puts the CoM over the axle (see the printout)
 NECK_X = float(os.environ.get("FLAMY_NECK_X", NECK_X_DEFAULT))
-PREVIEW = PHONE != PHONE_DEFAULT or LANDSCAPE or PAN != 0.0 or TILT != 0.0 or NECK_X != NECK_X_DEFAULT
+PREVIEW = PHONE != PHONE_DEFAULT or COVER != COVER_DEFAULT or ORIENT != ORIENT_DEFAULT or PAN != 0.0 or TILT != 0.0 or NECK_X != NECK_X_DEFAULT
 LABEL = os.environ.get("FLAMY_LABEL") or ("%s_pan%+.0f_tilt%+.0f" % (ORIENT, PAN, TILT))
 
 # --------------------------------------------------------------------------- parameters
@@ -91,11 +103,15 @@ P = dict(
     motor=42.3, motor_len=40.0, motor_mass=280.0,
     phone_h=PHONE[0], phone_w=PHONE[1], phone_t=PHONE[2], phone_mass=PHONE[3],
     phone_orient=ORIENT,
+    cover_h=COVER[0] if COVER else None, cover_w=COVER[1] if COVER else None, cover_t=COVER[2] if COVER else None,
+    cover_mass=COVER[3] if COVER else 0.0,
+    cover_back_share=0.6,                # share of the cover's extra thickness that is behind the phone (rest = front rim)
+    chamber_clear=0.3, chamber_clear_front=0.35,             # chamber bigger than the cover: per side / in depth (snug: the cover takes the knocks)
     pla_density=1.24e-3, tpu_density=1.21e-3,                # g/mm^3
     infill=0.20, shell=0.8,                                  # mm walls/top/bottom
     rotor_inertia=68e-7,                                     # kg m^2, NEMA17 40 mm rotor
     petg_density=1.27e-3,                                    # g/mm^3 (stand leg, brackets, head)
-    bat_x=-5.0,                                              # battery pack fore-aft (trims the CoM over the axle with the neck at neck_x)
+    bat_x=-9.0,                                              # battery pack fore-aft (trims the CoM over the axle with the neck at neck_x)
     # --- rear kickstand (servo-driven folding leg).  Pivot = servo output axis (y), behind the motors.
     stand_px=-33.0, stand_pz=20.0,                           # pivot (servo shaft) in the body frame
     stand_crank_x=-42.0, stand_crank_z=44.0,                 # arm crank point when stowed (clears the decks)
@@ -118,11 +134,11 @@ P = dict(
     latch_len=68.0, latch_t=1.6, latch_gap=1.6,              # buckle prongs: length below the cap, thickness, flex room
     latch_win=10.0, latch_win_z=-66.0,                       # press-pad window in each rail, below the side buttons (height, from the cap seam)
     case_z=10.0,                                             # bayonet (roll) axis above the tilt axis: the holder bottom clears the stowed stand foot
-    case_back_x=23.0,                                        # tilt axis -> holder back face (clears the mast at full tilt-down)
+    case_back_x=17.0,                                        # tilt axis -> holder back face (clears the mast at full tilt-down); short: the phone + cover are heavier and thicker than the bare phone
     mount_r=17.6, mount_core_r=11.8, mount_neck_r=10.0,      # bayonet puck: lug radius, core, neck through the socket lip
     socket_r=18.2, socket_lip_r=12.2, socket_depth=2.5, socket_lip_t=1.0,
     roll_face_r=13.0,                                        # tilt axis -> roll detent face (everything on the fork stays inside this radius)
-    mast_h=90.0,                                             # turntable top -> tilt axis (clears a 166 mm phone in portrait)
+    mast_h=95.0,                                             # turntable top -> tilt axis: the holder (phone + cover) clears the stowed stand foot at pan +-90, tilt -30
     mast_front=-22.0, mast_depth=8.0,                        # mast front face (behind the tilt axis) and its depth
     neck_x=NECK_X, neck_x0=-1.0, rail_travel=6.0,            # neck position on the top deck; slots allow neck_x0 +- rail_travel
     pan_limit_deg=90.0, tilt_up_deg=60.0, tilt_down_deg=30.0,
@@ -150,7 +166,7 @@ if TT:
         deck1_z=-14.0, deck2_z=59.0, deck3_z=None, deck4_z=92.0,   # 70 mm and 30 mm standoffs; battery on the bottom deck
         stand_pz=40.0, stand_crank_x=-43.0, stand_crank_z=54.0,
         bat_x=0.0,
-        stand_foot_x=-62.0, stand_foot_z=167.0,              # 130 mm leg, stowed leaning back so the panning phone and the mast pass in front of the foot
+        stand_foot_x=-62.0, stand_foot_z=157.0,              # 120 mm leg, stowed leaning back and below the holder's sweep (landscape, pan +-90, tilt -30)
         neck_x0=-5.0,
     )
     P["track"] = 2.0 * (P["plate_y"] + 1.5 + P["wheel_w"] / 2.0)   # tyre side wall 1.5 mm off the plate
@@ -531,13 +547,19 @@ add("power_switch", "base_link", rock, C["ember"], mass=4.0, material="PA", expl
 # Local frames.  H: origin where the tilt axis (y) meets the roll axis (x); x forward, z up; the case and the
 # phone are built in H in portrait.  PN: origin on the pan axis at the top of the turntable; H sits MAST_H
 # above it.  Body: the pan axis stands at (NECK_X, 0) on the top deck.
-ph, pw, pt = P["phone_h"], P["phone_w"], P["phone_t"]
+PH0, PW0, PT0 = P["phone_h"], P["phone_w"], P["phone_t"]          # the bare phone
+# what sits in the chamber: the phone in its cover (or the bare phone with FLAMY_COVER=none).  From here on ph / pw /
+# pt are that outside size; the holder is built around it.  The phone is centred in the cover; CB = cover back wall.
+ph, pw, pt = (P["cover_h"], P["cover_w"], P["cover_t"]) if COVER else (PH0, PW0, PT0)
+CB = (pt - PT0) * P["cover_back_share"] if COVER else 0.0
 R_CL = P["roll_face_r"]                           # tilt block front face (everything on the fork stays inside this radius)
 XCO = P["case_back_x"]                            # case back face
 XB = XCO + P["holder_back"]                       # phone back plane
 XF = XB + pt + P["holder_lip"]                    # front (lip) face
 YC = 0.0                                          # the holder centres the phone on the roll axis
-RP = min(10.5, pw / 6.5)                          # phone corner radius (y-z)
+RP0 = min(10.5, PW0 / 6.5)                        # phone corner radius (y-z)
+RP = RP0 + (pw - PW0) / 2.0                       # corner radius of what sits in the chamber
+XPB = XB + CB                                     # the phone's own back plane
 CW, CE = P["holder_rail"], P["holder_end"]
 CY = pw / 2.0 + CW                                # holder half width
 CZT, CZB = ph / 2.0 + CE, -(ph / 2.0 + CE)        # holder top / bottom
@@ -702,9 +724,13 @@ def _edges_at_x(shape, x, tol=1e-4):
     return [e for e in shape.Edges if abs(e.BoundBox.XMin - x) < tol and abs(e.BoundBox.XMax - x) < tol]
 
 
-def _phone_solid(x0, x1, grow=0.0):
-    b = rbox(x0, x1, YC - pw / 2 - grow, YC + pw / 2 + grow, -ph / 2 - grow, ph / 2 + grow, RP + grow, "x")
-    return soften(b, min(1.2, pt / 5.0))
+def _slab(x0, x1, w, h, r, grow=0.0):
+    b = rbox(x0, x1, YC - w / 2 - grow, YC + w / 2 + grow, -h / 2 - grow, h / 2 + grow, r + grow, "x")
+    return soften(b, min(1.2, (x1 - x0) / 5.0))
+
+
+def _phone_solid(x0, x1, grow=0.0):                   # what sits in the chamber (phone + cover)
+    return _slab(x0, x1, pw, ph, RP, grow)
 
 
 def _prism_yz(pts, x0, x1):                           # polygon in the yz plane extruded along x
@@ -720,22 +746,29 @@ for x_, r_ in ((XCO, 1.6), (XF, 1.0)):
         print("holder edge round %.1f at x %.1f failed: %s" % (r_, x_, e_))
 li = P["holder_lip_in"]
 win = rbox(XB + pt - 0.6, XF + 1.0, YC - pw / 2 + li, YC + pw / 2 - li, -ph / 2 + li, ph / 2 - li, max(RP - li, 2.0), "x")
-bump_c = (ph / 2 - 16.0, YC + pw / 2 - 16.0)       # rear camera module centre (z, y), from the back: top-left
-cam_win = rbox(XCO - 1.0, XB + 0.3, -pw / 2 + 4.5, bump_c[1] + 15.5, P["holder_back_top"], bump_c[0] + 15.5, 6.0, "x")   # clears the camera bump
-xm = XB + pt / 2.0                                 # side-button line (mid thickness)
+bump_c = (PH0 / 2 - 16.0, YC + PW0 / 2 - 16.0)     # rear camera module centre (z, y), from the back: top-left
+CR_ = 2.0 if COVER else 0.0                        # the cover's raised ring around the camera module
+cam_win = rbox(XCO - 1.0, XB + 0.3, -pw / 2 + 4.5, min(bump_c[1] + 15.5 + CR_, pw / 2 - 0.4), P["holder_back_top"],
+               min(bump_c[0] + 15.5 + CR_, ph / 2 - 0.4), 6.0, "x")   # clears the camera bump (and the cover's ring)
+xm = XPB + PT0 / 2.0                               # side-button line (mid thickness of the phone)
 def side_slot(y_side, zc, length, depth=3.4):      # rounded slot through the rail
     y0, y1 = (pw / 2 - 0.6, CY + 1.0) if y_side > 0 else (-CY - 1.0, -pw / 2 + 0.6)
     return rbox(xm - depth / 2, xm + depth / 2, y0, y1, zc - length / 2, zc + length / 2, depth / 2 - 0.01, "y")
-buttons = [side_slot(1, ph / 2 - 27.0, 8.0), side_slot(1, ph / 2 - 41.0, 13.0), side_slot(1, ph / 2 - 56.0, 13.0),   # mute, vol + / -
-           side_slot(-1, ph / 2 - 46.0, 19.0)]                                                                  # side button
-port = rbox(xm - 2.9, xm + 2.9, -6.5, 6.5, CZB - 1.0, -ph / 2 + 1.0, 2.89, "z")                             # Lightning
+BG_ = 2.0 if COVER else 0.0                        # the cover's button covers are longer than the buttons
+buttons = [side_slot(1, PH0 / 2 - 27.0, 8.0 + BG_, 3.4 + BG_ / 2), side_slot(1, PH0 / 2 - 41.0, 13.0 + BG_, 3.4 + BG_ / 2),
+           side_slot(1, PH0 / 2 - 56.0, 13.0 + BG_, 3.4 + BG_ / 2),                                              # mute, vol + / -
+           side_slot(-1, PH0 / 2 - 46.0, 19.0 + BG_, 3.4 + BG_ / 2)]                                             # side button
+PW_ = 3.6 if COVER else 2.9                        # Lightning: with a cover the plug's body has to pass the holder too
+port = rbox(xm - PW_, xm + PW_, -PW_ - 3.6, PW_ + 3.6, CZB - 1.0, -ph / 2 + 1.0, PW_ - 0.01, "z")
 grille = [cyl(0.9, CE + 2.0, (xm, sy * (14.0 + 2.6 * k), CZB - 1.0), (0, 0, 1)) for sy in (-1, 1) for k in range(4)]
 SR_, SL_, SD_ = P["socket_r"], P["socket_lip_r"], P["socket_depth"]
 socket = fuse([cyl(SL_, SD_ + 0.2, (XCO - 0.2, 0, 0), (1, 0, 0)), cyl(SR_, SD_ - P["socket_lip_t"], (XL0, 0, 0), (1, 0, 0))] +
               [rot_x(box(XCO - 0.2, XL0 + 0.05, -4.6, 4.6, 0.0, SR_), 45.0 + 90.0 * k) for k in range(4)])
 dimples = [Part.makeSphere(1.0, V(XL1 + 0.15, 9.5 * math.sin(math.radians(a_)), 9.5 * math.cos(math.radians(a_))))
            for a_ in (0, 90, 180, 270)]
-frame = cut(env, [_phone_solid(XB - 0.05, XB + pt + 0.35, 0.25), win, cam_win, port, socket] + buttons + grille + dimples)
+frame = cut(env, [_phone_solid(XB - 0.05, XB + pt + P["chamber_clear_front"], P["chamber_clear"]), win, cam_win, port, socket] +
+            buttons + grille + dimples)
+CHAMBER = (round(ph + 2 * P["chamber_clear"], 2), round(pw + 2 * P["chamber_clear"], 2), round(pt + P["chamber_clear_front"] + 0.05, 2))
 
 # buckle latches (one per rail, mirrored): the prong runs down a channel in the rail's back corner (behind the phone,
 # clear of the button openings) to a ~10 x 10 mm press pad that sits in a window in the rail's outer wall, flush.
@@ -799,20 +832,27 @@ hadd("holder_cap", "neck_tilt", cap, CASE_COL, roll=True, material="PETG", print
      note="PETG top cap with two buckle prongs (1.6 mm, print the cap upside down so the prongs stand up, 100 % infill). "
           "Push in until both teeth click; press both side pads to release")
 
-# the phone (portrait in H, screen toward +x)
-phone = _phone_solid(XB, XB + pt)
-screen = rbox(XB + pt - 0.05, XB + pt + 0.15, YC - pw / 2 + 1.6, YC + pw / 2 - 1.6, -ph / 2 + 1.6, ph / 2 - 1.6, 9.0, "x")
-bump = rbox(XB - 1.6, XB, bump_c[1] - 14.5, bump_c[1] + 14.5, bump_c[0] - 14.5, bump_c[0] + 14.5, 5.0, "x")
-lenses = fuse([cyl(5.6, 1.4, (XB - 1.6, bump_c[1] - 6.8 * k, bump_c[0] + 6.8 * k), (-1, 0, 0)) for k in (-1, 1)])
-PHN = "iPhone 13 %gx%gx%g, %g g" % (ph, pw, pt, P["phone_mass"]) if PHONE == PHONE_DEFAULT else "phone %gx%gx%g, %g g" % (ph, pw, pt, P["phone_mass"])
+# the phone (portrait in H, screen toward +x), in its cover
+phone = _slab(XPB, XPB + PT0, PW0, PH0, RP0)
+screen = rbox(XPB + PT0 - 0.05, XPB + PT0 + 0.15, YC - PW0 / 2 + 1.6, YC + PW0 / 2 - 1.6, -PH0 / 2 + 1.6, PH0 / 2 - 1.6, 9.0, "x")
+bump = rbox(XPB - 1.6, XPB, bump_c[1] - 14.5, bump_c[1] + 14.5, bump_c[0] - 14.5, bump_c[0] + 14.5, 5.0, "x")
+lenses = fuse([cyl(5.6, 1.4, (XPB - 1.6, bump_c[1] - 6.8 * k, bump_c[0] + 6.8 * k), (-1, 0, 0)) for k in (-1, 1)])
+PHN = "iPhone 13 %gx%gx%g, %g g" % (PH0, PW0, PT0, P["phone_mass"]) if PHONE == PHONE_DEFAULT else "phone %gx%gx%g, %g g" % (PH0, PW0, PT0, P["phone_mass"])
 hadd("iphone13", "neck_tilt", phone, C["phone"], roll=True, mass=P["phone_mass"] - 6.0, material="phone", explode=(60, 0, 150), note=PHN)
 hadd("iphone13_screen", "neck_tilt", screen, C["screen"], roll=True, mass=4.0, material="glass", explode=(60, 0, 150))
 hadd("iphone13_cam_bump", "neck_tilt", bump.fuse(lenses), "#33363C", roll=True, mass=2.0, material="glass", explode=(60, 0, 150))
+if COVER:   # the user's own cover (not printed): outside = what the chamber holds; open over the screen and the cameras
+    cov = cut(_phone_solid(XB, XB + pt), [_slab(XPB - 0.02, XPB + PT0 + 0.02, PW0, PH0, RP0, 0.02),
+                                          _slab(XPB + PT0 - 0.5, XB + pt + 1.0, PW0 - 2.4, PH0 - 2.4, max(RP0 - 1.2, 2.0)),
+                                          rbox(XB - 1.0, XPB + 0.5, bump_c[1] - 15.5, bump_c[1] + 15.5, bump_c[0] - 15.5, bump_c[0] + 15.5, 6.0, "x")])
+    hadd("phone_cover", "neck_tilt", cov, "#4A4E57", roll=True, mass=P["cover_mass"], material="TPU", explode=(60, 0, 150),
+         note="the phone's own cover, %gx%gx%g mm outside, %g g: stays on in the holder and absorbs the knocks (not a printed part)"
+              % (ph, pw, pt, P["cover_mass"]))
 # Flamy's face on the screen (render only; drawn upright in either orientation)
 if LANDSCAPE:
-    eyes = fuse([rbox(XB + pt + 0.12, XB + pt + 0.32, s * 24 - 7, s * 24 + 7, -YC - 9, -YC + 13, 6.0, "x") for s in (-1, 1)])
+    eyes = fuse([rbox(XPB + PT0 + 0.12, XPB + PT0 + 0.32, s * 24 - 7, s * 24 + 7, -YC - 9, -YC + 13, 6.0, "x") for s in (-1, 1)])
 else:
-    eyes = fuse([rbox(XB + pt + 0.12, XB + pt + 0.32, YC + s * 15 - 6, YC + s * 15 + 6, 14, 34, 5.5, "x") for s in (-1, 1)])
+    eyes = fuse([rbox(XPB + PT0 + 0.12, XPB + PT0 + 0.32, YC + s * 15 - 6, YC + s * 15 + 6, 14, 34, 5.5, "x") for s in (-1, 1)])
 eyes.translate(V(0, 0, ZR))
 hadd("face_eyes", "neck_tilt", eyes, C["eye"], mass=0.0, render_only=True, explode=(60, 0, 150))
 
@@ -853,14 +893,16 @@ for name, sub, roll, shp, col, kw in HEAD:
     add(name, "base_link", place(shp, sub, roll), col, sub=sub, **kw)
 
 # reference points
-PHONE_C = place_pt((XB + pt / 2.0, YC, 0.0), "neck_tilt", True)
-REAR_CAM = place_pt((XB - 1.6, bump_c[1] + 6.8, bump_c[0] + 6.8), "neck_tilt", True)
-FRONT_CAM = place_pt((XB + pt, YC - 8.0, ph / 2 - 5.5), "neck_tilt", True)
+PHONE_C = place_pt((XPB + PT0 / 2.0, YC, 0.0), "neck_tilt", True)
+REAR_CAM = place_pt((XPB - 1.6, bump_c[1] + 6.8, bump_c[0] + 6.8), "neck_tilt", True)
+FRONT_CAM = place_pt((XPB + PT0, YC - 8.0, PH0 / 2 - 5.5), "neck_tilt", True)
 CASE_C = place_pt(((XCO + XF) / 2.0, 0.0, (CZT + CZB) / 2.0), "neck_tilt", True)
 CASE_HALF = [(XF - XCO) / 2.0, CY, (CZT - CZB) / 2.0]   # in the tilt frame (portrait)
+if LANDSCAPE:                                           # turned 90 deg on the bayonet: width and height swap
+    CASE_HALF = [CASE_HALF[0], CASE_HALF[2], CASE_HALF[1]]
 TILT_AXIS = (NECK_X, 0.0, Z_PN + MAST_H)
 P["phone_z"] = Z_PN + MAST_H + ZR                     # axle -> phone centre at the neutral pose
-P["phone_x"] = NECK_X + XB + pt / 2.0
+P["phone_x"] = NECK_X + XPB + PT0 / 2.0
 # geometry checks that the layout relies on
 L_MAX_DOWN = (XCO * math.cos(math.radians(P["tilt_down_deg"])) - (MFX + 2.0)) / math.sin(math.radians(P["tilt_down_deg"]))
 if -(CZB + ZR) > L_MAX_DOWN and not LANDSCAPE:
@@ -1191,7 +1233,11 @@ NECK = dict(
     tilt_moving=dict(mass_kg=tilt_m / 1000.0, com_in_tilt_frame_m=[c / 1000.0 for c in TILT_COM], com_radius_m=tilt_arm / 1000.0,
                      gravity_torque_nm=tilt_tau, share_of_stall_4v8=tilt_tau / (1.8 * KGF_CM), share_of_stall_6v=tilt_tau / (2.2 * KGF_CM)),
     links=NECK_LINKS,
-    case=dict(phone="%gx%gx%g mm" % (ph, pw, pt), outer_mm=[round(XF - XCO, 2), round(2 * CY, 2), round(CZT - CZB, 2)],
+    case=dict(phone="%gx%gx%g mm" % (PH0, PW0, PT0),
+              cover=dict(outside_mm=[ph, pw, pt], mass_g=P["cover_mass"], back_mm=round(CB, 2), front_rim_mm=round(pt - PT0 - CB, 2)) if COVER else None,
+              chamber_mm=dict(height=CHAMBER[0], width=CHAMBER[1], depth=CHAMBER[2], clear_per_side=P["chamber_clear"],
+                              note="inside of the holder: what the phone in its cover drops into"),
+              outer_mm=[round(XF - XCO, 2), round(2 * CY, 2), round(CZT - CZB, 2)],
               type="rover-style cradle (bottom cup, side rails with lips, back plate) + snap-in top cap",
               rail_mm=CW, back_mm=P["holder_back"], lip_mm=P["holder_lip"], orientation=ORIENT,
               lock="2 buckle latches (flexible prong + square tooth through a window in each rail): weight or a pull on the "
@@ -1242,7 +1288,7 @@ mp = dict(
         rest_map_alpha_to_q_deg=stand_map,
         kinematics=stand_table,
         case=dict(centre_m=[c / 1000.0 for c in CASE_C], half_m=[c / 1000.0 for c in CASE_HALF], lip_m=P["holder_lip"] / 1000.0,
-                  note="phone holder envelope (box in the neck_tilt frame, portrait); its lips keep the glass off the floor"),
+                  note="phone holder envelope (box in the neck_tilt frame, %s); its lips" % ORIENT + " keep the glass off the floor"),
         bumper=dict(centre_m=[P["bumper_x"] / 1000.0, 0.0, P["bumper_z"] / 1000.0], radius_m=P["bumper_r"] / 1000.0,
                     width_m=P["bumper_w"] / 1000.0,
                     forward_rest_deg=round(math.degrees(math.atan2(P["bumper_x"], -P["bumper_z"]) - math.acos(

@@ -40,6 +40,8 @@ const P = {
   external: '<path d="M11 3.5h5.5V9M16.5 3.5 9 11"/><path d="M14 11.5v3a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3"/>',
   camera: '<path d="M3 7a2 2 0 0 1 2-2h1.5l1.2-1.5h4.6L13.5 5H15a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="10" cy="10.5" r="3"/>',
   doc: '<path d="M5 3.5h6.5L15 7v9.5H5z"/><path d="M11.5 3.5V7H15M7.5 10.5h5M7.5 13.5h5"/>',
+  download: '<path d="M10 3.5v9M6.25 9l3.75 3.75L13.75 9"/><path d="M3.75 14v2.5h12.5V14"/>',
+  layers: '<path d="m10 3.25 7 3.5-7 3.5-7-3.5z"/><path d="m3 10.25 7 3.5 7-3.5M3 13.5l7 3.5 7-3.5"/>',
   octagon: '<path d="M7 2.75h6L17.25 7v6L13 17.25H7L2.75 13V7z"/><path d="M7.5 10h5"/>',
   arm: '<path d="M10 3v6"/><path d="M6 5.5a6 6 0 1 0 8 0"/>',
   battery: '<rect x="2.5" y="6" width="13" height="8" rx="2"/><path d="M17.5 8.5v3"/>',

@@ -44,9 +44,9 @@ Kickstand and falls (simulator):
 | scenario | result |
 |---|---|
 | get-up from resting on the stand | 4 / 4, balancing 1.4–1.5 s after arming |
-| backward shove up to 4 N × 0.3 s | caught, rests at 46° on tyres + stand foot, phone 67 mm up |
-| harder backward shove (8 N × 0.3 s) | tumbles over the stand onto the holder's back at about 0.5 m/s; lift it by hand |
-| forward shove 3 N × 0.3 s or more | tumbles over the bumper onto the holder, screen side down (the lips land, the glass does not), 0.4–1.6 m/s; lift it by hand |
+| backward shove up to 3 N × 0.3 s | caught, rests at 46° on tyres + stand foot, holder off the floor |
+| backward shove of 4 N × 0.3 s or more | tumbles over the stand onto the holder's back at 0.5–0.9 m/s (like a 1–4 cm drop); lift it by hand |
+| forward shove 3 N × 0.3 s or more | tumbles over the bumper onto the holder, screen side down (the lips land, the glass does not), 0.9–1.2 m/s (like a 4–8 cm drop); lift it by hand |
 
 Limits: two TT motors can hold only about 10° of lean, so anything beyond a 2 N tap tips it, and it does
 not get up from face-down by itself. The simulator has no wheel slip model beyond friction and assumes a

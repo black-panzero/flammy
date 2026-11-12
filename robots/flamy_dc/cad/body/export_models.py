@@ -342,7 +342,26 @@ def export(head):
         y = re.sub(r"physical:.*?\n(?=\S)", phys, y, count=1, flags=re.S)
         y = re.sub(r"mass_properties:.*?\n(?=\S)", massp, y, count=1, flags=re.S)
         open(yp, "w").write(y)
-    out = dict(robot=rid, mass_kg=round(mt, 4), body_mass_kg=round(mb, 4), body_com_m=[round(float(v), 4) for v in cb],
+    # ---------------------------------------------------------------- CAD files for the Studio Hardware page
+    # cad/<id>.step + .FCStd (the whole robot), cad/parts/<part>.stl (print orientation) + .step (robot frame)
+    import shutil
+    cdir = os.path.join(pkg, "cad", "parts")
+    os.makedirs(cdir, exist_ok=True)
+    for old_ in os.listdir(cdir):
+        os.remove(os.path.join(cdir, old_))
+    shutil.copy(os.path.join(HERE, "flamy1_body_%s.step" % head), os.path.join(pkg, "cad", rid + ".step"))
+    shutil.copy(os.path.join(HERE, "Flamy1_Body_%s.FCStd" % head), os.path.join(pkg, "cad", rid + ".FCStd"))
+    lock_rep = json.load(open(os.path.join(HERE, "body_report_lock.json")))
+    plist = [os.path.basename(q["file"])[:-4] for q in lock_rep.get("print", [])]
+    if head != "lock":
+        plist += [os.path.basename(q["file"])[:-4] for q in rep.get("print", [])]
+    n_parts = 0
+    for nm in plist:
+        for src, ext in ((os.path.join(HERE, "print", nm + ".stl"), ".stl"), (os.path.join(HERE, "parts", nm + ".step"), ".step")):
+            if os.path.exists(src):
+                shutil.copy(src, os.path.join(cdir, nm + ext))
+        n_parts += 1
+    out = dict(robot=rid, cad_parts=n_parts, mass_kg=round(mt, 4), body_mass_kg=round(mb, 4), body_com_m=[round(float(v), 4) for v in cb],
                wheel_mass_kg=round(wm, 4), pitch_inertia=round(pitch_I, 5),
                mesh_kb={fn: os.path.getsize(os.path.join(pkg, "meshes", fn + ".stl")) // 1024 for fn in MESH.values()})
     return out

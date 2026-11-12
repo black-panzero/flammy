@@ -5,7 +5,7 @@
 id: flamy_shell_mag
 name: Flamy 3 · MagSafe
 kind: two_wheel_balancer
-version: 0.1.0
+version: 0.2.0
 status: sim                     # designed and simulated; nothing printed yet (docs/BUILD.md "Not verified")
 drive:
   interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot

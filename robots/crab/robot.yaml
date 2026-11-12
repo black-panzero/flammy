@@ -126,6 +126,7 @@ sim:                            # robot package files (paths relative to robots/
 
 workspace:
   accent_glyph: crab
+  face: {orientation: landscape}           # landscape tilt cradle; Live page -> Face tab
   live:
     instrument: ui/instrument.js          # top-down leg diagram
     controls: [drive, strafe, gait, moves]

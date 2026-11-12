@@ -7,9 +7,9 @@ Implements protocol/SIM_INTERFACE.md.  The firmware half mirrors the planned ESP
   TiltFilter     complementary filter for pitch and roll (MPU-6050)
   SkidSteer      v, w -> left/right side speed, turn_slip_gain compensation, max speed clamp,
                  open-loop PWM duty = side speed / no-load speed at the measured battery voltage
-  4 channels     FL, RL, FR, RR (TB6612 x2, 4 N20 in parallel per channel)
+  4 channels     FL, RL, FR, RR (TB6612, the TT motors of one corner in parallel per channel)
 The physics half is MuJoCo (robots/rover/mjcf/scene.xml): 16 velocity actuators that are exactly the
-N20 DC-motor torque-speed line, passive bogies/pair beams, terrains in lanes.
+TT gear motor torque-speed line, passive bogies/pair beams, terrains in lanes.
 
 STATE for the rover (PROTOCOL.md "Multi-robot notes"): pitch = body pitch (+ = nose down / top forward,
 the shared FWP1 sign), pitch_rate, yaw_rate from the gyro, v_left/v_right = side ground speeds (mean
@@ -62,9 +62,9 @@ YAW_KP = 1.5                     # gyro yaw-rate loop (rad/s of extra differenti
 YAW_KI = 3.0
 YAW_I_MAX = 1.0
 FF_GAIN = 0.99                   # open-loop duty gain + static friction feed-forward (bench calibration of
-FF_STATIC_DUTY = 0.020           # the N20 gearbox drag: no encoders, so speed is feed-forward only)
+FF_STATIC_DUTY = 0.020           # the TT gearbox drag: no encoders, so speed is feed-forward only)
 MOTOR_RATED_V = 6.0
-I_STALL_A = 0.75                 # N20 6 V stall current
+I_STALL_A = 0.75                 # per tyre: half of a TT motor's 1.5 A stall current at 6 V
 I_IDLE_A = 0.18                  # ESP32-S3 + IMU + drivers
 
 # setup / maintenance skills (robot.yaml `skills:`, PROTOCOL.md "Setup skills"): SKILL id -> name.
@@ -106,8 +106,8 @@ SIM_DEFAULTS = dict(
     gyro_bias_dps=0.0,
     soc_start=0.92,           # battery state of charge
     r_int_ohm=0.12,           # 2S pack + wiring
-    motor_rpm=100.0,          # N20 no-load speed at 6 V. 100 rpm (not 300): see robots/rover/README.md
-    motor_stall_nm=0.08,      # N20 stall torque at 6 V if geared for 300 rpm; scales with 300/rpm (0.24 at 100)
+    motor_rpm=90.0,           # TT gear motor 1:120 no-load speed at 6 V (one motor per dual set)
+    motor_stall_nm=0.095,     # stall torque at 6 V PER TYRE = half of the set's TT motor (0.19 N m); scales with 90/rpm
 )
 
 
@@ -420,10 +420,10 @@ class RoverSim:
         self.reset()
 
     def _motor_from_cfg(self):
-        """N20 line at 6 V: no-load speed w0 (rad/s), stall torque Ts (N m); kv = Ts/w0."""
+        """TT motor line at 6 V, per tyre (half a motor): no-load speed w0 (rad/s), stall torque Ts (N m); kv = Ts/w0."""
         rpm = self.sim_cfg["motor_rpm"]
         self._w0_nom = rpm * 2 * math.pi / 60.0
-        self._ts_nom = self.sim_cfg["motor_stall_nm"] * 300.0 / rpm
+        self._ts_nom = self.sim_cfg["motor_stall_nm"] * 90.0 / rpm
         self._kv = self._ts_nom / self._w0_nom
 
     def _track_from_model(self):
@@ -665,7 +665,8 @@ class RoverSim:
             self._skill_duty = np.zeros(8)
             yield from self._hold(0.1)
             fwd, back = speeds
-            verdict = "fwd_back" if fwd > 20 and back < -20 else ("rev" if fwd < -20 and back > 20 else "stalled")
+            # 12 mm/s: the sim rover stands on its wheels, so one TT set drags the other seven and one direction is slow
+            verdict = "fwd_back" if fwd > 12 and back < -12 else ("rev" if fwd < -12 and back > 12 else "stalled")
             if verdict != "fwd_back":
                 bad.append(cname)
             self._log(1 if verdict == "fwd_back" else 2,

@@ -15,6 +15,7 @@ Flamy 1 model (../Flamy_TT.FCStd, written by build_flamy.py) and stood on the ne
 
 Outputs (in this folder):
     Flamy1_Body_<head>.FCStd, flamy1_body_<head>.step     the assembly
+    parts/*.step                                           every printed part as a STEP solid (robot frame)
     print/*.stl                                            every printed part, already turned to its print orientation
     body_report_<head>.json                                masses, centre of mass, checks, print table
     ../build/body_<head>[_taildown]/ + .json               scratch part meshes for render_body.py (git-ignored)
@@ -610,7 +611,8 @@ def ref_add(nm, dx=0.0, group="head"):
         s_ = cut(s_, [cyl_z(1.25, TURRET_Z1 - 1, TURRET_Z1 + 9.0, x, y) for x, y in MAST_SCREWS])
     key = "neck_base" if nm == "neck_base001" else nm
     add(key, s_, REF_COL.get(nm, C["neck"]), mass=REF_MASS.get(key, 0.0), explode=(0, 0, 60), group=group,
-        render_only=(nm == "face_eyes"), note="from build_flamy.py (unchanged)",
+        render_only=(nm == "face_eyes"), printed="flat" if nm == "neck_mast" else None,
+        note="from build_flamy.py, plus two pilot holes in its foot for the turret screws" if nm == "neck_mast" else "from build_flamy.py (unchanged)",
         link="neck_tilt" if nm in TILT_PARTS else ("neck_pan" if nm in PAN_PARTS else "base_link"))
 
 
@@ -869,6 +871,8 @@ if TAIL == "up":
             if HEAD == "magsafe" and not nm.startswith("mag"):
                 continue                                         # the body parts are written by the default (lock) build
             export_print(nm, p["shape"], p["printed"], p["material"], p["mass"])
+            os.makedirs(os.path.join(HERE, "parts"), exist_ok=True)       # the same part as a STEP solid, in the robot frame
+            p["shape"].exportStep(os.path.join(HERE, "parts", nm + ".step"))
     if HEAD == "lock":
         # fit gauge: five bores from loose to tight; the number of notches beside a bore = its position in FITS
         FITS = (0.10, 0.05, 0.0, -0.05, -0.10)
