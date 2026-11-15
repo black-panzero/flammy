@@ -461,6 +461,21 @@ void control_task(void*) {
         in.cmd_w_mrad_s = act.cmd_w;
       }
       const control::Output o = g_ctrl.step(g, in, dt);
+      // Self-trim (direct law): standing calmly with no command for 3 s, what the speed regulation has learned
+      // about the balance point moves into pitch_trim_deg (0.5 deg at a time), so the upright point follows the
+      // robot instead of having to be set exactly by hand. RAM only; Save keeps it.
+      {
+        static uint32_t calm_ms = 0;
+        const bool calm = g.direct && state == fwp1::ST_BALANCING && !have_act && fabsf(in.cmd_v_mm_s) < 1.0f &&
+                          fabsf(in.cmd_w_mrad_s) < 1.0f && fabsf(g_ctrl.duty_estimate()) < 0.10f &&
+                          fabsf(pitch - o.target_pitch_deg) < 2.0f;
+        if (!calm) calm_ms = now_ms;
+        else if ((int32_t)(now_ms - calm_ms) > 3000) {
+          calm_ms = now_ms;
+          const float c = g_ctrl.take_speed_trim(g, 0.5f);
+          if (fabsf(c) > 0.05f) g_params.set(params::PITCH_TRIM_DEG, P(params::PITCH_TRIM_DEG) + c);
+        }
+      }
       out_l = o.v_left_mm_s;
       out_r = o.v_right_mm_s;
       a_out = o.a_cmd;

@@ -466,9 +466,9 @@ static void test_direct_rests_at_upright_and_does_not_wind_past_full_duty(void) 
 // half a metre and stays; without it the tilt integral runs it to full throttle (recording 20261115-031108).
 static void test_direct_holds_position_with_a_wrong_upright_point(void) {
   control::Gains g = direct_gains();
-  for (float bias : {1.0f, -2.0f, 3.0f}) {
+  for (float bias : {1.0f, -2.0f, 3.0f, 8.0f}) {   // 8 deg: beyond the old 5 deg limit
     TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 30.0f, bias) < 5.0f);
-    TEST_ASSERT_TRUE(g_pend_travel_m < 0.6f);
+    TEST_ASSERT_TRUE(g_pend_travel_m < (fabsf(bias) > 5.0f ? 1.5f : 0.6f));
     TEST_ASSERT_TRUE(g_pend_speed_m_s < 0.02f);
   }
   g.kp_speed = g.ki_speed = 0.0f;                             // no speed regulation: runs away and falls
@@ -489,6 +489,31 @@ static void test_direct_drive_command_leans_the_target(void) {
   in.cmd_v_mm_s = 100.0f;
   const control::Output o = c.step(g, in, 0.005f);
   TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);  // lean forward to go: 0.015 deg per mm/s
+  {  // the commanded lean still applies when the speed regulation is at its limit
+    control::BalanceController s2;
+    s2.reset();
+    control::Gains g2 = direct_gains();
+    control::Input i2;
+    i2.pitch_deg = 30.0f;                                     // held far forward: duty and the regulation saturate
+    for (int k = 0; k < 4000; ++k) s2.step(g2, i2, 0.005f);
+    const float base = s2.step(g2, i2, 0.005f).target_pitch_deg;
+    i2.cmd_v_mm_s = 200.0f;
+    TEST_ASSERT_FLOAT_WITHIN(0.3f, base + 3.0f, s2.step(g2, i2, 0.005f).target_pitch_deg);
+  }
+  {  // take_speed_trim moves the learned angle into the upright point without changing the target
+    control::BalanceController s3;
+    s3.reset();
+    control::Gains g3 = direct_gains();
+    g3.kp_speed = 0.002f;                                     // held in the hand (open loop): keep it from latching
+    control::Input i3;
+    i3.pitch_deg = 0.6f;                                      // small, so the regulation is not at its limit
+    for (int k = 0; k < 60; ++k) s3.step(g3, i3, 0.005f);
+    const float before = s3.step(g3, i3, 0.005f).target_pitch_deg;
+    const float c = s3.take_speed_trim(g3, 0.5f);
+    TEST_ASSERT_TRUE(fabsf(c) > 1e-4f && fabsf(c) <= 0.5f + 1e-5f);
+    g3.pitch_trim_deg += c;
+    TEST_ASSERT_FLOAT_WITHIN(0.15f, before, s3.step(g3, i3, 0.005f).target_pitch_deg);
+  }
   // the command also drives the wheels directly: at the upright point with no error, a back command gives
   // backward duty at once (and forward a forward one), before any lean builds up
   {

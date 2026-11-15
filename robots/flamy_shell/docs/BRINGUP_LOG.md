@@ -188,6 +188,24 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
   lean per command stays. Unit test added; the pendulum drive test still holds 300 mm/s.
 - Not yet run on the floor with this firmware.
 
+## 2026-11-15 (evening): on Wi-Fi; drive, pushes and cut-offs
+
+- The robot is on `Code_Zer.0` at 192.168.0.102 and Studio links to it over Wi-Fi.
+- Recording 20261115-182034 (131 s balancing, calm: tilt sd 1.7 deg):
+  - it stood at +4.7 deg from the stored upright point with the speed regulation at its 5 deg limit, so a forward
+    command (lean clamped inside that limit) added nothing; back commands did lean it (2.6 deg);
+  - the ESP32 reset by BROWNOUT at 154.7 s while balancing (t_ms restarted, fault `brownout`): the L298N's 5 V
+    output sagged under motor load. This is one of the "motors shut off" events;
+  - the other is by design: beyond `fall_angle_deg` (40) the supervisor cuts the motors.
+- Research: hoverboard-type controllers are the same structure (torque from tilt and tilt rate, a speed state
+  that integrates it, and a rest angle shifted by speed, "pushback"). A motor that saturates cannot balance;
+  the tilt it can recover from is set by motor torque and top speed.
+- Changes (firmware built and tested, NOT flashed: the robot was unreachable when it was ready):
+  - speed regulation limit 5 -> 12 deg; the commanded lean (up to 6 deg) is added outside that limit;
+  - self-trim: standing calmly for 3 s moves what the regulation learned into `pitch_trim_deg`, 0.5 deg at a time;
+  - to set on the robot: `fall_angle_deg` 70, `stand_auto` 0, `getup_enable` 0 (no tail servo on this build).
+- Hardware to do: feed the ESP32 from a 5 V buck converter (or at least a 470-1000 uF capacitor across VIN/GND).
+
 ## Open
 
 - First floor run with the integral law (bal_ki 0.5); then tune.

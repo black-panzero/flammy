@@ -38,7 +38,8 @@ constexpr int SPEED_LOOP_DECIMATION = 4;  // 200 Hz / 4 = 50 Hz
 constexpr float DEG2RAD = 0.017453292519943295f;
 constexpr float YAW_TI_S = 0.1f;          // integral time of the turn-rate loop (integral gain = kp_yaw / YAW_TI_S)
 constexpr float YAW_I_MAX_RAD_S = 3.0f;   // the integral term may add at most this much turn rate
-constexpr float DIRECT_MAX_LEAN_DEG = 5.0f;      // authority of the speed regulation over the target
+constexpr float DIRECT_MAX_LEAN_DEG = 12.0f;     // authority of the speed regulation over the target
+constexpr float DIRECT_CMD_LEAN_MAX_DEG = 6.0f;  // largest lean a drive command asks for
 constexpr float DIRECT_CMD_LEAN_DEG_PER_MM_S = 0.015f;  // target lean per mm/s of drive command
 constexpr float DIRECT_CMD_FF = 1.0f;            // share of the commanded speed added straight to the duty
 constexpr float DIRECT_RATE_TAU_S = 0.025f;      // low-pass of the gyro rate in the D term (about 6 Hz)
@@ -94,6 +95,8 @@ class BalanceController {
   float target_pitch() const { return target_pitch_; }
   float v_wheel() const { return v_wheel_; }
   float yaw_integral() const { return yaw_i_; }
+  float duty_estimate() const { return duty_lp_; }      // direct law: low-passed duty
+  float take_speed_trim(const Gains& g, float max_deg);  // direct law: see controller.cpp
 
  private:
   float v_wheel_ = 0;

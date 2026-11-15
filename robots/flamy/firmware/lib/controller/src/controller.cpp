@@ -39,10 +39,12 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
   }
   // The drive command leans the target with its own gain: kp_speed is kept small for smooth standing, and a
   // command through it alone (1 deg at 120 mm/s) was lost in the motor deadband.
-  target_pitch_ = g.pitch_trim_deg -
-                  clampf(g.kp_speed * duty_lp_ * v_full - DIRECT_CMD_LEAN_DEG_PER_MM_S * in.cmd_v_mm_s +
-                             g.ki_speed * speed_i_,
-                         -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
+  // The commanded lean is added outside the regulation's limit: with the regulation at its limit (upright point
+  // set a few degrees off) a forward command used to add nothing (recording 20261115-182034).
+  target_pitch_ = g.pitch_trim_deg +
+                  clampf(DIRECT_CMD_LEAN_DEG_PER_MM_S * in.cmd_v_mm_s, -DIRECT_CMD_LEAN_MAX_DEG, DIRECT_CMD_LEAN_MAX_DEG) -
+                  clampf(g.kp_speed * duty_lp_ * v_full + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG,
+                         DIRECT_MAX_LEAN_DEG);
   o.target_pitch_deg = target_pitch_;
 
   const float e = in.pitch_deg - target_pitch_;
@@ -94,6 +96,15 @@ float yaw_differential(const Gains& g, float cmd_w_mrad_s, float yaw_rate_dps, f
   const float w_meas = yaw_rate_dps * DEG2RAD;  // rad/s
   const float w = g.k_yaw * w_cmd + g.kp_yaw * ((w_cmd - w_meas) + yaw_i_rad / YAW_TI_S);
   return w * g.track_mm * 0.5f;  // mm/s
+}
+
+// Move up to max_deg of what the speed integral has learned into the upright point (the caller adds the returned
+// angle to pitch_trim_deg). The target does not change; the integral gets its range back.
+float BalanceController::take_speed_trim(const Gains& g, float max_deg) {
+  if (!(g.ki_speed > 0.0f)) return 0.0f;
+  const float c = clampf(-g.ki_speed * speed_i_, -max_deg, max_deg);
+  speed_i_ += c / g.ki_speed;
+  return c;
 }
 
 Output BalanceController::step(const Gains& g, const Input& in, float dt) {
