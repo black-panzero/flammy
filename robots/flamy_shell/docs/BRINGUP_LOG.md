@@ -156,6 +156,22 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
   deadband. The drive command now leans the target with its own gain, 0.015 deg per mm/s (1.8 deg at 120 mm/s).
 - Not yet run on the floor with this firmware.
 
+## 2026-11-15: v0.9.0 committed and pushed; the rocking is the motor dead zone
+
+- Everything committed to main as v0.9.0 and pushed with the tag; the bring-up recordings are in
+  `robots/flamy_shell/recordings/` (compressed).
+- Forward / back: the commands arrive (recording 20261115-050425, cmd_v ramps to +-117 mm/s) but ask for a
+  1.75 deg lean while the robot rocks +-6 deg with +-50 % duty, so nothing is seen. Turning is added straight onto
+  the wheels, which is why it works.
+- The rocking (1.2 s period, 10-15 cm of travel, pitch sd 3.1 deg) is reproduced by the pendulum model once the
+  motors have a real dead zone of 0.25-0.30 duty against the 0.15 the firmware compensated
+  (`training/deadzone_model.py`): sd 2-3 deg, 10-15 cm, about one reversal a second. With the compensation at the
+  real value the model stands within +-1 deg and 3 cm. Slight over-compensation is harmless in the model.
+- Why it was smooth with the front-heavy battery: it was driving forward all the time, so the wheels never
+  crossed the dead zone.
+- Change: `deadband_dc` 0.15 -> 0.28, saved on the robot. No firmware change. Not yet run on the floor.
+- To do: measure the real start-up duty of each motor instead of fitting it.
+
 ## Open
 
 - First floor run with the integral law (bal_ki 0.5); then tune.
