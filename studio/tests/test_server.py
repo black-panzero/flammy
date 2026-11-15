@@ -123,7 +123,7 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
     async def test_hello_and_welcome(self) -> None:
         hello = await self.ui.wait(lambda m: m["type"] == "hello")
         self.assertEqual(hello["robots"][0]["id"], "flamy")
-        self.assertEqual(len(hello["params_schema"]), 37)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37
+        self.assertEqual(len(hello["params_schema"]), 42)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37 + direct balance 38-41 + imu_cal 42
         self.assertEqual(set(hello["params_schema"][0]), {"id", "name", "default", "min", "max"})
         for t in ("link", "sim", "phone", "recording", "places"):
             self.assertTrue(self.ui.of(t), t)

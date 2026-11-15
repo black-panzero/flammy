@@ -52,6 +52,14 @@ RE_UNITY = re.compile(r"^(\d+) Tests (\d+) Failures (\d+) Ignored")
 RE_ERROR = re.compile(r"(\berror:|\*\*\* \[|Error: |\bFAILED\b|:FAIL\b|undefined reference)", re.I)
 
 
+OTA_PASSWORD = "flamy1234"      # the firmware's SOFTAP_PASSWORD (flamy_config.h)
+OTA_HOST_PORT = 3233            # the robot connects back to this TCP port on this computer (allow it in the firewall)
+
+
+def is_ip(s: str) -> bool:
+    return bool(re.match(r"^\d{1,3}(\.\d{1,3}){3}(:\d+)?$", s.strip()))
+
+
 def find_pio(override: Optional[str] = None) -> Optional[str]:
     for cand in (override, os.environ.get("PERCEPTX_PIO")):
         if cand:
@@ -162,14 +170,18 @@ class FirmwareTool:
         if env not in envs:
             raise ValueError(f"unknown env {env!r} (have {', '.join(envs) or 'none'})")
         argv = [pio, "run", "-e", env]
+        extra_env: Dict[str, str] = {}
         if action == "upload":
+            if port and is_ip(str(port)):       # over Wi-Fi: ArduinoOTA in the firmware (link_udp.cpp start_ota)
+                port = str(port).split(":")[0]
+                extra_env = {"PLATFORMIO_UPLOAD_PROTOCOL": "espota", "PLATFORMIO_UPLOAD_FLAGS": f"--auth={OTA_PASSWORD}\n--host_port={OTA_HOST_PORT}"}
             argv += ["-t", "upload"] + (["--upload-port", str(port)] if port else [])
         elif action == "clean":
             argv += ["-t", "clean"]
         elif action != "build":
             raise ValueError(f"unknown firmware action {action!r}")
-        label = " ".join(["pio"] + argv[1:])
-        return {"argv": argv, "env": env, "locked": True, "label": label}
+        label = " ".join(["pio"] + argv[1:]) + (" (over Wi-Fi)" if extra_env else "")
+        return {"argv": argv, "env": env, "locked": True, "label": label, "extra_env": extra_env}
 
     # ------------------------------------------------------------------ history
     def history(self) -> List[Dict[str, Any]]:
@@ -344,6 +356,7 @@ class FirmwareRunner:
         self.monitor = SerialMonitor(self._on_serial, self._on_monitor_closed)
         self.monitor_robot: Optional[str] = None
         self._resume_monitor: Optional[Dict[str, Any]] = None
+        self.on_finish: Optional[Callable[[Dict[str, Any]], None]] = None   # Studio: reconnect after an upload
 
     def tool(self, ws: Workspace) -> FirmwareTool:
         t = self.tools.get(ws.id)
@@ -475,6 +488,7 @@ class FirmwareRunner:
                     "PLATFORMIO_DISABLE_PROGRESSBAR": "true"})
         if cmd["argv"][0] == "bash":
             env["OUT_DIR"] = str(tool.ws.data_dir / "firmware" / "native_tests")
+        env.update(cmd.get("extra_env") or {})
         rc: Optional[int] = None
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -549,6 +563,11 @@ class FirmwareRunner:
         resume, self._resume_monitor = self._resume_monitor, None
         if resume and job["action"] == "upload":
             asyncio.get_running_loop().call_later(0.8, self._reopen, resume)
+        if self.on_finish is not None:
+            try:
+                self.on_finish(job)
+            except Exception:  # never let a hook break the job bookkeeping
+                log.exception("firmware on_finish hook")
 
     def _reopen(self, r: Dict[str, Any]) -> None:
         if self.monitor.open:

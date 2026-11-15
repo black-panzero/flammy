@@ -3,7 +3,7 @@
 // Done toggles are saved per robot by Studio (`setup` message); actions run via `action` (setup_action.js).
 import { h, replace, setText, timeAgo } from '../ui.js';
 import { icon } from '../icons.js';
-import { store } from '../store.js';
+import { bus, store } from '../store.js';
 import { send } from '../ws.js';
 import { renderMarkdown, section } from '../md.js';
 import { patchDescriptor } from '../workspace.js';
@@ -222,37 +222,147 @@ export function setupView(ws) {
   ws.on('link', () => { renderConnect(); soon(); detailKey = ''; });
 
   // ---------------------------------------------------------------- not linked to the physical robot
+  // Two ways in: the USB cable it was flashed over (works right after flashing, no network needed), or Wi-Fi.
+  let method = store.get(`connectVia:${id}`) || 'usb';
+  let ports = [];
+  const portSel = h('select.field.su-port', { 'aria-label': 'USB serial port' });
+  const portRefresh = h('button.btn.btn-icon.btn-quiet', { type: 'button', title: 'Refresh ports', 'aria-label': 'Refresh USB ports', onclick: () => askPorts() }, icon('reset'));
+  const usbBtn = h('button.btn.btn-primary', { onclick: () => connectUsb() }, icon('usb'), 'Connect over USB');
+  const usbRow = h('div.su-connect-row', portSel, portRefresh, usbBtn);
   const addrIn = h('input.field.su-addr', { type: 'text', placeholder: 'Robot IP, e.g. 192.168.1.42', 'aria-label': 'Robot IP address', inputmode: 'decimal', spellcheck: 'false' });
   const connectBtn = h('button.btn.btn-primary', { onclick: () => connectReal(addrIn.value.trim()) }, icon('link'), 'Connect');
   const findBtn = h('button.btn', { onclick: () => connectReal('') }, icon('search'), 'Find on the network');
   addrIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') connectReal(addrIn.value.trim()); });
+  const wifiRow = h('div.su-connect-row', addrIn, connectBtn, findBtn);
+  const viaUsb = h('button', { type: 'button', onclick: () => setMethod('usb') }, 'USB cable');
+  const viaWifi = h('button', { type: 'button', onclick: () => setMethod('wifi') }, 'Wi-Fi');
+  const methodSeg = h('div.seg', { role: 'group', 'aria-label': 'Connect over' }, viaUsb, viaWifi);
   const connectNote = h('p.su-connect-note.faint');
+  const powerText = h('p.faint');
+  function setMethod(m) { method = m; store.set(`connectVia:${id}`, m); renderConnect(); if (m === 'usb') askPorts(); }
+  function askPorts() { send({ type: 'usb_ports' }); }
+  function connectUsb() {
+    const port = portSel.value;
+    if (!port) { setText(connectNote, 'No USB port: plug the board in with a data cable, then refresh.'); return; }
+    send({ type: 'connect', target: 'real', addr: 'usb:' + port });
+    setText(connectNote, `Opening ${port}…`);
+  }
   function connectReal(addr) {
     send({ type: 'connect', target: 'real', ...(addr ? { addr } : {}) });
     setText(connectNote, addr ? `Calling ${addr}…` : 'Looking for the robot on this network…');
   }
+  function renderPorts() {
+    const keep = portSel.value;
+    replace(portSel, ports.length
+      ? ports.map(p => h('option', { value: p.port }, p.port + (p.chip ? ` · ${p.chip}` : '') + (p.likely_esp32 ? ' · ESP32' : '')))
+      : [h('option', { value: '' }, 'No USB port found')]);
+    if (keep && ports.some(p => p.port === keep)) portSel.value = keep;
+    usbBtn.disabled = !ports.length;
+  }
+  bus.on('usb_ports', (m) => { ports = Array.isArray(m.ports) ? m.ports : []; renderPorts(); });
   const connectCard = h('section.su-connect', { 'aria-label': 'Connect the physical robot' },
     h('div.su-connect-copy',
       h('h2', ''),
       h('p', 'Setup is for the physical robot: every check here reads its real sensors and motors, so its answers are the source of truth. The checklist and guides work offline; the buttons wait for the robot.')),
     h('ol.su-connect-steps',
-      h('li', h('span.su-cs-n.num', '1'), h('div', h('strong', 'Flash it'), h('p.faint', 'Upload the firmware over USB.'), h('button.btn.btn-sm', { onclick: () => navigate(id, 'firmware') }, icon('chip'), 'Open Firmware'))),
-      h('li', h('span.su-cs-n.num', '2'), h('div', h('strong', 'Power it on'), h('p.faint', 'Charged pack in, power switch on. It joins the Wi-Fi you flashed.'))),
-      h('li', h('span.su-cs-n.num', '3'), h('div.su-cs-connect', h('strong', 'Connect'), h('div.su-connect-row', addrIn, connectBtn, findBtn), connectNote))),
+      h('li', h('span.su-cs-n.num', '1'), h('div', h('strong', 'Flash it'), h('p.faint', 'Upload the firmware over USB. Studio connects to it by itself when the flash finishes.'), h('button.btn.btn-sm', { onclick: () => navigate(id, 'firmware') }, icon('chip'), 'Open Firmware'))),
+      h('li', h('span.su-cs-n.num', '2'), h('div', h('strong', 'Power it on'), powerText)),
+      h('li', h('span.su-cs-n.num', '3'), h('div.su-cs-connect', h('div.su-cs-head', h('strong', 'Connect'), methodSeg), usbRow, wifiRow, connectNote))),
     h('p.su-connect-sim', 'Want to try the checks first? ', h('button.btn.btn-sm.btn-quiet', { onclick: () => navigate(id, 'train') }, 'Rehearse them in Simulate & Train', icon('chevron')), h('span.faint', ' Rehearsals never tick these steps.')));
+
+  // ---------------------------------------------------------------- linked: the robot's Wi-Fi
+  // Set it up over USB once; Studio then remembers the address and connects over Wi-Fi next time.
+  const wfState = h('p.su-wifi-state');
+  const wfList = h('datalist', { id: `wifi-nets-${id}` });
+  const wfSsid = h('input.field', { type: 'text', placeholder: 'Network name (SSID)', 'aria-label': 'Wi-Fi network name', autocomplete: 'off', spellcheck: 'false', maxlength: '32', list: `wifi-nets-${id}` });
+  let nets = [], scanned = false;
+  // the names must match exactly (case, dots vs underscores): offer the networks this computer sees
+  bus.on('wifi_networks', (m) => {
+    nets = (Array.isArray(m.networks) ? m.networks : []).filter(n => !/^Flamy-[0-9A-F]{4}$/i.test(n.ssid));
+    replace(wfList, nets.map(n => h('option', { value: n.ssid }, `${n.band || ''}${n.ok ? '' : ' (5 GHz only: the ESP32 cannot join)'} · ${n.signal}%`)));
+    if (!wfSsid.value && m.current && !/^Flamy-/i.test(m.current) && document.activeElement !== wfSsid) wfSsid.value = m.current;
+  });
+  const wfScan = h('button.btn.btn-icon.btn-quiet', { type: 'button', title: 'Nearby networks', 'aria-label': 'Refresh nearby networks', onclick: () => send({ type: 'wifi', action: 'scan' }) }, icon('reset'));
+  const wfPass = h('input.field', { type: 'password', placeholder: 'Password', 'aria-label': 'Wi-Fi password', autocomplete: 'new-password', maxlength: '63' });
+  const wfShow = h('button.btn.btn-sm.btn-quiet', { type: 'button', onclick: () => { wfPass.type = wfPass.type === 'password' ? 'text' : 'password'; setText(wfShow, wfPass.type === 'password' ? 'Show' : 'Hide'); } }, 'Show');
+  const wfSave = h('button.btn.btn-primary', { type: 'button', onclick: () => saveWifi() }, icon('wifi'), 'Save to robot');
+  const wfUse = h('button.btn', { type: 'button', onclick: () => { send({ type: 'wifi', action: 'use' }); setText(wfNote, 'Checking that this computer can reach the robot over Wi-Fi…'); } }, icon('link'), 'Switch to Wi-Fi');
+  const wfUsb = h('button.btn', { type: 'button', onclick: () => { setMethod('usb'); askPorts(); send({ type: 'connect', target: 'real', addr: 'usb' }); } }, icon('usb'), 'Use USB instead');
+  const wfForget = h('button.btn.btn-quiet', { type: 'button', onclick: () => { if (confirm('Forget the saved network? The robot opens its own hotspot instead.')) send({ type: 'wifi', action: 'forget' }); } }, 'Forget network');
+  const wfNote = h('p.su-connect-note.faint', { 'aria-live': 'polite' });
+  // reboot over the cable: clears faults the firmware latches until a restart (e.g. the motor watchdog)
+  const wfRestart = h('button.btn.btn-quiet', { type: 'button', title: 'Reboot the ESP32 over the USB cable', onclick: () => { send({ type: 'robot_reset' }); setText(wfNote, 'Restarting the robot…'); } }, icon('reset'), 'Restart robot');
+  [wfSsid, wfPass].forEach(i => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveWifi(); }));
+  function saveWifi() {
+    const ssid = wfSsid.value.trim(), pw = wfPass.value;
+    if (!ssid) { setText(wfNote, 'Type the network name first.'); wfSsid.focus(); return; }
+    if (pw && pw.length < 8) { setText(wfNote, 'Wi-Fi passwords are at least 8 characters (leave it empty for an open network).'); wfPass.focus(); return; }
+    if (nets.length && !nets.some(n => n.ssid === ssid)) {
+      const near = nets.find(n => n.ssid.toLowerCase().replace(/[^a-z0-9]/g, '') === ssid.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      if (near && !confirm(`This computer sees '${near.ssid}', not '${ssid}'. Names must match exactly. Send '${ssid}' anyway?`)) { wfSsid.value = near.ssid; wfSsid.focus(); return; }
+    }
+    send({ type: 'wifi', action: 'set', ssid, password: pw });
+    wfPass.value = '';
+    setText(wfNote, `Sent. ${ws.desc()?.name || 'The robot'} is joining '${ssid}'; this takes up to 20 s.`);
+  }
+  bus.on('wifi_result', (m) => setText(wfNote, m.text || ''));
+  const wifiCard = h('section.su-wifi', { 'aria-label': 'Robot Wi-Fi' },
+    h('div.su-wifi-copy', h('h2', icon('wifi'), 'Robot Wi-Fi'), wfState),
+    h('div.su-wifi-form',
+      h('div.su-connect-row', wfSsid, wfList, wfScan, h('span.su-pass', wfPass, wfShow), wfSave),
+      h('div.su-connect-row', wfUse, wfUsb, h('span.grow'), wfRestart, wfForget),
+      wfNote));
+
+  function wifiText(l, D) {
+    const name = D?.name || 'The robot';
+    const w = l.wifi, saved = l.saved || D?.link || {}, fail = l.wifi_failed;
+    const failText = fail && w?.mode !== 'sta' ? ` It could not join '${fail.ssid}': ${fail.why}.` : '';
+    const on = l.via === 'usb' ? `Connected over USB (${(l.addr || '').replace(/^usb:/, '')}).` : l.via === 'wifi' ? `Connected over Wi-Fi at ${l.addr}.` : '';
+    if (!w) return `${on} ${saved.wifi_ssid ? `Last seen on '${saved.wifi_ssid}' at ${saved.wifi_addr}.` : 'Waiting for its Wi-Fi status…'}`;
+    if (w.mode === 'sta') return `${on} ${name} is on '${w.ssid}' at ${w.ip}.` + (l.via === 'usb' ? ' Put this computer on the same network, then switch to Wi-Fi: Studio remembers it for next time.' : ' Studio connects here next time.');
+    if (w.mode === 'joining') return `${on} ${name} is joining '${w.ssid}'… If it can't within 20 s it opens its own hotspot again.`;
+    return `${on}${failText} ${name} runs its own hotspot '${w.ssid}' (password flamy1234) at ${w.ip}. Save your network below so it joins it from now on.`;
+  }
+
   function renderConnect() {
     const D = ws.desc();
+    const l = store.get('link') || {};
     const hw = hardwareLinked();
     connectCard.hidden = hw;
+    wifiCard.hidden = !hw;
     setText(connectCard.querySelector('h2'), `Connect the physical ${D?.name || 'robot'}`);
-    if (D?.link?.last_addr && !addrIn.value) addrIn.value = D.link.last_addr;
-    if (hw) setText(connectNote, '');
+    viaUsb.setAttribute('aria-pressed', String(method === 'usb'));
+    viaWifi.setAttribute('aria-pressed', String(method === 'wifi'));
+    usbRow.hidden = method !== 'usb';
+    wifiRow.hidden = method !== 'wifi';
+    setText(powerText, method === 'usb'
+      ? 'The USB cable powers the ESP32. Plug the battery in too before testing the motors.'
+      : 'Charged pack in, power switch on. It joins the Wi-Fi it was given (Robot Wi-Fi, once connected over USB).');
+    const saved = D?.link || {};
+    if (!addrIn.value) addrIn.value = saved.wifi_addr || (saved.last_addr && !/^usb:/.test(saved.last_addr) ? saved.last_addr : '');
+    if (l.error && l.target === 'real' && !l.connected) setText(connectNote, l.error);
+    else if (hw) setText(connectNote, '');
+    // wifi card
+    if (hw) {
+      if (!scanned) { scanned = true; send({ type: 'wifi', action: 'scan' }); }
+      setText(wfState, wifiText(l, D).trim());
+      const w = l.wifi;
+      if (w?.ssid && w.mode !== 'ap' && !wfSsid.value && document.activeElement !== wfSsid) wfSsid.value = w.ssid;
+      wfUse.hidden = !(l.via === 'usb' && (w?.mode === 'sta' || saved.wifi_addr));
+      wfUsb.hidden = l.via !== 'wifi';
+      wfRestart.hidden = l.via !== 'usb';
+      wfForget.hidden = !(w?.mode === 'sta' || w?.mode === 'joining' || saved.wifi_ssid);
+    }
   }
   renderConnect();
+  askPorts();
+  // a USB board was plugged in or pulled out (js/hot.js): rescan
+  window.addEventListener('perceptx:ports', () => { if (ws.active()) askPorts(); });
 
   const el = h('div.view-inner.setup',
     head.el,
     connectCard,
+    wifiCard,
     hero,
     h('div.su-grid',
       h('div.su-side', list),

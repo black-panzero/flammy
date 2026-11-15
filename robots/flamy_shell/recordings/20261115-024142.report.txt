@@ -1,0 +1,12 @@
+Run 20261115-024142.jsonl
+robot flamy_shell  ·  123 samples  ·  2.9 s  ·  upright point +0.00°
+
+States: 0.0s getting_up  0.9s fallen
+
+balancing_s: 0
+
+Findings:
+  - LOOP: the control loop's longest period was 29 ms (5 ms nominal).
+  - ROBOT @ 0.3s: get-up attempt failed: retrying
+  - ROBOT @ 0.6s: get-up attempt failed: retrying
+  - ROBOT @ 0.9s: get-up failed after max tries: help me up

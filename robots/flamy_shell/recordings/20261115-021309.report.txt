@@ -1,0 +1,11 @@
+Run 20261115-021309.jsonl
+robot flamy_shell  ·  137 samples  ·  2.7 s  ·  upright point -3.60°
+
+States: 0.0s getting_up  0.7s fallen
+
+balancing_s: 0
+
+Findings:
+  - ROBOT @ 0.2s: get-up attempt failed: retrying
+  - ROBOT @ 0.5s: get-up attempt failed: retrying
+  - ROBOT @ 0.7s: get-up failed after max tries: help me up

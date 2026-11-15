@@ -2,8 +2,13 @@
 
 Parts come from `cad/build_rover6.py` (open `cad/Rover6.FCStd`, one group per link; export each printed body to
 STL from there). PLA unless noted, 0.2 mm layers, 3 walls, 20 % gyroid. Warm grey `#B9B3A8` for the tub, lid,
-hatch, pod, mast, brackets and bosses; ember `#FF5B1F` for the rockers, bogies, steering collars, head frame and
-hubs. Treads are TPU 95A.
+hatch, pod, mast, brackets, hip cradles and hip sleeves; ember `#FF5B1F` for the rockers, bogies, steering
+saddles, head frame and hubs. Treads are TPU 95A.
+
+The servo is the Feetech STS3215, 7.4 V variant (`robots/parts/sts3215`). It has no mounting ears: every mount
+here is screwed to the servo case with ST2.0 x 6 self-tapping screws (2 mm, pan head) through the printed part
+into the holes in the servo's faces. Drive them by hand and stop when the head seats; the case is plastic. The
+depth of those holes is not confirmed from the datasheet, so try one screw first and use ST2.0 x 5 if it bottoms.
 
 ## 1. Print
 
@@ -14,9 +19,11 @@ hubs. Treads are TPU 95A.
 | battery pod + ember end cap | 1 + 1 | fins up, no supports |
 | mast + ember collar | 1 + 1 | vertical |
 | phone head frame | 1 | ember; landscape, the screen opening faces the user (rear) |
-| rocker | 2 | flat on the plate side; mirror one in the slicer for the right side |
+| rocker | 2 | flat on the plate side; mirror one in the slicer for the right side. The hub bore is 30 mm for the hip sleeve |
 | bogie + middle foot | 2 + 2 | mirror for the right side |
-| steering collar (with bridge) | 4 | 2 per rocker/bogie side; mirror pairs |
+| steering saddle (`*_corner_collar`: plate + walls + beam + flange) | 4 | plate side down on the bed, no supports; 2 as modelled (left side) and 2 mirrored |
+| hip cradle | 2 | plate side down, the two flanks up, no supports; the two are identical |
+| hip sleeve (`hip_shaft`) | 2 | PETG, closed end down, 4 walls, no supports |
 | L bracket (horn plate + motor mount plate) | 4 | horn plate down on the bed |
 | drum hub | 6 | web side down (the side with the shaft boss) |
 | tread | 6 | TPU 95A, 2 walls + 25 % gyroid |
@@ -34,19 +41,37 @@ hubs. Treads are TPU 95A.
 
 ## 3. Steering corners
 
-1. Set servo ids first (docs/WIRING.md): 3 left front, 4 left rear, 5 right front, 6 right rear.
-2. Centre each servo (Setup -> Zero / `steer_check`), fit the aluminium disc horn, then screw the C bracket's
-   top plate to the horn with the wheel pointing straight ahead.
-3. Drop the servo into its collar (ears on the collar), output down. The front corners' collars are on the
-   bogies and the rear corners' collars on the rockers.
+Each corner servo hangs output down from a printed saddle. The saddle is a plate on the servo's idler face (the
+face with the two bus sockets, now on top) with walls down both long sides of the case and round its far end. A
+beam at plate level joins it to a flange that lies on the outboard face of the pad at the end of the rocker or
+bogie arm.
+
+1. Set servo ids and the voltage limit first (docs/WIRING.md): 3 left front, 4 left rear, 5 right front, 6 right rear.
+2. Press two M3 heat-set inserts into each saddle flange (from the face that meets the arm).
+3. Bolt each saddle to its arm pad with 2 x M3 x 14 from the inboard side of the arm. Do this on the bench,
+   before the rocker goes on the hip: the tub is in the way afterwards. The front corners' saddles are on the
+   bogies, the rear corners' saddles on the rockers; the servo case points towards the hip.
+4. Push the servo up into the saddle from below, output down, shaft end away from the hip. Fix it with
+   4 x ST2.0 x 6 straight down through the plate, two beside the rear boss and two at the far end. All four
+   heads are on top and open to a driver. Plug the bus leads in through the window in the plate.
+5. Centre the servo (Setup -> Zero / `steer_check`) and push the horn onto the spline with one of its four holes
+   pointing straight ahead; fix it with the M3 x 6 centre screw.
+6. Screw the L bracket's top plate to the horn with 4 x M3 x 8 countersunk from below, wheel pointing straight
+   ahead. Do this before the TT motor and the wheel go on the bracket: the screws are above the tyre.
 
 ## 4. Rockers, bogies and hips
 
 1. Press a 6806 bearing into each hip seat in the tub.
-2. Mount each hip servo inside the tub (ids 1 left, 2 right), output through the wall. Fit the aluminium shaft +
-   horn adapter to its horn so the shaft runs in the bearing.
-3. Centre the hip servos and slide each rocker's hub onto its shaft with the rocker level (bogie pivot 35 mm below
-   the hip). Clamp it with the M3 screws.
+2. Hip cradle: press 4 M3 heat-set inserts into the ends of the two flanks. Lay the hip servo in the cradle
+   (idler face on the plate, the case between the flanks) and fix it with 4 x ST2.0 x 6 through the plate. Fit
+   the horn with its M3 x 6 screw.
+3. Put the cradle with its servo inside the tub (ids 1 left, 2 right), output towards the wall, the flank ends
+   against the pad on the wall, and fix it with 4 x M3 x 10 from OUTSIDE the tub. The screw heads sit on the
+   outer wall beside the hip boss, so do this before the rocker is fitted.
+4. Centre the hip servo. Push the hip sleeve in from outside through the bearing until its closed end sits on
+   the horn, and fix it with 4 x M3 x 8 through the sleeve's open 20 mm bore (a hex key reaches them).
+5. Slide each rocker's hub onto the sleeve with the rocker level (bogie pivot 35 mm below the hip) and lock it
+   with the 2 radial M3 x 8 self-tapping screws.
 4. Press two F688ZZ bearings into each bogie hub and bolt the bogie to the rocker's front end with the M8 x 35
    shoulder bolt. It must swing freely to +-35 deg.
 

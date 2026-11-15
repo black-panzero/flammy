@@ -15,3 +15,4 @@ void params_erase();
 // Wi-Fi credentials, namespace "flamy_wifi".
 bool wifi_creds_load(char* ssid, size_t ssid_cap, char* pass, size_t pass_cap);
 bool wifi_creds_save(const char* ssid, const char* pass);
+bool wifi_creds_clear();  // forget the network: next boot (and now) soft-AP

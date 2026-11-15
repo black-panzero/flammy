@@ -1,7 +1,7 @@
 # Crab: the radial hexapod
 
 The third Perceptx robot. A round body with six identical legs, one every 60 degrees, 3 DOF per leg
-(18 Feetech STS3215 serial bus servos), and an iPhone 13 on a tilting cradle as its brain and camera.
+(18 Feetech STS3215 serial bus servos, the 12 V variant), and an iPhone 13 on a tilting cradle as its brain and camera.
 It walks forward, crab-walks sideways, walks diagonally and turns in place, all with the same gait engine.
 
 | | |
@@ -37,20 +37,50 @@ With 6 radial legs it stays round.
 `base_link` = body centre, x forward (phone rear camera), y left, z up. Leg N is at yaw 30 + 60 N degrees
 (front is between legs 5 and 0). Joints are `legN_coxa` (axis +z), `legN_femur` (axis -y, + lifts the
 thigh), `legN_tibia` (axis +y, + folds the shank down). Zero = stretched flat. Limits: coxa +-0.80,
-femur -1.40..1.75, tibia -0.60..2.40 rad; STS3215 effort 1.9 N m, velocity 4.7 rad/s.
+femur -1.40..1.75, tibia -0.60..2.40 rad. The servo is the STS3215 12 V variant: effort 2.94 N m (30 kg cm
+stall at 12 V), no-load speed 4.72 rad/s; the firmware and the sim slew the goals at 4.7 rad/s.
+
+## The servo and how it is held
+
+The servo model is `robots/parts/sts3215` (sources and the dimension table are in its README). The real part has
+no mounting ears. It is screwed through 2 mm self-tapping holes in its output face and in the opposite (idler)
+face, and a fork can carry it on both sides: the output horn on one side, a free-turning rear horn on a 6 mm
+boss on the other.
+
+- **Coxa servos (in the body).** Each stands on the belly floor, output down. The two screw rails of its
+  output face drop into slots in the floor, which keys it against the joint torque, and its motor cover shows
+  through a window. The deck above has two pads per servo and is screwed to the servo's idler face with
+  4 x ST2.0 x 10 from above. Six posts on the floor hold the deck (M3 x 10 from above), so the servos are
+  clamped between floor and deck. The bus plugs come up through a window in the deck.
+- **Coxa saddle (carries the femur servo).** A plate under the coxa horn (3 x M3 x 8 countersunk, from below)
+  with a band round the far end of the femur servo: a web behind the case and a cheek on each face, each with
+  2 x ST2.0 x 6 driven from the side. The servo goes in from below.
+- **Femur.** A fork that bolts to the femur servo's horn and rear horn (4 x M3 each), a bridge, and a closed
+  band round the far end of the tibia servo (4 x ST2.0 x 6 from the sides). The tibia servo slides in from the
+  knee end.
+- **Tibia.** A fork that bolts to the tibia servo's horn and rear horn. The fork arms leave the knee 50 deg
+  above the line to the foot (a dog-leg). Through the whole knee range the arms stay within 88 deg of the
+  servo's shaft end, so they never pass over the servo body, the band screws or the bus plugs.
+
+All mount screws sit behind what the next link sweeps and are open to a driver from the side. The interference
+check `freecadcmd robots/crab/cad/check_collisions.py` moves two neighbouring legs through the joint ranges and
+reports every overlap.
 
 ## BOM (approx.)
 
 | qty | part | notes |
 |---|---|---|
-| 18 | Feetech STS3215 12 V serial bus servo | 45.2 x 24.7 x 35 mm, 55 g, 19.5 kg cm, metal horns |
+| 18 | Feetech STS3215 serial bus servo, 12 V 30 kg cm variant (ST-3215-C018) | 45.2 x 24.7 x 35 mm, 55 g, 2.94 N m stall at 12 V, 2.7 A stall |
+| 18 + 12 | servo horn (25T, 19.2 mm disc) + rear horn | one horn per servo; a rear horn on each femur and tibia servo |
+| 72 | ST2.0 self-tapping screw, pan head | 24 x 10 mm (deck to coxa servos), 48 x 6 mm (leg bands) |
+| 114 | M3 x 8 screw | horns to the printed parts: 18 countersunk (coxa saddles), 96 pan head (forks) |
+| 6 | M3 x 10 self-tapping screw | deck to the floor posts |
 | 1 | Waveshare / Feetech bus servo adapter | half-duplex UART <-> servo bus, 1 Mbaud |
 | 1 | ESP32-S3-DevKitC-1 N16R8 | Wi-Fi + BLE (FWP1), UART1 to the bus |
 | 1 | MPU-6050 (GY-521) | at the body centre on the deck |
 | 1 | 3S1P 18650 pack 11.1 V 3000 mAh (high-drain cells, >= 15 A) | in the belly pod, 150 g |
 | 1 | MP1584 buck 12 V -> 5 V 3 A | logic only |
 | 1 | slide switch + 15 A blade fuse + XT30 | rear of the bumper band |
-| 6 | idler bearings / shoulder screws (femur + knee backs) | M3, 12 total |
 | - | printed parts (PETG/PLA): belly shell, lid, belly pod, deck, 6 coxa brackets, 6 femurs, 6 tibias, cradle pedestal | ~0.45 kg filament |
 | - | printed TPU: ember bumper band, 6 foot caps | |
 | 1 | ember PLA phone cradle + M3 thumbscrew hinge | landscape, tilt -20..+35 deg (15 deg default) |
@@ -62,10 +92,11 @@ femur -1.40..1.75, tibia -0.60..2.40 rad; STS3215 effort 1.9 N m, velocity 4.7 r
   Servo ID = `leg*3 + joint + 1` (1..18; joint 0 coxa, 1 femur, 2 tibia). Firmware does a SYNC WRITE of
   18 goal positions at 100 Hz (~0.5 ms on the wire) and a SYNC READ of position / load / temperature at
   20 Hz for the JOINTS telemetry.
-- **Power:** the 3S pack feeds the servos directly (STS3215 12 V version runs on 9-12.6 V) through the
-  fuse and switch. A small distribution board splits it into **three branches of six servos** (legs 0+1,
-  2+3, 4+5), so no single bus cable carries the stall current of all 18. Each STS3215 can draw ~2.7 A at
-  stall. In a tripod gait about 9 servos are loaded, so plan for 6-10 A peaks.
+- **Power:** the 3S pack (9.0 to 12.6 V) feeds the servos directly through the fuse and switch. That is why
+  the servo is the 12 V variant (input range 4 to 14 V); the lower-voltage variant of the same servo would be far
+  over its input limit. A small distribution board splits it into **three branches of six servos** (legs 0+1, 2+3,
+  4+5), so no single bus cable carries the stall current of all 18. Each servo draws 2.7 A at stall (12 V).
+  In a tripod gait about 9 servos are loaded, so plan for 6-10 A peaks.
 - **Logic:** MP1584 -> 5 V -> ESP32 DevKit 5V pin. Grounds are common at the distribution board.
 - **Other:** MPU-6050 on I2C (SDA 8, SCL 9). Battery sense divider on GPIO1. Status LED on GPIO48.
 
@@ -102,5 +133,6 @@ Regenerate everything: `freecadcmd robots/crab/cad/build_crab.py && python3 robo
 See [sim_results.md](sim_results.md). All three gaits walk forward at 0.1 m/s, crab-walk sideways at
 0.1 m/s, turn at 0.5 rad/s, cross rough ground (5-22 mm hummocks) and absorb 3 N pushes with no falls.
 Speed tracking is within 5 %. The body sags ~3 mm below the 110 mm setpoint through servo compliance
-(kp 20 N m/rad). Parts of the servo model are estimates rather than measurements: armature 0.004 kg m^2,
-kp and the torque-speed derating. Validate them on hardware.
+(kp 20 N m/rad). The torque limit is the 12 V variant's stall torque at 12 V (2.94 N m); at the pack's nominal
+11.1 V the real servo has about 8 % less, at 9 V about 25 % less. Parts of the servo model are estimates
+rather than measurements: armature 0.004 kg m^2, kp and the torque-speed derating. Validate them on hardware.

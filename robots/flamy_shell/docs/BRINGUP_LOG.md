@@ -1,0 +1,170 @@
+# Flamy 3 bring-up log
+
+Newest entry last. One entry per working session: where we are, what happened, what was changed, what is next.
+Hardware on the bench: ESP32 DevKit V1 (ESP32-D0WD-V3, 4 MB, CP2102), L298N, 2 x TT 1:48, MPU-6050, 7.5 V pack.
+Run recordings and their reports: `studio/data/workspaces/flamy_shell/recordings/` (not in git).
+
+## 2026-11-14: board up, firmware flashed
+
+- The board did not enumerate (charge-only cable). With a data cable: CP2102 on `/dev/ttyUSB0`.
+- Flashed `flamy_shell_esp32dev`. Boot log: MPU-6050 found at 0x68, soft-AP `Flamy-5C20`.
+- L298N instead of the DRV8833: IN1-IN4 on GPIO 25/26/32/33, ENA+ENB on GPIO 27, same firmware.
+
+## 2026-11-14/15: connect pipeline
+
+- Problem: after flashing there was no way to connect. Studio was running the sim, Setup only took an IP, and the
+  Arm switch did nothing silently.
+- Changes: robot link over USB serial; Studio connects by itself after a flash; Robot Wi-Fi card on Setup
+  (save / forget network, nearby networks); Arm explains refusals.
+- Wi-Fi: the join failed because the name typed was `Code.Zer.0`; the network is `Code_Zer.0`. Still to do.
+
+## 2026-11-15: arming and wheels
+
+- Problem: Live did nothing, Calibrate was blocked. Cause: a failed get-up left the robot in `fallen`, and a
+  disarmed `fallen` could not get back to `idle`. Fixed in the supervisor (+ unit test).
+- Problem: wheels test stopped after 2 s with "motor driver fault". The USB link at 115200 baud dropped the
+  reason. Link raised to 921600 baud.
+- Problem: the MPU stopped answering after a restart (loose wire). Reseated by hand; firmware now warns on slow or
+  failed IMU reads.
+- Added: Set upright here (pitch trim from the current pitch), Tilt test, automatic recording + report of every
+  armed run.
+- Found with the loop profiler: the 200 Hz control loop was running at 25 Hz. Each 50 Hz servo PWM write blocked
+  it for about 20 ms. Servo writes moved to their own task: 5.00 ms median afterwards. About 28 ticks per run still
+  take 36-40 ms while the tail servo moves (suspected: motor PWM write waiting on the servo write). Open.
+
+## 2026-11-15: wheels run at full speed when armed
+
+- Symptom: armed with the MPU sitting still, the wheels go to full speed; tilting does not change them until the
+  tilt is large.
+- Recordings 20261115-010006 and -010120: +500 mm/s at 100 % duty from pitch -2.0 deg down to -10.5 deg, flipping
+  to -500 mm/s below about -12 deg.
+- Cause: the balance law integrates the tilt error into wheel speed (1.6 deg of error from the stored upright
+  point reached the limit in 0.18 s), and the speed loop, which has no encoder to measure with, then holds it
+  there. Not a wiring fault.
+- Research: every published TT-motor balancer uses a PID on tilt straight to motor power.
+- Fix: direct balance law, `bal_mode` 1, params 38-41. See [DIRECT_BALANCE_PLAN.md](DIRECT_BALANCE_PLAN.md).
+
+## 2026-11-15: direct balance law implemented and flashed
+
+- Firmware: `bal_mode` 1 (default on the TT DC builds), params 38-41, unit tests (proportional, rests at upright,
+  no runaway on a constant error, drive command leans the target). Mirrored in Studio, PROTOCOL.md, the iOS table
+  and the Tune page (group "Balance (direct)").
+- A first version latched: the integral and the speed term held each other up (caught by the unit test). The
+  integral now sees the real tilt only. `bal_ki` defaults to 0 (PD); add it on the floor against slow drift.
+- On the robot (bench, MPU still, 1.6 deg from the stored upright point): duty settles at 0.33 and stays there
+  for 26 s. Before: 1.00 within 0.2 s. `deadband_dc` set to 0.15 for the L298N and saved on the robot.
+- Found: 20 s after boot the failed Wi-Fi join switched to the soft-AP, stalled the control loop for more than
+  50 ms and the watchdog cut the motors until a reboot. Now the Wi-Fi mode switch waits until the motors are off,
+  and a stall fault clears once the loop runs again (the robot stays disarmed until the next ARM).
+- Confirmed with the loop profiler: the remaining 36-40 ms ticks are in the motor PWM write (section `ctrl`),
+  only while a servo is moving (arm / disarm). Steady balancing is at 5 ms.
+
+Next on the robot: Set upright here at the balance point (the stored point is 1.6 deg off where the MPU sits
+now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, then `bal_kd`, then `bal_ki`.
+
+## 2026-11-15: IMU mounted the other way; serial permission
+
+- Symptom: with the MPU fitted chip-down the robot showed upside down in Live (pitch -173 deg) and Set upright
+  here failed.
+- Cause 1: the Studio handler for Set upright here was broken by the Tilt test edit (its `def` line was lost), so
+  the button raised an error. Restored.
+- Cause 2: the firmware assumed the chip faces up (four fixed orientation codes) and the trim only covers
+  +-10 deg.
+- Fix: the firmware learns the mounting from gravity (param 42 `imu_cal`, `imu_math::frame_set_up` /
+  `frame_set_forward`, stored in NVS). Set upright here: the pose held becomes pitch 0 in any orientation and
+  `pitch_trim_deg` goes to 0. Set forward (new button): lean it forward at least 8 deg and press; that fixes which
+  way is forward. Unit test over six mountings.
+- On the robot: pitch -173.5 deg before, -0.03 deg after Set upright here. Set forward not done yet (needs the
+  robot leaned by hand).
+- Serial port: `sudo chmod` on /dev/ttyUSB0 is lost at every replug, and `usermod -aG dialout` only applies after
+  a new login. Studio now restarts itself under `sg dialout` when the account is in the group but the session is
+  not, so the USB link and uploads work without the chmod.
+- Note: Studio hot-reloads its own Python; a reloaded instance kept running after its task was stopped and held
+  the ports. Check with `pgrep -af perceptx_studio` before starting another.
+
+## 2026-11-15: no balance on the floor: the law had no integral
+
+- Symptom (forward set, calibrated, upright set): pushed back it drives a distance, then rushes forward. No
+  balancing.
+- Recording 20261115-024237 (152 s): duty follows the tilt with the right sign, but the tilt goes 0 to 10 deg in
+  0.25 s (free-fall rate) and duty reaches 100 % only as it falls. At 15.9-16.7 s it holds -4 deg at -60 % duty
+  for most of a second, then tips. 11 such episodes.
+- Cause: the direct law as first written was PD (bal_ki 0, integral capped at 0.25 duty). A geared DC motor is a
+  speed source, so PD sets wheel speed proportional to tilt; only wheel acceleration rights the body. Stability
+  needs Ki > g (about 0.13 duty/(deg s) here). The published build the gains came from uses Ki 150 on a 255 scale
+  (0.59); that term had been dropped.
+- Fix: integral over the full duty range with anti-windup at saturation, `bal_ki` 0.5 (saved on the robot), the
+  drift term removed, drive command leans the target directly. Unit test: a pendulum on a speed-source motor
+  balances with the default gains and falls with bal_ki 0 or 0.05.
+- Consequence: armed and held off its upright point, the wheels wind up to full speed again. That is inherent;
+  the Tilt test is the bench check.
+- Not yet run on the floor with this firmware.
+
+## 2026-11-15: firmware upload over Wi-Fi (basic)
+
+- Firmware: ArduinoOTA (port 3232, password = the hotspot password), handled only while the motors are off.
+  `flamy_shell_esp32dev` now uses the two-slot layout `min_spiffs.csv` (2 x 1.9 MB; the build takes 86.6 % of a
+  slot). NVS is at the same address, so the settings survived the change (checked: bal_ki, deadband, mounting).
+- Studio: Firmware page port list offers the robot's Wi-Fi address; an IP as port uploads with espota.
+- Flashed once over USB with the new layout. NOT tested end to end: the robot is not on the network yet
+  (it still has `Code.Zer.0` saved), and this computer's firewall (ufw) is active: the robot connects back to
+  TCP 3233, which may need `sudo ufw allow 3233/tcp`.
+- No roll-back: a firmware that boots but cannot reach Wi-Fi needs the USB cable.
+- Tests: the Studio e2e tests hung because the `sg dialout` restart swallowed their SIGTERM; Studio now skips the
+  restart for `--sim`.
+
+## 2026-11-15: balances for a while, then full throttle forward
+
+- Symptom: tilt response is right with the wheels in the air; on the floor it drives off forward, straight, at
+  full throttle.
+- Recording 20261115-031108 (75 s): tilt within about +-2 deg for most of the run (the integral law balances),
+  then at 21-29 s a constant +0.7 deg takes the duty from 16 % to 100 % in 3 s and holds it there.
+- Cause: no speed regulation. The stored upright point is a fraction of a degree off the real balance point; the
+  tilt integral keeps adding power on that error and nothing brings the speed back to zero.
+- Fix: PI on the estimated speed (duty as the speed estimate) moves the target lean; its integral trims the
+  upright point. Uses `kp_speed` / `ki_speed`; `ki_speed` 0.008 saved on the robot. Unit tests on the pendulum
+  model: holds position with a 1 to 3 deg wrong upright point, drives at a commanded 300 mm/s, runs away without
+  the speed terms.
+- Also: the accelerometer read 0.84 g at rest. Set upright here now also stores an accelerometer gain so a still
+  robot reads 1 g. Takes effect the next time Set upright here is pressed.
+- Not yet run on the floor with this firmware.
+
+## 2026-11-15: first balance; battery was front-heavy; smoothing
+
+- The creep forward was mechanical: the battery sat at the front, so the balance point was more than 5 deg behind
+  the pose set as upright and the speed regulation sat at its 5 deg limit (recording 20261115-034407, first 130 s:
+  pitch mean -4.5 deg, duty mean +0.2, no saturation). Battery moved to the centre by the user: it balances.
+- The hard vibration in that run was Studio: the Tune page's Revert sent stale "saved" values and switched the
+  robot back to the old law (bal_mode 0, deadband 0.06, trim -3.5): 94 % saturated, 19 reversals/s. Studio now
+  tells the page when the robot stores its values, so "saved" follows the robot.
+- Recording 20261115-041051 (22 s balancing, battery centred): a 1.15 s rocking of +-5 to 10 deg with bursts.
+  Two causes: the speed regulation was strong enough to swing the target between its +-5 deg limits at modest
+  speeds (duty +0.45 while leaning back 5 deg), and every reversal jumped the duty by 2 x deadband (0.3).
+- Changes: `kp_speed` 0.0258 -> 0.008, `ki_speed` 0.008 -> 0.004, `bal_kp` 0.08 -> 0.10, `bal_kd` 0.0025 -> 0.006,
+  `bal_ki` 0.5 -> 0.4 (saved on the robot; all 48 nearby combinations are stable on the pendulum model). The
+  deadband offset now fades in over the first 4 % of command.
+- Not yet run on the floor with these values.
+
+## 2026-11-15: vibration after the smoothing change; forward / back did not respond
+
+- Recording 20261115-043744 (243 s balancing): 12 duty reversals a second, +-0.5 duty every 40-80 ms. The D term
+  was as large as the P term (0.24 vs 0.28 mean). Cause: `bal_kd` had been raised 0.0025 -> 0.006 in the previous
+  step; the raw gyro rate carries the gearbox backlash rattle (about 10 Hz) and the D term fed it back.
+- Fix: `bal_kd` 0.003 (saved on the robot) and the D term now uses a low-passed rate (25 ms).
+- Drive: left / right and the moves worked; forward / back did nothing. The commands arrived (cmd_v up to
+  117 mm/s) but through `kp_speed` 0.008 they leaned the target by under 1 deg, lost in the vibration and the
+  deadband. The drive command now leans the target with its own gain, 0.015 deg per mm/s (1.8 deg at 120 mm/s).
+- Not yet run on the floor with this firmware.
+
+## Open
+
+- First floor run with the integral law (bal_ki 0.5); then tune.
+- Wi-Fi upload: test once the robot is on `Code_Zer.0`.
+- IMU mounting: press Set forward once with the robot leaned forward; then the Tilt test.
+- The parking-tail angles assume pitch 0 = body vertical; with pitch 0 = balance point they are off by the old trim (about 3.5 deg). Check the park / stand-up on the real robot.
+- Wi-Fi: save `Code_Zer.0` on the robot.
+- Battery sense: the robot reads 0.6 V; the divider on GPIO 34 is not wired, so low-battery protection is off.
+- Slow control ticks while a servo moves: move the servos off LEDC (MCPWM or RMT) so they cannot block the motor PWM.
+- `deadband_dc` 0.15 is a starting value from the literature; measure the real start-up duty of each motor.
+- The simulators still model the acceleration law for the TT builds.
+- `tests.test_sts3215_part` (Crab servo) fails; it predates this work.

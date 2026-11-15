@@ -1,0 +1,16 @@
+Run 20261115-035156.jsonl
+robot flamy_shell  ·  211 samples  ·  4.2 s  ·  upright point +0.00°
+
+States: 0.0s armed_wait  0.5s balancing  1.5s lowering  2.2s fallen
+
+pitch_err: {'mean': -8.56, 'min': -34.38, 'max': -0.18, 'std': 7.89}
+wheel_v: {'max_abs': 1291.0}
+at_max_speed_pct: 66.7
+duty_saturated_pct: 66.7
+dir_corr: 0.67
+balancing_s: 1.02
+
+Findings:
+  - SATURATION: motor duty at 100% for 67% of the balancing time: the motors cannot keep up (battery charge, the L298N's ~2 V drop, or gains too high).
+  - ROBOT @ 1.5s: fallen: catching on the stand
+  - ROBOT @ 2.2s: fallen: not on the stand

@@ -156,15 +156,18 @@ def link_transforms(K, q, body_pos, body_R):
     return T
 
 
-def load_scene(T):
+def load_scene(T, hide=(), legs=range(6)):
+    """hide: part-name prefixes to leave out (detail views look inside the body); legs: which legs to draw."""
     man = json.load(open(os.path.join(BUILD, "parts.json")))
     cache = {}
     Tr, Cc, Sp = [], [], []
     for p in man:
+        if p["name"].startswith(tuple(hide)):
+            continue
         if p["file"] not in cache:
             cache[p["file"]] = read_stl(os.path.join(BUILD, "parts", p["file"]))
         t0 = cache[p["file"]]
-        targets = ["base_link"] if p["link"] == "base_link" else [f"leg{i}_{p['link'][4:]}" for i in range(6)]
+        targets = ["base_link"] if p["link"] == "base_link" else [f"leg{i}_{p['link'][4:]}" for i in legs]
         col = hexcol(p["color"])
         nm = p["name"]
         spec = 0.6 if any(k in nm for k in ("screen", "servo", "horn", "idler", "iphone", "cam_bump", "lens", "knob")) else 0.2
@@ -332,6 +335,14 @@ VIEWS = {
     "top": dict(az=0.0, el=89.99, dist=3300, fov=14.5, up=(1, 0, 0), pose="stretched", light_el=70),
     "crabwalk": dict(az=-30, el=19, dist=1300, pose="crabwalk"),
     "rear34": dict(az=152, el=22, dist=1250, pose="stand"),
+    # servo mount details (the STS3215 from robots/parts/sts3215 and the printed parts that hold it)
+    "leg": dict(az=62, el=20, dist=520, pose="stand", leg_target=(1, "femur", [55, 0, -8]), legs=(1,),
+                hide=("iphone", "phone", "face", "cradle", "tilt")),
+    "knee": dict(az=128, el=12, dist=330, pose="stand", leg_target=(1, "tibia", [-8, 0, -6]), legs=(1,),
+                 hide=("iphone", "phone", "face", "cradle", "tilt")),
+    "deck": dict(az=25, el=48, dist=560, pose="stand", base_target=[10, 10, 5], legs=(0, 1),
+                 hide=("shell_lid", "rim", "iphone", "phone", "face", "cradle", "tilt", "esp32", "bus_adapter", "buck", "imu",
+                       "standoffs", "wiring", "fasteners", "status", "power")),
 }
 
 
@@ -341,7 +352,14 @@ def run(name):
     pose = dict(stand=pose_stand, stretched=pose_stretched, crabwalk=pose_crabwalk)[v["pose"]]
     q, pos, R = pose(G)
     T = link_transforms(G.K, q, pos, R)
-    tris, cols, spec = load_scene(T)
+    tris, cols, spec = load_scene(T, v.get("hide", ()), v.get("legs", range(6)))
+    if "leg_target" in v:                       # aim at a point given in one leg link's frame
+        i, link, p = v["leg_target"]
+        Rl, tl = T[f"leg{i}_{link}"]
+        v = dict(v, target=(Rl @ np.array(p, float) + tl).tolist())
+    elif "base_target" in v:
+        Rb, tb = T["base_link"]
+        v = dict(v, target=(Rb @ np.array(v["base_target"], float) + tb).tolist())
     img, project = render(tris, cols, spec, v)
     overlay = None
     if name == "top":

@@ -110,10 +110,11 @@ workspace:
     - {id: balance,   title: First balance (hand ready),    doc: docs/BRINGUP.md}
     - {id: park,      title: Park on the kickstand and stand up again, doc: docs/BRINGUP.md}
     - {id: phone,     title: Clamp the phone and pair,      doc: docs/BRINGUP.md}
-  firmware: {project: firmware, envs: [flamy_dc_esp32s3, flamy_dc_esp32dev], default_env: flamy_dc_esp32s3, monitor_baud: 115200}
+  firmware: {project: firmware, envs: [flamy_dc_esp32s3, flamy_dc_esp32dev], default_env: flamy_dc_esp32s3, monitor_baud: 921600}
   training: {module: training/jobs.py}
   tune:
     groups:
+      - {title: Balance (direct), params: [bal_mode, bal_kp, bal_ki, bal_kd, pitch_trim_deg, deadband_dc]}   # the law these TT builds run (docs/DIRECT_BALANCE_PLAN.md)
       - {title: Balance,    params: [kp_pitch, ki_pitch, kd_pitch, pitch_trim_deg]}
       - {title: Speed loop, params: [kp_speed, ki_speed, max_tilt_deg]}
       - {title: Turning,    params: [k_yaw, kp_yaw, max_turn_mrad_s]}

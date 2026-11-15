@@ -96,6 +96,11 @@ PARAMS: Dict[int, Tuple[str, float, float, float]] = {
     35: ("neck_pan_deg", 0, -90, 90),
     36: ("neck_tilt_deg", 0, -30, 60),
     37: ("neck_speed_dps", 180, 10, 600),
+    38: ("bal_mode", 0, 0, 1),          # 1 = direct law (PID on tilt -> duty); firmware default 1 on the TT DC robots
+    39: ("bal_kp", 0.08, 0, 1),
+    40: ("bal_ki", 0.5, 0, 5),
+    41: ("bal_kd", 0.0025, 0, 0.1),
+    42: ("imu_cal", 0, 0, 2),           # command: 1 = this pose is upright, 2 = it now leans forward (IMU mounting)
 }
 PARAM_IDS = {v[0]: k for k, v in PARAMS.items()}
 

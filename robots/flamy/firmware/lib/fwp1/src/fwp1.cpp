@@ -368,7 +368,8 @@ bool parse_wifi_set(const uint8_t* p, size_t len, char* ssid_out, char* pass_out
   if (1 + s + 1 > len) return false;
   const size_t w = p[1 + s];
   if (2 + s + w != len) return false;
-  if (s == 0 || s > 32 || w > 64) return false;
+  if (s > 32 || w > 64) return false;  // s == 0: forget the stored network (PROTOCOL.md WIFI_SET)
+  if (s == 0 && w != 0) return false;
   memcpy(ssid_out, p + 1, s);
   ssid_out[s] = 0;
   memcpy(pass_out, p + 2 + s, w);

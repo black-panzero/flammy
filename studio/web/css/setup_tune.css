@@ -289,6 +289,29 @@
 .su-connect-sim { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); font-size: var(--fs-12); color: var(--text-2); }
 .su-connect-sim .btn svg { width: 14px; height: 14px; }
 @media (max-width: 1279px) { .su-connect { grid-template-columns: minmax(0, 1fr); } }
+.su-cs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.su-cs-head .seg button { height: 24px; padding: 0 10px; }
+.su-connect-row[hidden] { display: none; }
+.su-port { flex: 1 1 200px; min-width: 0; height: 32px; }
+
+/* ---- setup: linked: the robot's Wi-Fi */
+.su-wifi {
+  display: grid; grid-template-columns: minmax(260px, 0.9fr) minmax(0, 2fr); gap: 12px 28px; align-items: start;
+  margin-bottom: var(--s-4); padding: 16px 22px; border-radius: var(--r-card);
+  background: var(--surface); box-shadow: var(--elev), 0 0 0 1px var(--line);
+}
+.su-wifi[hidden] { display: none; }
+.su-wifi-copy h2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-15); font-weight: 600; }
+.su-wifi-copy h2 svg { width: 16px; height: 16px; color: var(--text-2); }
+.su-wifi-state { margin-top: 6px; font-size: var(--fs-13); color: var(--text-2); line-height: 1.5; max-width: 56ch; }
+.su-wifi-form { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.su-wifi-form .field { height: 32px; }
+.su-wifi-form input[type="text"] { flex: 1 1 180px; min-width: 0; }
+.su-pass { flex: 1 1 200px; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.su-pass .field { flex: 1; min-width: 0; }
+.su-wifi-form .btn[hidden] { display: none; }
+.su-wifi-form .grow { flex: 1; }
+@media (max-width: 1279px) { .su-wifi { grid-template-columns: minmax(0, 1fr); } }
 .sa-done.is-sim { color: var(--text-2); }
 
 /* ================================================================ Simulate & Train: hardware checks in sim */
@@ -332,3 +355,7 @@
 .sc-detail .sa-summary { flex: none; }
 .sc-detail .sa-copy p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sc-detail .sa-needs { margin-top: 10px; }
+
+/* ---- firmware: after a flash, the hand-off to the robot */
+.fw-next { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: var(--fs-13); }
+.fw-next > span:nth-child(2) { flex: 1; min-width: 0; }

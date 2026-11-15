@@ -112,6 +112,12 @@ static void test_wheel_speed_clamps(void) {
   o = c.step(g, in, DT);
   TEST_ASSERT_TRUE(o.v_right_mm_s <= g.max_speed_mm_s + 1e-3f);
   TEST_ASSERT_TRUE(o.v_left_mm_s >= -g.max_speed_mm_s - 1e-3f);
+  // balance first: at full common speed there is no room for a differential, the mean stays where it was
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 0.0f, o.dv_mm_s);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, o.v_wheel_mm_s, 0.5f * (o.v_left_mm_s + o.v_right_mm_s));
+  // and the turn integral does not wind up while it is limited
+  for (int i = 0; i < 400; ++i) o = c.step(g, in, DT);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, c.yaw_integral());
 }
 
 static void test_yaw_ccw_makes_right_wheel_faster(void) {
@@ -122,11 +128,40 @@ static void test_yaw_ccw_makes_right_wheel_faster(void) {
   c.reset();
   control::Output o = c.step(g, in, DT);
   TEST_ASSERT_TRUE(o.v_right_mm_s > o.v_left_mm_s);
-  // dv = (k_yaw*1 + kp_yaw*(1-0)) * track/2 = (1 + 0.19) * 88 = 104.72 mm/s
-  TEST_ASSERT_FLOAT_WITHIN(1e-3, (g.k_yaw + g.kp_yaw) * 88.0f, o.dv_mm_s);
+  // dv = (k_yaw*1 + kp_yaw*(e + I/Ti)) * track/2 with e = 1 rad/s and I = e*DT after the first step
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, (g.k_yaw + g.kp_yaw * (1.0f + DT / control::YAW_TI_S)) * 88.0f, o.dv_mm_s);
   // yaw-rate feedback: already turning at the commanded rate -> only feedforward
   float dv = control::yaw_differential(g, 1000.0f, 57.29578f);
   TEST_ASSERT_FLOAT_WITHIN(1e-2, 1.0f * 88.0f, dv);
+}
+
+static void test_yaw_integral_closes_the_turn_rate_error(void) {
+  // A robot that turns at only half the commanded rate (DC motors without encoders, scrubbing tyres): the
+  // integral keeps raising the differential until its term reaches the limit, and it clears on reset.
+  control::Gains g;
+  control::BalanceController c;
+  control::Input in;
+  in.cmd_w_mrad_s = 1000.0f;
+  in.yaw_rate_dps = 0.5f * 57.29578f;
+  c.reset();
+  control::Output o = c.step(g, in, DT);
+  const float dv0 = o.dv_mm_s;
+  for (int i = 0; i < 200; ++i) o = c.step(g, in, DT);   // 1 s: I = 0.5 rad
+  TEST_ASSERT_FLOAT_WITHIN(0.5f, (g.k_yaw + g.kp_yaw * (0.5f + 0.5f * 201 * DT / control::YAW_TI_S)) * 88.0f, o.dv_mm_s);
+  TEST_ASSERT_TRUE(o.dv_mm_s > dv0 + 30.0f);
+  for (int i = 0; i < 20000; ++i) o = c.step(g, in, DT);  // held for 100 s: the term stops at the limit
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, (g.k_yaw + g.kp_yaw * 0.5f + control::YAW_I_MAX_RAD_S) * 88.0f, o.dv_mm_s);
+  // turning exactly at the command with nothing integrated: feedforward only, as before
+  c.reset();
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, c.yaw_integral());
+  in.yaw_rate_dps = 57.29578f;
+  o = c.step(g, in, DT);
+  TEST_ASSERT_FLOAT_WITHIN(1e-2, 88.0f, o.dv_mm_s);
+  // kp_yaw = 0 switches the feedback off, integral included
+  g.kp_yaw = 0.0f;
+  in.yaw_rate_dps = 0.0f;
+  for (int i = 0; i < 200; ++i) o = c.step(g, in, DT);
+  TEST_ASSERT_FLOAT_WITHIN(1e-3, 88.0f, o.dv_mm_s);
 }
 
 static void test_controller_is_deterministic(void) {
@@ -348,6 +383,173 @@ static void test_fall_cutoff_and_auto_recover(void) {
   TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
 }
 
+// ARM(0) on a fallen robot (even one lying down) returns it to IDLE, so calibrate and the wheels test work
+// again (FALLEN-disarmed used to be a dead end: Setup's "Disarm first" could never be met).
+// Direct law (bal_mode 1): PID on the tilt -> duty. Checked on a pendulum on a speed-source motor (duty sets the
+// wheel speed through a short lag), which is what a geared TT motor is.
+static control::Gains direct_gains() {
+  control::Gains g;
+  g.direct = true;
+  g.bal_kp = 0.08f;
+  g.bal_ki = 0.5f;
+  g.bal_kd = 0.0025f;
+  g.v_full_mm_s = 1291.0f;
+  g.max_speed_mm_s = 500.0f;
+  g.pitch_trim_deg = 0.0f;
+  g.kp_speed = 0.0258f;
+  g.ki_speed = 0.008f;
+  return g;
+}
+
+static float g_pend_travel_m = 0, g_pend_speed_m_s = 0;  // set by direct_pendulum: max |x|, final |v|
+
+// Returns the largest |pitch| in deg over the last second of `seconds`, starting leaned by `start_deg`.
+// `bias_deg`: the stored upright point is off the true balance point by this much; `cmd_v`: drive command.
+static float direct_pendulum(const control::Gains& g, float start_deg, float seconds, float bias_deg = 0.0f,
+                             float cmd_v = 0.0f) {
+  control::BalanceController c;
+  c.reset();
+  const float dt = 0.005f, len = 0.10f, grav = 9.81f, lag = 0.05f;
+  float th = start_deg * control::DEG2RAD, om = 0, v = 0, worst = 0, x = 0;
+  g_pend_travel_m = 0;
+  const int n = (int)(seconds / dt);
+  for (int i = 0; i < n; ++i) {
+    control::Input in;
+    in.pitch_deg = th / control::DEG2RAD + bias_deg;
+    in.cmd_v_mm_s = cmd_v;
+    in.pitch_rate_dps = om / control::DEG2RAD;
+    const control::Output o = c.step(g, in, dt);
+    const float v_cmd = o.v_wheel_mm_s * 0.001f;        // m/s
+    const float a = (v_cmd - v) / lag;                  // wheel acceleration
+    v += a * dt;
+    x += v * dt;
+    if (fabsf(x) > g_pend_travel_m) g_pend_travel_m = fabsf(x);
+    g_pend_speed_m_s = fabsf(v);
+    om += (grav * th - a) / len * dt;                   // l·θ'' = g·θ - a
+    th += om * dt;
+    if (fabsf(th) > 1.0f) return 90.0f;                 // fell
+    if (i >= n - 200 && fabsf(th / control::DEG2RAD) > worst) worst = fabsf(th / control::DEG2RAD);
+  }
+  return worst;
+}
+
+static void test_direct_balances_a_pendulum_and_needs_the_integral(void) {
+  control::Gains g = direct_gains();
+  TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 6.0f) < 0.5f);    // recovers from 3 deg and settles
+  TEST_ASSERT_TRUE(direct_pendulum(g, -3.0f, 6.0f) < 0.5f);
+  g.kp_speed = g.ki_speed = 0.0f;                             // the tilt law on its own:
+  TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 6.0f) < 0.5f);    // balances with the integral
+  g.bal_ki = 0.0f;                                            // PD only: leans, drives, tips over
+  TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 6.0f) > 30.0f);
+  g.bal_ki = 0.05f;                                           // below g / v_full: still falls
+  TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 6.0f) > 30.0f);
+}
+
+static void test_direct_rests_at_upright_and_does_not_wind_past_full_duty(void) {
+  control::BalanceController c;
+  c.reset();
+  control::Gains g = direct_gains();
+  g.kp_speed = g.ki_speed = 0.0f;                             // the tilt integral on its own
+  control::Input in;
+  control::Output o = c.step(g, in, 0.005f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, o.v_wheel_mm_s);       // at the upright point, fresh: motors off
+  in.pitch_deg = 5.0f;                                        // held leaned for 20 s: saturates, no further wind-up
+  for (int i = 0; i < 4000; ++i) o = c.step(g, in, 0.005f);
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, g.v_full_mm_s, o.v_wheel_mm_s);
+  TEST_ASSERT_TRUE(g.bal_ki * c.pitch_integral() <= 1.0f + 1e-4f);
+  in.pitch_deg = -5.0f;                                       // leaned the other way: reverses within 2 s
+  for (int i = 0; i < 400; ++i) o = c.step(g, in, 0.005f);
+  TEST_ASSERT_TRUE(o.v_wheel_mm_s < 0.0f);
+}
+
+// The stored upright point is never exactly the balance point. With speed regulation the robot stops within
+// half a metre and stays; without it the tilt integral runs it to full throttle (recording 20261115-031108).
+static void test_direct_holds_position_with_a_wrong_upright_point(void) {
+  control::Gains g = direct_gains();
+  for (float bias : {1.0f, -2.0f, 3.0f}) {
+    TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 30.0f, bias) < 5.0f);
+    TEST_ASSERT_TRUE(g_pend_travel_m < 0.6f);
+    TEST_ASSERT_TRUE(g_pend_speed_m_s < 0.02f);
+  }
+  g.kp_speed = g.ki_speed = 0.0f;                             // no speed regulation: runs away and falls
+  TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 30.0f, 1.0f) > 30.0f || g_pend_travel_m > 5.0f);
+}
+
+static void test_direct_drive_command_sets_the_speed(void) {
+  const control::Gains g = direct_gains();
+  TEST_ASSERT_TRUE(direct_pendulum(g, 0.0f, 15.0f, 0.5f, 300.0f) < 10.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.03, 0.30f, g_pend_speed_m_s);    // 300 mm/s commanded: it drives at that, balanced
+}
+
+static void test_direct_drive_command_leans_the_target(void) {
+  control::BalanceController c;
+  c.reset();
+  const control::Gains g = direct_gains();
+  control::Input in;
+  in.cmd_v_mm_s = 100.0f;
+  const control::Output o = c.step(g, in, 0.005f);
+  TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);  // lean forward to go: 0.015 deg per mm/s
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, o.a_cmd);
+  in.cmd_w_mrad_s = 1000.0f;                                  // turning: right wheel faster
+  const control::Output t2 = c.step(g, in, 0.005f);
+  TEST_ASSERT_TRUE(t2.v_right_mm_s > t2.v_left_mm_s);
+}
+
+// IMU mounting learned from gravity: whatever way the chip is fitted, the pose set as upright reads pitch 0,
+// and after "forward" a forward lean reads positive.
+static float pitch_of(const float R[9], const float acc[3]) {
+  float b[3];
+  imu_math::frame_apply(R, acc, b);
+  return imu_math::accel_pitch_deg(b[0], b[2]);
+}
+
+static void test_imu_mounting_from_gravity(void) {
+  const float ups[][3] = {{0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {0, -1, 0}, {0.6f, 0.0f, -0.8f}, {0.1f, 0.7f, 0.7f}};
+  for (const auto& up : ups) {
+    float R[9];
+    imu_math::frame_from_orient(0, R);
+    float u[3] = {up[0], up[1], up[2]};
+    imu_math::frame_norm3(u);
+    TEST_ASSERT_TRUE(imu_math::frame_set_up(u, R));
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 0.0f, pitch_of(R, u));
+    // rows stay orthonormal and right-handed (x × y = z)
+    const float cx = R[1] * R[5] - R[2] * R[4], cy = R[2] * R[3] - R[0] * R[5], cz = R[0] * R[4] - R[1] * R[3];
+    TEST_ASSERT_FLOAT_WITHIN(1e-4, R[6], cx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4, R[7], cy);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4, R[8], cz);
+    // lean 20 deg towards an arbitrary horizontal direction f, call that forward
+    float f[3] = {R[0] * 0.3f - R[3] * 0.95f, R[1] * 0.3f - R[4] * 0.95f, R[2] * 0.3f - R[5] * 0.95f};
+    imu_math::frame_norm3(f);
+    const float c = cosf(20.0f / imu_math::RAD2DEG), s = sinf(20.0f / imu_math::RAD2DEG);
+    const float lean[3] = {c * u[0] - s * f[0], c * u[1] - s * f[1], c * u[2] - s * f[2]};
+    TEST_ASSERT_TRUE(imu_math::frame_set_forward(lean, R));
+    TEST_ASSERT_FLOAT_WITHIN(0.05, 20.0f, pitch_of(R, lean));
+    TEST_ASSERT_FLOAT_WITHIN(0.01, 0.0f, pitch_of(R, u));
+    const float small[3] = {u[0] - 0.05f * f[0], u[1] - 0.05f * f[1], u[2] - 0.05f * f[2]};
+    TEST_ASSERT_FALSE(imu_math::frame_set_forward(small, R));   // under 8 deg: refused
+  }
+  float R[9];
+  imu_math::frame_from_orient(0, R);
+  const float freefall[3] = {0.1f, 0.0f, 0.2f};
+  TEST_ASSERT_FALSE(imu_math::frame_set_up(freefall, R));
+}
+
+static void test_disarm_while_fallen_goes_idle(void) {
+  Rig r;
+  r.arm_and_balance();
+  r.pitch = 70.0f;
+  r.tick_alive(SRC_PHONE, 1);
+  TEST_ASSERT_EQUAL_INT(ST_FALLEN, r.s.state());
+  r.u8(SRC_PHONE, T_ARM, 0);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+  TEST_ASSERT_FALSE(r.s.faults() & F_TILT);
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  r.u8(SRC_PHONE, T_MODE, MODE_WHEELS_TEST);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());  // mode set, not armed yet
+  r.u8(SRC_PHONE, T_MODE, MODE_CALIBRATE_IMU);
+  TEST_ASSERT_EQUAL_INT(ST_CALIBRATING, r.s.state());
+}
+
 static void test_owner_refusal_and_phone_priority(void) {
   Rig r;
   r.arm_and_balance(SRC_PHONE);
@@ -561,6 +763,7 @@ int main(int, char**) {
   RUN_TEST(test_speed_integral_anti_windup);
   RUN_TEST(test_wheel_speed_clamps);
   RUN_TEST(test_yaw_ccw_makes_right_wheel_faster);
+  RUN_TEST(test_yaw_integral_closes_the_turn_rate_error);
   RUN_TEST(test_controller_is_deterministic);
   RUN_TEST(test_boot_to_idle_and_arm_wait);
   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
@@ -568,6 +771,13 @@ int main(int, char**) {
   RUN_TEST(test_drive3_maps_vx_and_w_ignores_vy);
   RUN_TEST(test_estop_latches_until_arm);
   RUN_TEST(test_fall_cutoff_and_auto_recover);
+  RUN_TEST(test_disarm_while_fallen_goes_idle);
+  RUN_TEST(test_imu_mounting_from_gravity);
+  RUN_TEST(test_direct_balances_a_pendulum_and_needs_the_integral);
+  RUN_TEST(test_direct_rests_at_upright_and_does_not_wind_past_full_duty);
+  RUN_TEST(test_direct_holds_position_with_a_wrong_upright_point);
+  RUN_TEST(test_direct_drive_command_sets_the_speed);
+  RUN_TEST(test_direct_drive_command_leans_the_target);
   RUN_TEST(test_owner_refusal_and_phone_priority);
   RUN_TEST(test_cmd_timeout_fault);
   RUN_TEST(test_low_battery_and_imu_fault);

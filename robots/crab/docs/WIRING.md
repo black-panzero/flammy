@@ -45,8 +45,12 @@ refused (bench builds with `-DCRAB_ALLOW_MISSING_SERVOS=1` skip that).
                                                                      +-- branch C: legs 4 + 5 (6 servos)
                                                                      `-- MP1584 buck -> 5 V -> ESP32-S3 5V pin
 ```
-- Servos run directly on the battery (STS3215 12 V version: 9-12.6 V). An STS3215 can draw ~2.7 A at
-  stall; a tripod loads ~9 servos, so plan for 6-10 A peaks. No single bus cable carries all 18.
+- Servos run directly on the battery. They are the STS3215 12 V 30 kg cm variant (ST-3215-C018, input range
+  4 to 14 V, `robots/parts/sts3215`); the pack is 9.0 to 12.6 V. Each servo draws 2.7 A at stall (12 V); a
+  tripod loads ~9 servos, so plan for 6-10 A peaks. No single bus cable carries all 18.
+- Each servo has two bus sockets side by side on its idler face (opposite the output shaft), between the rear
+  boss and the board cover. The mounts leave them open: the coxa servos' plugs come up through the deck
+  windows, the leg servos' plugs point sideways out of the leg on the rear-horn side.
 - Logic only on the buck. All grounds common at the distribution board.
 
 ## Sensors and status

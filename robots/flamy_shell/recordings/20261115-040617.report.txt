@@ -1,0 +1,19 @@
+Run 20261115-040617.jsonl
+robot flamy_shell  ·  1153 samples  ·  24.3 s  ·  upright point +0.00°
+
+States: 0.0s armed_wait  0.5s balancing  11.7s lowering  22.3s fallen  23.3s idle
+
+pitch_err: {'mean': 0.13, 'min': -0.02, 'max': 0.19, 'std': 0.06}
+wheel_v: {'max_abs': 1291.0}
+at_max_speed_pct: 92.9
+duty_saturated_pct: 92.9
+dir_corr: -0.64
+balancing_s: 11.25
+
+Findings:
+  - RUNAWAY: the wheels sat at full speed 93% of the balancing time while the pitch only moved 0.2°. The wheels are not moving the body: the IMU is not on the robot, or the robot is held / on a stand. Balancing only works with the robot on the floor (hold it loosely). Use the Tilt test for bench checks.
+  - SATURATION: motor duty at 100% for 93% of the balancing time: the motors cannot keep up (battery charge, the L298N's ~2 V drop, or gains too high).
+  - LOOP: the control loop's longest period was 40 ms (5 ms nominal).
+  - ROBOT @ 22.3s: fallen: not on the stand
+
+Commands: 1 (first: 11.7s arm)

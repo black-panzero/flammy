@@ -48,9 +48,17 @@ enum Id : uint8_t {
   NECK_PAN_DEG = 35,
   NECK_TILT_DEG = 36,
   NECK_SPEED_DPS = 37,
+  // direct balance law for DC motors without encoders (controller.h, DIRECT_BALANCE_PLAN.md)
+  BAL_MODE = 38,
+  BAL_KP = 39,
+  BAL_KI = 40,
+  BAL_KD = 41,
+  // command (like the neck params): 1 = "this pose is upright", 2 = "it now leans forward"; the firmware learns
+  // the IMU mounting from gravity and sets it back to 0 (imu_math frame_set_up / frame_set_forward)
+  IMU_CAL = 42,
 };
 
-constexpr uint8_t COUNT = 37;
+constexpr uint8_t COUNT = 42;
 constexpr uint8_t ALL = 0xFF;
 
 struct Def {

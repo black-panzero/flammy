@@ -1,0 +1,11 @@
+Run 20261115-005934.jsonl
+robot flamy_shell  ·  1514 samples  ·  30.3 s  ·  upright point -3.60°
+
+States: 0.0s wheels_test  28.3s idle
+
+balancing_s: 0
+
+Findings:
+  - Nothing unusual found.
+
+Commands: 78 (first: 21.4s drive, 21.5s drive, 21.5s drive, 21.6s drive, 21.6s drive, 21.7s drive)

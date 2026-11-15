@@ -18,9 +18,10 @@ from websockets.asyncio.server import ServerConnection, broadcast, serve
 
 from . import __version__, protocol as P, registry
 from . import setup as setup_mod
-from .firmware import FirmwareRunner, SerialError
+from .firmware import FirmwareRunner, SerialError, glob_ports
 from .http_static import StaticServer
-from .link import RobotLink
+from .link import RobotLink, parse_wifi_status, serial_port_of
+from . import run_report
 from .logs import LogBuffer
 from .missions import MissionRunner, Places
 from .phone import PhoneLink
@@ -45,6 +46,40 @@ PHONE_DRIVE_RECENT_S = 1.0   # a phone that drove this recently and drops -> sto
 PHONE_DRIVE_SILENCE_S = 0.6  # ... or goes silent this long after a non-zero drive
 PHONE_NAV_FRESH_S = 3.0      # `phone_nav` older than this is not put in the welcome
 DISCOVER_S = 1.5
+ARMED_STATES = ("armed_wait", "balancing", "wheels_test", "active", "getting_up", "lowering")
+USB_RECONNECT_S = 1.5   # after an upload: the board resets and boots in ~1 s
+
+
+async def scan_wifi() -> tuple:
+    """Nearby Wi-Fi networks as this computer sees them (NetworkManager), strongest first, one row per name:
+    ([{ssid, band, signal, secure, ok}], current_ssid). `ok` = has 2.4 GHz (the ESP32 has no 5 GHz)."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "nmcli", "-t", "-f", "IN-USE,SSID,FREQ,SIGNAL,SECURITY", "dev", "wifi", "list",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, stdin=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), 15.0)
+    except (OSError, asyncio.TimeoutError):
+        return [], None
+    by: Dict[str, Dict[str, Any]] = {}
+    current = None
+    for line in out.decode("utf-8", "replace").splitlines():
+        parts = re.split(r"(?<!\\):", line)
+        if len(parts) < 5:
+            continue
+        use, ssid, freq, sig, sec = (x.replace("\\:", ":") for x in parts[:5])
+        if not ssid:
+            continue
+        mhz = int(re.sub(r"\D", "", freq) or 0)
+        band = "2.4 GHz" if mhz and mhz < 3000 else "5 GHz" if mhz else ""
+        n = by.setdefault(ssid, {"ssid": ssid, "bands": set(), "signal": 0, "secure": bool(sec and sec != "--")})
+        n["bands"].add(band)
+        n["signal"] = max(n["signal"], int(sig or 0))
+        if use.strip() == "*":
+            current = ssid
+    nets = [{"ssid": n["ssid"], "band": " + ".join(sorted(b for b in n["bands"] if b)), "signal": n["signal"],
+             "secure": n["secure"], "ok": "2.4 GHz" in n["bands"]} for n in by.values()]
+    nets.sort(key=lambda n: (not n["ok"], -n["signal"]))
+    return nets, current
 
 
 class WebPhone:
@@ -120,6 +155,15 @@ class Studio:
         self.trainer = Trainer(self.broadcast, self.active)
         self.arena = Arena(self.broadcast, self.robot_id, log=lambda lv, tx: self.logbuf.add(lv, tx, "studio"))
         self.firmware = FirmwareRunner(self.broadcast, cfg.pio, cfg.pio_lock)
+        self.firmware.on_finish = self._on_firmware_done
+        self._usb_resume: Optional[str] = None   # the USB port the link gave up for an upload
+        self._pitch_hist: Deque[tuple] = collections.deque()   # (t, pitch_deg) of the last ~0.6 s, for `trim_here`
+        self._imu_cal_log: Optional[str] = None   # the robot's answer to the last imu_cal command
+        self._auto_rec = False                    # the recording running now was started by an arm (stops itself)
+        self._runaway: Deque[tuple] = collections.deque()   # (t, pitch, |v|) while balancing, for the live warning
+        self._runaway_warned = False
+        self._auto_rec_idle: Optional[float] = None
+        self._tilt_task: Optional[asyncio.Task] = None
         self.places = Places(self.shared_dir)
         self.missions = MissionRunner(self, self.places, self._mission_emit)
         self.missions.history = self.active.mission_history()
@@ -190,7 +234,31 @@ class Studio:
             if self.sim.running:
                 await self.link.connect("sim")
         elif self.cfg.robot_addr and self.cfg.robot_addr != "none":
-            await self.link.connect("real", self.cfg.robot_addr)
+            addr = self.cfg.robot_addr
+            if addr == "auto":
+                addr = self._saved_robot_addr() or "auto"
+            self.link.serial_baud = self.firmware.tool(self.active).monitor_baud()
+            await self.link.connect("real", addr)
+
+    def _saved_robot_addr(self) -> Optional[str]:
+        """Where this workspace's robot was last reached: its USB port if that board is plugged in, else the
+        Wi-Fi address it reported, else the last address used."""
+        d = self.active.link_settings()
+        last, wifi = d.get("last_addr"), d.get("wifi_addr")
+        port = serial_port_of(last)
+        if port:
+            if Path(port).exists():
+                return last
+            return wifi or None
+        return last or wifi
+
+    def usb_ports(self) -> list:
+        return glob_ports()
+
+    def _default_usb_port(self) -> Optional[str]:
+        ports = glob_ports()
+        best = next((p for p in ports if p.get("likely_esp32")), ports[0] if ports else None)
+        return best["port"] if best else None
 
     async def stop(self) -> None:
         log.info("shutting down")
@@ -419,6 +487,7 @@ class Studio:
             if await self.start_sim():
                 await self.link.connect("sim")
         elif ws.last_addr():
+            self.link.serial_baud = self.firmware.tool(ws).monitor_baud()
             await self.link.connect("real", ws.last_addr())
         self._evaluate_checks(broadcast_changes=False)
         self._send_workspace_state()
@@ -836,8 +905,11 @@ class Studio:
                     "addr": f"phone {self.phone.name}" + (f" ({self.phone.addr})" if self.phone.addr else ""),
                     "rtt_ms": self.phone.rtt_ms, "connected": True, "robot": self.robot_id}
         st = self.link.status()
+        saved = self.active.link_settings()
         return {"type": "link", "target": st["target"], "transport": tr, "addr": st["addr"],
-                "rtt_ms": st["rtt_ms"], "connected": st["connected"], "robot": self.robot_id}
+                "rtt_ms": st["rtt_ms"], "connected": st["connected"], "robot": self.robot_id,
+                "via": st["via"], "error": st["error"], "wifi": self.link.wifi, "wifi_failed": self.link.wifi_failed,
+                "saved": {k: saved.get(k) for k in ("last_addr", "wifi_addr", "wifi_ssid")}}
 
     def _send_link(self) -> None:
         msg = self.link_status()
@@ -887,6 +959,18 @@ class Studio:
             self.broadcast(d)
         elif t == P.LOG:
             self.logbuf.add(d["level"], d["text"], "robot")
+            self.recorder.event("log", {"level": d["level"], "text": d["text"]})
+            if d["text"].startswith("IMU mounting"):
+                self._imu_cal_log = d["text"]
+            if d["text"] in ("params saved", "IMU mounting saved"):
+                # the robot's stored values are now what it runs: the Tune page's "saved" must follow, or its
+                # Revert would send stale values (it once switched the balance law back)
+                self.broadcast({"type": "param_saved"})
+            w = parse_wifi_status(d["text"])
+            if w and w["mode"] == "sta" and w["ip"]:
+                self.active.save_wifi(w["ip"], w["ssid"])
+            elif d["text"].startswith("Wi-Fi credentials cleared"):
+                self.active.save_wifi(None, None)
             self._setup_log(d["text"])
             self._move_log(d["text"])
         elif t == P.ACK:
@@ -943,6 +1027,11 @@ class Studio:
         d["type"] = "state"
         d["rx_hz"] = len(q)
         self.last_state = d
+        self._auto_record(d.get("state_name"), now)
+        self._watch_runaway(d, now)
+        self._pitch_hist.append((now, d.get("pitch_deg")))
+        while self._pitch_hist and now - self._pitch_hist[0][0] > 0.6:
+            self._pitch_hist.popleft()
         self.recorder.state(d)
         if now - self._last_ui_state >= 1.0 / UI_STATE_HZ - 0.002:
             self._last_ui_state = now
@@ -1300,6 +1389,20 @@ class Studio:
             self._param_snapshot()
         elif t == "connect":
             await self._connect(str(msg.get("target", "sim")), msg.get("addr"))
+        elif t == "wifi":
+            await self._wifi(msg, ws)
+        elif t == "tilt_test":     # bench check: wheels follow the tilt (no balancing), see _tilt_loop
+            await self._tilt_test(bool(msg.get("on")))
+        elif t == "trim_here":     # "this is upright" (step 1) / "this is leaning forward" (step 2): IMU mounting
+            await self._trim_here(ws, 2 if msg.get("forward") else 1)
+        elif t == "robot_reset":   # reboot the board over the USB cable (clears latched faults)
+            ok = bool(self.link.serial) and not self.armed() and await self.link.serial.reset_board()
+            self.logbuf.add("info" if ok else "warn", f"{self.active.name} restarted over USB" if ok else
+                            "restart needs the USB link and a disarmed robot", "studio")
+            if ok:
+                self.last_state = None
+        elif t == "usb_ports":
+            await self._reply(ws, {"type": "usb_ports", "ports": self.usb_ports()})
         elif t == "record":
             if msg.get("on"):
                 self.recorder.start({"link": self.link_status(), "robot": self.robot_id})
@@ -1373,7 +1476,11 @@ class Studio:
             if not self._robot_connected():
                 return await refuse("No robot connected: start the sim or connect to the robot first")
             self.robot_mode(mode)
-            self.broadcast(setup_mod.action_message(rid, name, "done", step, [f"MODE {mode} sent"]))
+            lines = [f"MODE {mode} sent"]
+            if mode == "wheels_test":      # the robot only turns its wheels while armed in this mode
+                self.robot_arm(True)
+                lines.append("ARM sent: the wheels now follow the drive controls (Live page)")
+            self.broadcast(setup_mod.action_message(rid, name, "done", step, lines))
         elif name.startswith("firmware."):
             act = name.split(".", 1)[1]
             if act not in ("build", "upload", "clean", "test"):
@@ -1586,6 +1693,15 @@ class Studio:
                 return
         if target not in ("sim", "real"):
             raise ValueError(f"unknown target {target!r}")
+        self.link.serial_baud = self.firmware.tool(self.active).monitor_baud()
+        if target == "real" and addr in ("usb", "usb:", "usb:auto"):
+            port = self._default_usb_port()
+            if not port:
+                self.logbuf.add("warn", "no USB serial port found: plug the board in (data cable)", "studio")
+                self._send_link()
+                return
+            addr = "usb:" + port
+        self._usb_resume = None
         self._sim_wanted = target == "sim"
         self.direct = True
         self.last_state = None
@@ -1633,6 +1749,18 @@ class Studio:
         def reply(m: Dict[str, Any]) -> None:
             asyncio.ensure_future(self._reply(ws, m))
         port = msg.get("port") or None
+        if action == "upload" and self.link.serial_path and not fw.busy and not self.armed():
+            usb = self.link.serial_path
+            port = port or usb
+            if port == usb:
+                self._usb_resume = usb
+                self.logbuf.add("info", f"USB link paused: {usb} is needed for the upload", "studio")
+                await self.link.close()
+        if action == "monitor" and port and port == self.link.serial_path:
+            reply({"type": "firmware_monitor", "robot": active.id, "open": False, "port": port,
+                   "baud": msg.get("baud"), "error": f"the robot link is using {port} over USB: its logs are on the "
+                                                     "Logs page (disconnect the robot to use the raw monitor)"})
+            return
         if action in ("build", "upload", "clean", "test"):
             env = msg.get("env") or None
             job_id = fw.start(active, action, str(env) if env else None, str(port) if port else None,
@@ -1667,6 +1795,243 @@ class Studio:
                 reply(m)
         else:
             raise ValueError(f"unknown firmware action {action!r}")
+
+    def _auto_record(self, state: Optional[str], now: float) -> None:
+        """Every armed run on the real robot is recorded: start when it arms, stop 2 s after it is back to
+        idle / fallen / e-stop, then write a report (perceptx_studio/run_report.py) next to the recording."""
+        if self.link.target != "real":
+            return
+        armed = state in ARMED_STATES
+        if armed and not self.recorder.active:
+            params = {registry.param_name(i, self.schema): v for i, v in sorted(self.link.params.items())}
+            self.recorder.start({"auto": True, "robot": self.robot_id, "link": self.link_status(), "params": params,
+                                 "info": self.last_info})
+            self._auto_rec, self._auto_rec_idle = True, None
+            self.logbuf.add("info", f"recording this run → {self.recorder.file.name}", "studio")
+            self._send_recording()
+        elif self._auto_rec and self.recorder.active:
+            if armed:
+                self._auto_rec_idle = None
+            elif self._auto_rec_idle is None:
+                self._auto_rec_idle = now
+            elif now - self._auto_rec_idle > 2.0:
+                path = self.recorder.file
+                self.recorder.stop()
+                self._auto_rec, self._auto_rec_idle = False, None
+                self._send_recording()
+                if path:
+                    asyncio.ensure_future(self._report(path))
+
+    def _watch_runaway(self, d: Dict[str, Any], now: float) -> None:
+        """Balancing with the wheels pinned at max speed for 1.5 s while the pitch hardly moves = the wheels are
+        not moving the body (robot held / on a stand / IMU off the robot). Warn once per arm."""
+        if d.get("state_name") != "balancing":
+            self._runaway.clear()
+            if d.get("state_name") in ("idle", "estop"):
+                self._runaway_warned = False
+            return
+        vmax = float(self.link.params.get(registry.resolve_param("max_speed_mm_s", self.schema), 900.0) or 900.0)
+        v = abs((d.get("v_left") or 0) + (d.get("v_right") or 0)) / 2
+        self._runaway.append((now, d.get("pitch_deg") or 0.0, v))
+        while self._runaway and now - self._runaway[0][0] > 1.5:
+            self._runaway.popleft()
+        if self._runaway_warned or len(self._runaway) < 20 or now - self._runaway[0][0] < 1.4:
+            return
+        ps = [x[1] for x in self._runaway]
+        if all(x[2] >= 0.9 * vmax for x in self._runaway) and max(ps) - min(ps) < 3.0:
+            self._runaway_warned = True
+            self.logbuf.add("warn", "Wheels at max speed but the body is not moving: balancing only works with the "
+                                    "robot on the floor (the wheels must move the body). On a stand or held in the "
+                                    "air the wheels keep speeding up. Use the Tilt test for bench checks.", "studio")
+
+    async def _report(self, path: Path) -> None:
+        try:
+            out = await asyncio.to_thread(run_report.write_report, Path(path))
+            self.logbuf.add("info", f"run recorded: {out['summary_line']} (report {out['report'].name})", "studio")
+            self.broadcast({"type": "run_report", "robot": self.robot_id, "file": str(path), **{
+                k: (str(v) if isinstance(v, Path) else v) for k, v in out.items()}})
+        except Exception as e:  # a report must never break Studio
+            log.warning("run report for %s failed: %s", path, e)
+
+    async def _tilt_test(self, on: bool) -> None:
+        """Tilt test (bench, wheels in the air): the wheels turn at a speed proportional to the lean from the
+        upright point, nothing integrates, so they stop when you hold it upright. It checks the signs the
+        balance loop relies on: lean forward -> both wheels forward. Runs in the wheels-test mode; ARM is
+        Studio's, so DRIVE is accepted."""
+        if self._tilt_task is not None:
+            self._tilt_task.cancel()
+            self._tilt_task = None
+        if not on:
+            self.link.stop_drive()
+            self.robot_arm(False)
+            self.robot_mode("balance")
+            self.broadcast({"type": "tilt_test", "on": False})
+            return
+        if not (self.link.connected and self.link.target == "real"):
+            self.logbuf.add("warn", "tilt test: connect the robot first", "studio")
+            self.broadcast({"type": "tilt_test", "on": False})
+            return
+        state = lambda: (self.last_state or {}).get("state_name")
+        if state() in ("resting", "fallen"):         # parked on the tail / down: go idle first (hold the robot)
+            self.robot_mode("idle")
+            await asyncio.sleep(0.3)
+        self.robot_mode("wheels_test")
+        await asyncio.sleep(0.3)
+        if state() != "idle":                        # never ARM from anything else: it could start a get-up
+            self.logbuf.add("warn", f"tilt test needs the robot idle (it is {state()}): disarm, lift it and try again",
+                            "studio")
+            self.robot_mode("balance")
+            self.broadcast({"type": "tilt_test", "on": False})
+            return
+        self.robot_arm(True)
+        await asyncio.sleep(0.5)
+        if state() != "wheels_test":
+            self.robot_arm(False)
+            self.robot_mode("balance")
+            self.logbuf.add("warn", f"tilt test: the robot went {state()} instead of the wheels test: disarmed",
+                            "studio")
+            self.broadcast({"type": "tilt_test", "on": False})
+            return
+        self._tilt_task = asyncio.create_task(self._tilt_loop())
+        self.broadcast({"type": "tilt_test", "on": True})
+        self.logbuf.add("info", "tilt test: lean the robot forward and back; the wheels follow the lean", "studio")
+
+    async def _tilt_loop(self) -> None:
+        K_MM_S_PER_DEG, DEADBAND_DEG, V_MAX = 40.0, 1.0, 400.0
+        started = time.monotonic()
+        try:
+            while True:
+                await asyncio.sleep(0.04)
+                st = self.last_state or {}
+                if time.monotonic() - started > 1.5 and st.get("state_name") != "wheels_test":
+                    self.logbuf.add("warn", f"tilt test stopped: the robot is {st.get('state_name')}", "studio")
+                    break
+                pid = registry.resolve_param("pitch_trim_deg", self.schema)
+                e = float(st.get("pitch_deg") or 0.0) - float(self.link.params.get(pid, 0.0))
+                e = 0.0 if abs(e) < DEADBAND_DEG else e - math.copysign(DEADBAND_DEG, e)
+                v = max(-V_MAX, min(V_MAX, K_MM_S_PER_DEG * e))
+                self.link.drive(v, 0.0)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            self.link.stop_drive()
+        self._tilt_task = None
+        self.broadcast({"type": "tilt_test", "on": False})
+
+    async def _trim_here(self, ws: Optional[ServerConnection] = None, step: int = 1) -> None:
+        """"Set upright here" (step 1) / "Set forward" (step 2): the firmware learns how the IMU is mounted from
+        gravity (param imu_cal), so the chip can sit in any orientation. Step 1: the pose held now becomes pitch 0
+        (pitch_trim_deg -> 0). Step 2, leaning forward >= 8 deg: fixes which way is forward. Disarmed, held still.
+        The robot stores the result itself; its log line is the answer."""
+        async def result(ok: bool, text: str) -> None:
+            self.logbuf.add("info" if ok else "warn", text, "studio")
+            await self._reply(ws, {"type": "trim_result", "ok": ok, "text": text, "step": step})
+        st = self.last_state or {}
+        if not self._robot_connected() or not st:
+            return await result(False, "Connect the robot first")
+        if st.get("state_name") not in ("idle", "fallen", "resting"):
+            return await result(False, "Disarm first, then hold it still")
+        if "imu" in (st.get("fault_names") or []):
+            return await result(False, "The IMU is not answering: check the MPU wires")
+        try:
+            pid = registry.resolve_param("imu_cal", self.schema)
+        except (KeyError, ValueError):
+            return await result(False, f"{self.active.name} has no IMU mounting calibration")
+        self._imu_cal_log = None
+        self.robot_param_set(pid, float(step))
+        for _ in range(30):                      # the robot averages 0.5 s, then logs the outcome
+            await asyncio.sleep(0.1)
+            if self._imu_cal_log:
+                break
+        text = self._imu_cal_log
+        if not text:
+            return await result(False, "No answer from the robot (old firmware? flash it from the Firmware page)")
+        ok = "failed" not in text and "refused" not in text
+        if ok and step == 1:
+            # the robot zeroed its own pitch_trim_deg: read it back so the Tune page and Live show it
+            self.link.send(P.PARAM_GET, P.param_get(registry.resolve_param("pitch_trim_deg", self.schema)))
+            text = "Upright set: this pose now reads 0°. Next: lean it forward and press Set forward."
+        elif ok:
+            text = "Forward set: leaning this way now reads positive pitch."
+        await result(ok, text.replace("IMU mounting failed: ", "").replace("IMU mounting refused: ", "").capitalize()
+                     if not ok else text)
+
+    def _on_firmware_done(self, job: Dict[str, Any]) -> None:
+        """After an upload: connect to the freshly flashed robot over USB (or give the link its port back)."""
+        if job.get("action") != "upload" or job.get("robot") != self.robot_id:
+            return
+        resume, self._usb_resume = self._usb_resume, None
+        if job.get("status") != "done" and not resume:
+            return
+        if self.link.connected and self.link.target == "real":
+            return                              # already on the robot (over Wi-Fi)
+        port = resume or job.get("port") or self._default_usb_port()
+        if not port or re.match(r"^\d+\.\d+\.\d+\.\d+", str(port)):
+            return                              # flashed over Wi-Fi: the link (Wi-Fi or USB) reconnects by itself
+
+        async def go() -> None:
+            await asyncio.sleep(USB_RECONNECT_S)
+            if self.link.connected and self.link.target == "real":
+                return
+            if job.get("status") == "done":
+                self.logbuf.add("info", f"flashed: connecting to {self.active.name} over USB {port}", "studio")
+            await self._connect("real", "usb:" + port)
+        asyncio.ensure_future(go())
+
+    async def _wifi(self, msg: Dict[str, Any], ws: Optional[ServerConnection] = None) -> None:
+        """`wifi`: set | forget | status | use (STUDIO_API.md "Robot Wi-Fi"). Credentials go to the robot only
+        (FWP1 WIFI_SET over the current link); Studio never stores the password."""
+        action = str(msg.get("action", ""))
+        if action == "scan":           # the networks this computer sees (no robot needed)
+            nets, current = await scan_wifi()
+            await self._reply(ws, {"type": "wifi_networks", "networks": nets, "current": current})
+            return
+
+        async def result(ok: bool, text: str, **extra: Any) -> None:
+            self.logbuf.add("info" if ok else "warn", text, "studio")
+            await self._reply(ws, {"type": "wifi_result", "action": action, "ok": ok, "text": text, **extra})
+
+        on_robot = self.link.connected and self.link.target == "real"
+        if action in ("set", "forget", "status") and not on_robot:
+            await result(False, f"Connect {self.active.name} first (USB is easiest)")
+            return
+        if action == "set":
+            ssid, pw = str(msg.get("ssid") or "").strip(), str(msg.get("password") or "")
+            if not ssid or len(ssid.encode()) > 32:
+                await result(False, "Network name must be 1 to 32 bytes")
+                return
+            if len(pw.encode()) > 64 or 0 < len(pw) < 8:
+                await result(False, "Wi-Fi passwords are 8 to 63 characters (empty for an open network)")
+                return
+            if self.armed():
+                await result(False, "Disarm first")
+                return
+            self.link.wifi = {"mode": "joining", "ip": None, "ssid": ssid, "t": time.time()}
+            self.link.wifi_set(ssid, pw)
+            self._send_link()
+            await result(True, f"sent: {self.active.name} is joining '{ssid}' (up to 20 s)")
+        elif action == "forget":
+            self.link.wifi_set("", "")
+            await result(True, f"{self.active.name} forgets its network and opens its own hotspot")
+        elif action == "status":
+            self.link.send(P.HELLO, P.hello(P.SRC_STUDIO, self.link.name))
+            await result(True, "asked the robot for its Wi-Fi status")
+        elif action == "use":
+            ip = str(msg.get("addr") or (self.link.wifi or {}).get("ip") or
+                     self.active.link_settings().get("wifi_addr") or "").strip()
+            if not ip:
+                await result(False, "The robot has not reported a Wi-Fi address yet")
+                return
+            found = await self.link.scan(DISCOVER_S, dest=ip.split(":")[0])
+            if not found:
+                ssid = (self.link.wifi or {}).get("ssid") or self.active.link_settings().get("wifi_ssid") or "its network"
+                await result(False, f"No answer from {ip}: put this computer on '{ssid}' and try again "
+                                    "(the USB link stays up)")
+                return
+            await self._connect("real", ip)
+            await result(True, f"connected over Wi-Fi at {ip}; Studio uses it from now on")
+        else:
+            raise ValueError(f"unknown wifi action {action!r}")
 
     async def _mission(self, msg: Dict[str, Any]) -> None:
         action = msg.get("action")

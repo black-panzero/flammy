@@ -41,10 +41,14 @@ const wrapDeg = (d) => ((d + 540) % 360) - 180;
 //   now          ms; with perception.t it gives the age of the picture
 //   robotState   last Studio `state` message, stateAge its age in ms (optional)
 //   imu          { tiltDeg, bumpG } from createImuMonitor().read() (optional)
+//   phoneInHand  true when the phone is not riding on the robot it drives (the virtual robot, driven by what the
+//                camera of a hand-held phone sees). A knock on the phone then says nothing about the robot, so bumps
+//                are ignored; tipping the phone far from where it was takes the floor out of the picture, so the
+//                drive pauses ('phone_tilt', no halt) until it is held as before.
 //   maxBack      cap on reverse speed in m/s (autopilot backs up blind, so slowly; manual driving leaves it out)
 //   limits       overrides of NAV_DEFAULTS (maxV, maxW, ...)
 // Returns { v, w, stop, halt, reason }. reason: '' | 'dark' | 'stale' | 'no_camera' | 'no_robot' | 'not_ready' |
-// 'fallen' | 'estop' | 'tilt' | 'bump' | 'blocked' | 'learning'. Only the first group up to 'bump' sets stop;
+// 'fallen' | 'estop' | 'tilt' | 'bump' | 'phone_tilt' | 'blocked' | 'learning'. Only the first group up to 'phone_tilt' sets stop;
 // 'blocked' and 'learning' take the forward speed away and leave turning.
 export function safetyFilter(v, w, ctx = {}) {
   const L = { ...NAV_DEFAULTS, ...(ctx.limits || {}) };
@@ -60,7 +64,9 @@ export function safetyFilter(v, w, ctx = {}) {
   if (st.state_name === 'balancing' && Number.isFinite(st.pitch_deg) && Math.abs(st.pitch_deg) > L.pitchLimitDeg) return stop('tilt', true);
 
   const imu = ctx.imu;
-  if (imu) {
+  if (imu && ctx.phoneInHand) {
+    if (Number.isFinite(imu.tiltDeg) && imu.tiltDeg > L.tiltLimitDeg) return stop('phone_tilt', false);
+  } else if (imu) {
     if (Number.isFinite(imu.tiltDeg) && imu.tiltDeg > L.tiltLimitDeg) return stop('tilt', true);
     if (Number.isFinite(imu.bumpG) && imu.bumpG > L.bumpLimitG) return stop('bump', true);
   }
@@ -206,7 +212,7 @@ export function createNavigator(options = {}) {
     if (st && Number.isFinite(st.heading_deg)) { if (lastHeading != null) headingStep = wrapDeg(st.heading_deg - lastHeading); lastHeading = st.heading_deg; }
     if (mode === 'stop') { v = 0; w = 0; return { v: 0, w: 0, status: 'stopped', reason: '', mode, halt: false }; }
 
-    const ctx = { perception: p, now: input.now, robotState: st, stateAge: input.stateAge, imu: input.imu, limits: cfg, maxBack: cfg.backV };
+    const ctx = { perception: p, now: input.now, robotState: st, stateAge: input.stateAge, imu: input.imu, phoneInHand: !!input.phoneInHand, limits: cfg, maxBack: cfg.backV };
     const pre = safetyFilter(0, 0, ctx);
     if (pre.stop) {
       v = 0; w = 0;
@@ -261,6 +267,7 @@ const WHY = {
   estop: 'The robot was stopped',
   tilt: 'Leaning too far, stopped',
   bump: 'Bumped into something, stopped',
+  phone_tilt: 'The phone tipped too far, waiting',
 };
 export function explain(status, reason) {
   if (status === 'safety') return WHY[reason] || 'Stopped to be safe';

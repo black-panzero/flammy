@@ -43,6 +43,11 @@ const Def TABLE[COUNT] = {
     {35, "neck_pan_deg", 0.0f, -90.0f, 90.0f},
     {36, "neck_tilt_deg", 0.0f, -30.0f, 60.0f},
     {37, "neck_speed_dps", 180.0f, 10.0f, 600.0f},
+    {38, "bal_mode", 0.0f, 0.0f, 1.0f},  // 1 = direct law (PID on tilt -> duty); default_of() makes it 1 on the TT DC robots
+    {39, "bal_kp", 0.08f, 0.0f, 1.0f},
+    {40, "bal_ki", 0.5f, 0.0f, 5.0f},
+    {41, "bal_kd", 0.0025f, 0.0f, 0.1f},
+    {42, "imu_cal", 0.0f, 0.0f, 2.0f},
 };
 
 namespace {
@@ -63,6 +68,7 @@ const Override PROFILE[] = {
     {15, 66.0f},     // wheel_diameter_mm
     {16, 155.5f},    // track_mm
     {19, 6600.0f},   // vbat_low_mv
+    {24, 0.3f},      // kp_motor_dc: duty per m/s2 of wheel acceleration (about m r / 2 T_stall for this robot)
     {32, 0.0f},      // front_stand_enable
 };
 // PROFILE-END
@@ -83,6 +89,7 @@ const Override PROFILE[] = {
     {15, 100.0f},    // wheel_diameter_mm
     {16, 149.0f},    // track_mm
     {19, 6600.0f},   // vbat_low_mv
+    {24, 0.3f},      // kp_motor_dc: duty per m/s2 of wheel acceleration (about m r / 2 T_stall for this robot)
     {32, 0.0f},      // front_stand_enable
 };
 // SHELL-END
@@ -97,6 +104,9 @@ float default_of(const Def& d) {
   for (uint8_t i = 0; i < N_PROFILE; ++i) {
     if (PROFILE[i].id == d.id) return clamp(d, PROFILE[i].value);
   }
+#if defined(FLAMY_ROBOT_DC) || defined(FLAMY_ROBOT_SHELL)
+  if (d.id == BAL_MODE) return 1.0f;  // TT DC motors without encoders: the direct balance law
+#endif
   return d.def;
 }
 

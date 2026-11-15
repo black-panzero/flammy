@@ -35,6 +35,8 @@ sys.path.insert(0, HERE)
 import rover6_geometry as G  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "parts", "tt_motor"))
 import tt_motor as TT  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "parts", "sts3215"))
+import sts3215 as STS  # noqa: E402
 
 ROBOT = os.path.dirname(HERE)
 BUILD = os.environ.get("ROVER6_BUILD", os.path.join(HERE, "build"))
@@ -156,31 +158,38 @@ def node(name):
     return next(n for n in TREE if n["name"] == name)
 
 
-# STS3215 serial bus servo (45.2 x 24.7 x 35 mm, ears 54 mm), modelled with its output shaft along +axis
-SV_L, SV_W, SV_H, SV_SHAFT = 45.2, 24.7, 35.0, 11.0     # shaft 11 mm from one end of the case
+# Feetech STS3215 serial bus servo: the shared model in robots/parts/sts3215 (no ears; it is screwed through the
+# eight 2 mm self-tapping holes in its output and idler faces).  Rover 6 uses the 7.4 V variant on its 2S pack.
+SERVO = STS.VARIANTS[P["servo_variant"]]
+SERVO_NOTE = SERVO["name"]
+SCREW_D = 2.2                        # clearance hole for the ST2.0 case screws
+SAD_T, SAD_W = 3.0, 2.6              # steering saddle: plate thickness on the idler face, flank wall thickness
+FIT = 0.3                            # printed part to servo case
 
 
-def sts3215(name, link, out_pt, out_dir, long_dir, note):
-    """Servo whose output (horn face) is at out_pt, pointing along out_dir (a unit axis vector), the case running
-    along long_dir from the shaft end.  Adds case + ears (55 g) and the horn (render detail)."""
+def sts3215(name, link, pl, note):
+    """One servo placed by pl = STS.place(...).  Without horns here: the steering horn is a part of the steer link
+    (steer_horn) and the hip horn is drawn with the hip servo; no rear horn is fitted on this robot."""
+    for nm, sh, col, mass, mat in STS.parts(pl, horn=False, rear_horn=False):
+        add(f"{name}_{nm if nm != 'connector' else 'conn'}", link, sh,
+            {"case": C["servo"], "caps": C["motor_cap"], "connector": STS.COLORS["sts_conn"]}[nm], mass=mass,
+            material=mat, note=note if nm == "case" else "")
 
-    od, ld = out_dir, long_dir
-    # local axes: a = out_dir, b = long_dir, c = a x b
-    c = (od[1] * ld[2] - od[2] * ld[1], od[2] * ld[0] - od[0] * ld[2], od[0] * ld[1] - od[1] * ld[0])
 
-    def blk(a0, a1, b0, b1, c0, c1):
-        pts = []
-        for aa in (a0, a1):
-            for bb in (b0, b1):
-                for cc in (c0, c1):
-                    pts.append([out_pt[i] + aa * od[i] + bb * ld[i] + cc * c[i] for i in range(3)])
-        xs, ys, zs = zip(*pts)
-        return box(min(xs), max(xs), min(ys), max(ys), min(zs), max(zs))
-    case = blk(-SV_H, -2.5, -SV_SHAFT, SV_L - SV_SHAFT, -SV_W / 2, SV_W / 2)
-    ears = blk(-SV_H + 8.0, -SV_H + 10.5, -SV_SHAFT - 4.5, SV_L - SV_SHAFT + 4.5, -SV_W / 2, SV_W / 2)
-    boss = blk(-2.5, 0.0, -6.0, 6.0, -6.0, 6.0)
-    add(f"{name}_case", link, fuse([case, ears]), C["servo"], mass=53.0, material="servo", note=note)
-    add(f"{name}_boss", link, boss, C["motor_cap"], mass=2.0, material="PA")
+def idler_plate(x0, x1, half_w):
+    """Printed plate that sits on the idler-face rails of a servo (servo local frame): window for the board cover,
+    the two bus plugs and their cables, a hole for the rear boss, four holes for the ST2.0 screws."""
+    z0, z1 = STS.Z_BOTTOM_RAIL - SAD_T, STS.Z_BOTTOM_RAIL
+    pl = rbox(x0, x1, -half_w, half_w, z0, z1, 2.0, "z")
+    tools = [rbox(-30.2, -11.2, -STS.CONN_Y - 0.6, STS.CONN_Y + 0.6, z0 - 1, z1 + 1, 1.0, "z"),
+             cyl(4.2, SAD_T + 2, (0, 0, z0 - 1), (0, 0, 1))]
+    tools += [cyl(SCREW_D / 2, SAD_T + 2, (x, y, z0 - 1), (0, 0, 1)) for x, y, _ in STS.mount_holes("bottom")]
+    return cut(pl, tools)
+
+
+def screw_heads(pl, pts, direction, d=3.8, h=1.3):
+    """Pan heads of the ST2.0 screws at local points pts, standing out along local `direction` (+1 / -1 in z)."""
+    return pl(fuse([cyl(d / 2, h, (x, y, z if direction > 0 else z - h), (0, 0, 1)) for x, y, z in pts]))
 
 
 # =========================================================================== BASE LINK (body)
@@ -193,6 +202,9 @@ ZD = Z1 - DECK_T
 CR = P["corner_r"]
 WALL = P["wall"]
 
+HIP_Y = HW - 4.5                                # |y| of the hip horn's outer face (the rocker sleeve bolts on here)
+HIP_ARM = 6.0                                   # hip cradle flank thickness
+HIP_BOLTS = [(hx, hz) for hx in (-29.0, 24.0) for hz in (-(STS.W / 2 + FIT + HIP_ARM / 2), STS.W / 2 + FIT + HIP_ARM / 2)]
 outer = rbox(L0, L1, -HW, HW, Z0, ZD, CR, "z")
 try:
     outer = outer.makeFillet(5.0, [e for e in outer.Edges if abs(e.BoundBox.ZMax - Z0) < 1e-6 and abs(e.BoundBox.ZMin - Z0) < 1e-6])
@@ -204,12 +216,14 @@ shell = outer.cut(inner)
 hip_out = []
 for sy in (-1, 1):
     hip_out.append(cyl(24.0, 10.0, (0, sy * HW, 0), (0, sy, 0)))
-    hip_out.append(rbox(-30, 30, sy * (HW - WALL), sy * (HW - 6.0), -16, 16, 3.0, "y"))
+    hip_out.append(rbox(-38, 31, sy * (HW - WALL), sy * (HW - 6.0), -21, 21, 3.0, "y"))       # pad the hip cradle bolts to
 shell = fuse([shell] + hip_out)
 tools = []
 for sy in (-1, 1):
     tools.append(cyl(21.0, 9.0, (0, sy * (HW + 2.0), 0), (0, sy, 0)))              # bearing seat
-    tools.append(cyl(13.0, 30.0, (0, sy * (HW - 12.0), 0), (0, sy, 0)))             # shaft bore through the wall
+    tools.append(cyl(15.6, 30.0, (0, sy * (HW - 12.0), 0), (0, sy, 0)))             # sleeve bore through the wall
+    for hx, hz in HIP_BOLTS:                                                        # 4 x M3 from outside into the hip cradle
+        tools.append(cyl(1.7, 12.0, (hx, sy * (HW - 8.0), hz), (0, sy, 0)))
 for k in range(4):                                                                  # rear cooling slots
     zz = Z0 + 18 + 8 * k
     tools.append(box(L0 - 1, L0 + WALL + 1, -36, 36, zz, zz + 3.5))
@@ -219,9 +233,27 @@ for sy in (-1, 1):
     brg = cyl(21.0, 7.0, (0, sy * (HW + 2.0), 0), (0, sy, 0)).cut(cyl(15.0, 20, (0, sy * HW, 0), (0, sy, 0)))
     add(f"hip_bearing_{'l' if sy > 0 else 'r'}", "base", brg, C["metal"], mass=14.0, material="steel",
         note="6806-2RS thin bearing 30x42x7 (hip)")
-    # hip servo inside the tub, output along +-y at the hip axis, case running back
-    sts3215(f"hip_servo_{'l' if sy > 0 else 'r'}", "base", (0, sy * (HW - 4.5), 0), (0, sy, 0), (-1, 0, 0),
-            "Feetech STS3215 hip servo (rocker), id " + ("1" if sy > 0 else "2"))
+    # hip servo inside the tub, output along +-y at the hip axis, case running back.  It sits in a printed U cradle:
+    # a plate on its idler face (4 x ST2.0 x 6 from the idler side, on the bench) with two flanks along the case
+    # sides that reach the pad on the tub wall, where 4 x M3 x 10 from OUTSIDE the tub go into heat-set inserts.
+    sd = "l" if sy > 0 else "r"
+    hp = STS.place((0, sy * HIP_Y, 0), (0, sy, 0), (-1, 0, 0))
+    sts3215(f"hip_servo_{sd}", "base", hp, SERVO_NOTE + " hip servo (rocker), id " + ("1" if sy > 0 else "2"))
+    add(f"hip_servo_{sd}_horn", "base", hp(STS.solids()["horn"]), C["horn"], mass=3.0, material="aluminium",
+        note="STS3215 output horn (25T), M3 x 6 centre screw")
+    z_pad = STS.HORN_FACE - (HIP_Y - (HW - 6.0))             # servo-local z of the pad's inner face
+    yw = STS.W / 2 + FIT
+    cradle = fuse([idler_plate(-STS.FAR - FIT, STS.NEAR + FIT, yw + HIP_ARM)]
+                  + [rbox(-STS.FAR - FIT, 28.5, s2 * yw, s2 * (yw + HIP_ARM), STS.Z_BOTTOM_RAIL - SAD_T, z_pad, 1.5, "y")
+                     for s2 in (-1, 1)])
+    cradle = cut(cradle, [cyl(2.0, 6.0, (hx, hz, z_pad - 5.5), (0, 0, 1)) for hx, hz in HIP_BOLTS])   # insert pockets
+    add(f"hip_cradle_{sd}", "base", hp(cradle), C["body2"],
+        note="printed hip servo cradle: plate on the servo's idler face + two flanks bolted to the tub wall")
+    add(f"hip_cradle_{sd}_screws", "base", fuse([
+        screw_heads(hp, [(x, y, z - SAD_T) for x, y, z in STS.mount_holes("bottom")], -1),
+        hp(fuse([cyl(2.75, 2.0, (hx, hz, z_pad + 6.0), (0, 0, 1)).fuse(cyl(1.5, 10.0, (hx, hz, z_pad - 4.0), (0, 0, 1)))
+                 for hx, hz in HIP_BOLTS]))]), C["metal"], mass=3.0, material="steel",
+        note="4 x ST2.0 x 6 self-tapping (cradle to servo) + 4 x M3 x 10 and heat-set inserts (tub wall to cradle)")
 
 # top deck with a hatch seam, vents and the status window
 deck = rbox(L0, L1, -HW, HW, ZD, Z1, CR, "z")
@@ -339,21 +371,56 @@ AXZ = G.axle_z()                     # wheel axle z in the base frame
 HORN_Z = R + P["horn_above"]                   # steering horn face above the wheel centre (bracket top plate below it)
 
 
-def corner_box(link, name, sx_, sy_, sz_, long_sign, bridge_y0):
-    """Steering servo + its printed collar, in a link frame where the steer axis is at (sx_, sy_) and the wheel
-    centre at height sz_.  long_sign: the servo case runs towards -x (+1 = towards the hip for a front corner)."""
-    hz = sz_ + HORN_Z
-    sts3215(f"{name}_servo", link, (sx_, sy_, hz), (0, 0, -1), (-long_sign, 0, 0),
-            f"Feetech STS3215 steering servo ({name})")
-    xa, xb_ = sorted((sx_ - long_sign * (SV_L - SV_SHAFT + 6.0), sx_ + long_sign * (SV_SHAFT + 6.0)))
-    ez = hz + SV_H - 10.5                                  # under the servo ears
-    collar = rbox(xa, xb_, sy_ - SV_W / 2 - 3.0, sy_ + SV_W / 2 + 3.0, ez - 6.0, ez, 4.0, "z")
-    collar = collar.cut(box(xa + 3.0, xb_ - 3.0, sy_ - SV_W / 2 - 0.3, sy_ + SV_W / 2 + 0.3, ez - 10, ez + 1))
-    bridge = rbox(xa + 4, xa + 30 if long_sign > 0 else xb_ - 4, bridge_y0, sy_ - SV_W / 2 - 2.0, ez - 7.0, ez + 1.0, 3.0, "y")
-    if long_sign < 0:
-        bridge = rbox(xb_ - 30, xb_ - 4, bridge_y0, sy_ - SV_W / 2 - 2.0, ez - 7.0, ez + 1.0, 3.0, "y")
-    add(f"{name}_collar", link, soften(fuse([collar, bridge]), 0.6), C["ember"], note="printed steering servo collar + bridge")
-    return ez
+HORN_F = HORN_Z - 1.5                # outer face of the steering horn = top of the steer bracket's plate
+SAD_TOP = HORN_F - STS.HORN_FACE - STS.Z_BOTTOM_RAIL + SAD_T     # top of the saddle above the wheel centre
+PAD_L, PAD_H, FLANGE_T = 28.0, 20.0, 6.0    # the arm's end pad / the saddle's flange on it
+
+
+def corner_pad(sx_, sz_, long_sign):
+    """(x0, x1, z0, z1) of the arm end pad the steering saddle bolts to, in the arm's link frame."""
+    xe = sx_ - long_sign * (STS.FAR + FIT + SAD_W)           # the saddle's end towards the hip
+    x0, x1 = sorted((xe, xe + long_sign * PAD_L))
+    return x0, x1, sz_ + SAD_TOP - PAD_H, sz_ + SAD_TOP
+
+
+def corner_box(link, name, sx_, sy_, sz_, long_sign, arm_y):
+    """Steering servo + its printed saddle, in a link frame where the steer axis is at (sx_, sy_) and the wheel
+    centre at height sz_.  long_sign: the servo case runs towards -x (+1 = towards the hip for a front corner).
+
+    The servo hangs output down.  The saddle is a plate on the servo's idler face (now on top), fixed with
+    4 x ST2.0 x 6 driven straight down from above, with two walls down the case flanks and one round the far end.
+    A beam at plate level joins it to a flange that lies on the outboard face of the arm's end pad: 2 x M3 x 14
+    through the pad into heat-set inserts in the flange.  Printed plate side down, no supports."""
+    pl = STS.place((sx_, sy_, sz_ + HORN_F), (0, 0, -1), (-long_sign, 0, 0))
+    sts3215(f"{name}_servo", link, pl, f"{SERVO_NOTE} steering servo ({name})")
+    yw = STS.W / 2 + FIT
+    zt, zb = STS.Z_BOTTOM_RAIL - SAD_T, -9.0                # servo-local z of the saddle top / the wall ends
+    sad = fuse([idler_plate(-STS.FAR - FIT - SAD_W, STS.NEAR + 0.5, yw + SAD_W)]
+               + [box(-STS.FAR - FIT - SAD_W, STS.NEAR - 3.0, s2 * yw, s2 * (yw + SAD_W), zt, zb) for s2 in (-1, 1)]
+               + [box(-STS.FAR - FIT - SAD_W, -STS.FAR - FIT, -yw - SAD_W, yw + SAD_W, zt, zb)])
+    sad = pl(sad)
+    x0, x1, z0, z1 = corner_pad(sx_, sz_, long_sign)
+    yi = sy_ - yw - SAD_W                                   # the saddle's inboard wall, outer face
+    beam = box(x0, x1, arm_y, yi + 1.0, z1 - 8.0, z1)
+    flange = rbox(x0, x1, arm_y, arm_y + FLANGE_T, z0, z1, 2.0, "y")
+    gus = Part.Face(Part.makePolygon([V(x0, arm_y + FLANGE_T, z1 - 8.0), V(x0, arm_y + FLANGE_T + 10.0, z1 - 8.0),
+                                      V(x0, arm_y + FLANGE_T, z0 + 2.0), V(x0, arm_y + FLANGE_T, z1 - 8.0)])).extrude(V(x1 - x0, 0, 0))
+    part = fuse([sad, beam, flange, gus])
+    bolts = [((x0 + x1) / 2 + dx, z0 + 6.0) for dx in (-8.0, 8.0)]
+    part = cut(part, [cyl(2.0, FLANGE_T - 0.8, (bx, arm_y - 0.1, bz), (0, 1, 0)) for bx, bz in bolts])   # insert pockets
+    add(f"{name}_collar", link, part, C["ember"],
+        note="printed steering servo saddle + beam + flange: 4 x ST2.0 into the servo's idler face, 2 x M3 to the arm")
+    add(f"{name}_collar_screws", link, fuse([
+        screw_heads(pl, [(x, y, z - SAD_T) for x, y, z in STS.mount_holes("bottom")], -1)]
+        + [cyl(2.75, 3.0, (bx, arm_y - 2 * T_PL - 3.0, bz), (0, 1, 0)).fuse(cyl(1.5, 2 * T_PL + 5.0, (bx, arm_y - 2 * T_PL, bz), (0, 1, 0)))
+           for bx, bz in bolts]), C["metal"], mass=2.0, material="steel",
+        note="4 x ST2.0 x 6 self-tapping (saddle to servo) + 2 x M3 x 14 and heat-set inserts (arm to saddle)")
+    return bolts
+
+
+def arm_pad(sx_, sz_, long_sign):
+    x0, x1, z0, z1 = corner_pad(sx_, sz_, long_sign)
+    return rbox(x0, x1, -T_PL, T_PL, z0, z1, 3.0, "y"), ((x0 + x1) / 2, (z0 + z1) / 2)
 
 
 TT_OUT = WW / 2 + P["tt_gap"]         # |y| of the TT housing's wheel-side face from the wheel centre
@@ -393,21 +460,32 @@ rc = next(n for n in TREE if n["parent"] == "left_rocker_link" and n["kind"] == 
 cx_, cy_, cz_ = rc["xyz"]                                # rocker corner steer axis / wheel centre (rocker frame)
 bx_, by_, bz_ = bg["xyz"]                                # bogie pivot (rocker frame)
 sgn = -1 if cx_ < 0 else 1                               # the rocker's corner is behind (-1) or in front (+1)
-ez_r = None
-arms = [xz_plate([(0, 0, 15.0), (cx_ - sgn * 18.0, cz_ + HORN_Z + SV_H - 22.0, 8.0)], -T_PL, T_PL, 40),
+rpad, (rpx, rpz) = arm_pad(cx_, cz_, sgn)
+arms = [xz_plate([(0, 0, 15.0), (rpx, rpz, 9.0)], -T_PL, T_PL, 40),
         xz_plate([(0, 0, 15.0), (bx_, bz_, 11.0)], -T_PL, T_PL, 40)]
-hub = cyl(17.0, 12.0 + T_PL, (0, -12.0, 0), (0, 1, 0))
-rocker = fuse(arms + [hub])
-tools = [slot_xz((sgn * 34.0, (cz_ + HORN_Z + SV_H - 22.0) * 0.25), (cx_ * 0.62, (cz_ + HORN_Z + SV_H - 22.0) * 0.62), 3.0, -8, 8),
-         slot_xz((bx_ * 0.3, bz_ * 0.3), (bx_ * 0.7, bz_ * 0.7), 2.6, -8, 8),
-         cyl(4.1, 40, (bx_, -20, bz_), (0, 1, 0)), cyl(6.1, 40, (0, -20, 0), (0, 1, 0))]
+HUB_R, SLV_R, SLV_BORE = 20.0, 15.0, 10.0       # rocker hub / hip sleeve (30 mm = the 6806 bore) / its open bore
+hub = cyl(HUB_R, 12.0 + T_PL, (0, -12.0, 0), (0, 1, 0))
+rocker = fuse(arms + [hub, rpad])
+tools = [slot_xz((sgn * 40.0, rpz * 0.3), (rpx * 0.72, rpz * 0.72), 3.0, -8, 8),
+         slot_xz((bx_ * 0.36, bz_ * 0.36), (bx_ * 0.7, bz_ * 0.7), 2.6, -8, 8),
+         cyl(4.1, 40, (bx_, -20, bz_), (0, 1, 0)), cyl(SLV_R + 0.05, 40, (0, -20, 0), (0, 1, 0))]
+tools += [cyl(1.7, 8.0, (0, -8.5, sz * 13.5), (0, 0, sz)) for sz in (-1, 1)]          # 2 radial M3 into the sleeve
 rocker = soften(cut(rocker, tools), 0.8)
-add("rocker_frame", "rocker", rocker, C["ember"], note="printed PLA rocker (hip hub + two arms), ember")
-add("hip_shaft", "rocker", cyl(6.0, 26.0, (0, -26.0, 0), (0, 1, 0)).fuse(cyl(15.0, 2.0, (0, -27.5, 0), (0, 1, 0))),
-    C["metal"], mass=12.0, material="aluminium", note="hip shaft + horn adapter (servo horn -> rocker hub, runs in the 6806)")
+RY = P["rocker_y"]
+slv0 = HIP_Y - RY                                # the hip horn's outer face in the rocker frame (y)
+sleeve = cyl(SLV_R, T_PL - slv0, (0, slv0, 0), (0, 1, 0)).cut(cyl(SLV_BORE, T_PL - slv0, (0, slv0 + 3.0, 0), (0, 1, 0)))
+hp_r = STS.place((0, slv0, 0), (0, 1, 0), (-1, 0, 0))
+sleeve = cut(sleeve, [cyl(1.7, 5.0, (hp_r.pt(h)[0], slv0 - 1, hp_r.pt(h)[2]), (0, 1, 0)) for h in STS.horn_holes()]
+             + [cyl(3.5, 5.0, (0, slv0 - 1, 0), (0, 1, 0))]
+             + [cyl(1.25, 4.0, (0, -8.5, sz * 12.0), (0, 0, sz)) for sz in (-1, 1)])
+add("rocker_frame", "rocker", rocker, C["ember"], note="printed PLA rocker (hip hub + two arms + pad for the steering saddle), ember")
+add("hip_shaft", "rocker", sleeve, C["body2"], material="PETG",
+    note="printed hip sleeve, 30 mm OD: closed end bolts to the hip servo horn with 4 x M3 x 8 driven through its open "
+         "20 mm bore, runs in the 6806, carries the rocker hub (2 radial M3)")
 add("bogie_bolt", "rocker", cyl(4.0, 30.0, (bx_, -8.0, bz_), (0, 1, 0)).fuse(cyl(6.5, 4.0, (bx_, -12.0, bz_), (0, 1, 0))),
     C["motor_cap"], mass=14.0, material="steel", note="M8 x 35 shoulder bolt + nyloc (bogie pivot)")
-ez_r = corner_box("rocker", "rocker_corner", cx_, cy_, cz_, sgn, T_PL - 1.0)
+rb = corner_box("rocker", "rocker_corner", cx_, cy_, cz_, sgn, T_PL)
+PARTS[[p["name"] for p in PARTS].index("rocker_frame")]["shape"] = cut(rocker, [cyl(1.7, 30, (bx, -15, bz), (0, 1, 0)) for bx, bz in rb])
 
 # =========================================================================== BOGIE (left, link frame at its pivot)
 bc = next(n for n in TREE if n["parent"] == "left_bogie_link" and n["kind"] == "steer")
@@ -415,12 +493,13 @@ bm = next(n for n in TREE if n["parent"] == "left_bogie_link" and n["kind"] == "
 fx_, fy_, fz_ = bc["xyz"]                                # bogie corner steer axis / wheel centre (bogie frame)
 mxw, myw, mzw = bm["xyz"]                                # middle wheel centre (bogie frame)
 sgb = 1 if fx_ > 0 else -1
+bpad, (bpx, bpz) = arm_pad(fx_, fz_, sgb)
 legs = [xz_plate([(0, 0, 12.0), (mxw, mzw + 2.0, 9.5)], -T_PL, T_PL, 40),
-        xz_plate([(0, 0, 12.0), (fx_ - sgb * 22.0, fz_ + HORN_Z + SV_H - 22.0, 8.0)], -T_PL, T_PL, 40)]
+        xz_plate([(0, 0, 12.0), (bpx, bpz, 9.0)], -T_PL, T_PL, 40)]
 bhub = cyl(12.5, 2 * T_PL + 2.0, (0, -T_PL - 1.0, 0), (0, 1, 0))
-bog = fuse(legs + [bhub])
+bog = fuse(legs + [bhub, bpad])
 bog = cut(bog, [slot_xz((mxw * 0.3, mzw * 0.3), (mxw * 0.66, mzw * 0.66), 2.8, -8, 8),
-                slot_xz((fx_ * 0.3, (fz_ + HORN_Z + SV_H - 22.0) * 0.3), (fx_ * 0.62, (fz_ + HORN_Z + SV_H - 22.0) * 0.62), 2.8, -8, 8),
+                slot_xz((bpx * 0.36, bpz * 0.36), (bpx * 0.66, bpz * 0.66), 2.8, -8, 8),
                 cyl(8.0, 30, (0, -15, 0), (0, 1, 0))])
 # middle wheel: the leg ends in a foot that is the TT motor's mount plate; a pocket on its inboard side clears the
 # encoder disc (inboard = -y on the left)
@@ -430,23 +509,31 @@ bog = fuse([bog, foot])
 bog = cut(bog, [box(mxw - 21.0, mxw + 13.5, -T_PL - 1.0, YM_B - MNT_T, mzw - 15.0, mzw + 15.5),
                 cyl(4.3, 30, (mxw, -15, mzw), (0, 1, 0)), cyl(2.2, 30, (mxw, -15, mzw + TT.NUB[0]), (0, 1, 0))]
           + [cyl(1.6, 30, (mxw + sx * TT.HOLE_DX, -15, mzw + TT.HOLE_DY), (0, 1, 0)) for sx in (-1, 1)])
-add("bogie_frame", "bogie", soften(bog, 0.8), C["ember"], note="printed PLA bogie, ember")
+add("bogie_frame", "bogie", soften(bog, 0.8), C["ember"], note="printed PLA bogie (with the pad for the steering saddle), ember")
 add("bogie_bearings", "bogie", cyl(8.0, 10.0, (0, -5.0, 0), (0, 1, 0)).fuse(cyl(9.0, 1.0, (0, -6.0, 0), (0, 1, 0))).cut(
     cyl(4.0, 20, (0, -10, 0), (0, 1, 0))), C["metal"], mass=8.0, material="steel", note="2 x F688ZZ flanged bearing 8x16x5")
-ez_b = corner_box("bogie", "bogie_corner", fx_, fy_, fz_, sgb, T_PL - 1.0)
+bb = corner_box("bogie", "bogie_corner", fx_, fy_, fz_, sgb, T_PL)
+_bf = PARTS[[p["name"] for p in PARTS].index("bogie_frame")]
+_bf["shape"] = cut(_bf["shape"], [cyl(1.7, 30, (bx, -15, bz), (0, 1, 0)) for bx, bz in bb])
 tt_drive("bogie", "middle", mxw, myw, mzw, (-1.0, 0.0))
 
 # =========================================================================== STEER (left, link frame at the wheel centre)
 YM_S = -TT_MNT                                           # the motor's mounting face (inboard of the wheel)
-top = rbox(-12.5, 12.5, YM_S - MNT_T, 8.0, HORN_Z - 6.0, HORN_Z - 1.5, 5.0, "z")
-leg = rbox(-12.5, 12.5, YM_S - MNT_T, YM_S, -14.0, HORN_Z - 1.5, 4.0, "y")
+top = rbox(-12.5, 12.5, YM_S - MNT_T, 11.0, HORN_F - 4.5, HORN_F, 5.0, "z")
+leg = rbox(-12.5, 12.5, YM_S - MNT_T, YM_S, -14.0, HORN_F, 4.0, "y")
 bracket = fuse([top, leg])
 bracket = cut(bracket, [cyl(4.3, 12, (0, YM_S - 6, 0), (0, 1, 0)), cyl(2.2, 12, (0, YM_S - 6, TT.NUB[0]), (0, 1, 0))]
               + [cyl(1.6, 12, (sx * TT.HOLE_DX, YM_S - 6, TT.HOLE_DY), (0, 1, 0)) for sx in (-1, 1)])
 bracket = soften(bracket, 0.8)
-add("steer_bracket", "steer", bracket, C["body2"], note="printed L bracket: horn on top, TT motor mount plate down the inside of the wheel")
-add("steer_horn", "steer", cyl(10.0, 1.5, (0, 0, HORN_Z - 1.5), (0, 0, 1)), C["horn"], mass=3.0, material="aluminium",
-    note="STS3215 aluminium disc horn")
+sp = STS.place((0, 0, HORN_F), (0, 0, -1), (-1, 0, 0))
+hh = [sp.pt(h) for h in STS.horn_holes()]
+bracket = cut(bracket, [cyl(1.7, 6.0, (x, y, HORN_F - 5.0), (0, 0, 1)) for x, y, _ in hh]            # 4 x M3 into the horn
+              + [Part.makeCone(3.2, 1.7, 1.7, V(x, y, HORN_F - 4.5), V(0, 0, 1)) for x, y, _ in hh]   # countersunk from below
+              + [cyl(3.5, 6.0, (0, 0, HORN_F - 5.0), (0, 0, 1))])                                    # the horn's M3 x 6 centre screw
+add("steer_bracket", "steer", bracket, C["body2"],
+    note="printed L bracket: top plate bolts to the servo horn (4 x M3 x 8 countersunk, from below), TT motor mount plate down the inside of the wheel")
+add("steer_horn", "steer", sp(STS.solids()["horn"]), C["horn"], mass=3.0, material="aluminium",
+    note="STS3215 output horn, 19.2 mm disc, 25T, 4 x M3 on a 14 mm circle")
 tt_drive("steer", "corner", 0.0, 0.0, 0.0, (0.0, -1.0))
 
 # =========================================================================== WHEEL (left, link frame at the axle centre)
@@ -569,7 +656,12 @@ for p in PARTS:
 from export_models import assemble_mp  # noqa: E402  (pure numpy; expands the 5 types onto the 15 links)
 mp = assemble_mp(types, frames, breakdown, source="cad")
 mp["bom_counts"] = dict(tt_motor=6, sts3215=6, tyres=6, rockers=2, bogies=2, steer_brackets=4, hip_bearings_6806=2,
-                        f688zz=4, m8_shoulder_bolts=2)
+                        f688zz=4, m8_shoulder_bolts=2, steering_saddles=4, hip_cradles=2, hip_sleeves=2,
+                        st2_x6_self_tapping=24, m3_heat_set_inserts=16)
+mp["servo"] = dict(model="robots/parts/sts3215", variant=SERVO["key"], part_number=SERVO["part_number"],
+                   case_mm=[STS.L, STS.W, STS.H], shaft_from_end_mm=STS.NEAR, mass_g=STS.MASS_G,
+                   stall_nm=SERVO["stall_nm"], no_load_rad_s=SERVO["no_load_rad_s"], stall_a=SERVO["stall_a"],
+                   rated_v=SERVO["rated_v"])
 os.makedirs(os.path.join(BUILD, "parts"), exist_ok=True)
 os.makedirs(os.path.join(ROBOT, "meshes"), exist_ok=True)
 with open(os.path.join(HERE, "mass_properties.json"), "w") as f:

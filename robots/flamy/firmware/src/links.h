@@ -27,7 +27,9 @@ size_t poll(uint8_t* buf, size_t cap);
 // --- Wi-Fi + UDP 4210 (STA from NVS, soft-AP fallback, mDNS flamy.local)
 namespace link_udp {
 void begin(const char* name);
-void loop(uint32_t now_ms);  // Wi-Fi state machine
+// Wi-Fi state machine. `motors_on`: no mode switch now (starting the soft-AP or a reconnect stalls the
+// control loop for tens of ms); it happens once the motors are off.
+void loop(uint32_t now_ms, bool motors_on = false);
 // Poll one datagram. Returns length, 0 if none; *peer = slot of the sender.
 size_t poll(uint8_t* buf, size_t cap, uint8_t* peer, uint32_t now_ms);
 // Register the sender in `peer` as a telemetry subscriber (HELLO / HEARTBEAT).
@@ -39,6 +41,8 @@ int broadcast(const uint8_t* frame, size_t n, uint32_t now_ms);
 bool has_subscribers(uint32_t now_ms);
 // New credentials (already stored in NVS): reconnect as STA.
 void reconfigure(const char* ssid, const char* pass);
+// Credentials cleared: drop the STA and go to the soft-AP.
+void forget();
 const char* status_text();  // for logs: "STA 192.168.1.23" / "AP 192.168.4.1"
 bool ready();
 }  // namespace link_udp

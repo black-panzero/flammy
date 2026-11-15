@@ -9,5 +9,6 @@ uint8_t control_begin();
 // After g_sup.begin(): lets the supervisor ACK 4 skills the runtime does not know.
 void control_attach_supervisor();
 void control_task(void* arg);
-bool control_save_bias();   // comms task, after a calibration (motors off)
+bool control_save_bias();
+bool control_save_frame();  // the learned IMU mounting -> NVS   // comms task, after a calibration (motors off)
 bool control_has_encoders();

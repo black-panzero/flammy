@@ -79,6 +79,8 @@ LOW_BATT_SPEED_SCALE = 0.5
 TURN_RAMP_PER_S = 4.0
 MAX_TTL_MS = 1000
 SPEED_LOOP_DECIMATION = 4
+YAW_TI_S = 0.1             # controller.h: integral time of the turn-rate loop
+YAW_I_MAX_RAD_S = 3.0      # controller.h: the integral term is limited to this much turn rate
 STEPPER_TRACK_ACCEL_STEPS_S2 = 120000.0
 STEPPER_MIN_SPEED_STEPS_S = 2.0
 STEPPER_MAX_SPEED_STEPS_S = 40000.0
@@ -186,6 +188,7 @@ class BalanceController:
         self.speed_dt_acc = 0.0
         self.tick = 0
         self.a_cmd = 0.0
+        self.yaw_i = 0.0
 
     def step(self, g: dict, pitch, pitch_rate, yaw_rate_dps, v_meas, cmd_v, cmd_w_mrad, dt):
         if not dt > 0:
@@ -215,14 +218,33 @@ class BalanceController:
             self.pitch_i = 0.0
         self.a_cmd = g["kp_pitch"] * e + g["ki_pitch"] * self.pitch_i + g["kd_pitch"] * pitch_rate
         self.v_wheel = clampf(self.v_wheel + self.a_cmd * 1000.0 * dt, -vmax, vmax)
-        dv = yaw_differential(g, cmd_w_mrad, yaw_rate_dps)
+        # 5. yaw: feedforward + PI on the gyro's turn rate (the integral is what makes wheels that are not
+        #    speed-servoed, i.e. DC motors without encoders, and scrubbing tyres reach the commanded rate)
+        err = cmd_w_mrad * 0.001 - math.radians(yaw_rate_dps)
+        if g["kp_yaw"] > 0:
+            lim = YAW_I_MAX_RAD_S * YAW_TI_S / g["kp_yaw"]
+            yaw_i = clampf(self.yaw_i + err * dt, -lim, lim)
+        else:
+            yaw_i = 0.0
+        dv = yaw_differential(g, cmd_w_mrad, yaw_rate_dps, yaw_i)
+        # 6. balance comes first: the differential only gets the wheel speed the common speed leaves free, so a
+        #    fast drive with a fast turn never clips one wheel (that would change the mean speed under the pitch
+        #    loop).  While it is limited the integral holds.
+        room = max(0.0, vmax - abs(self.v_wheel))
+        if abs(dv) > room:
+            dv = clampf(dv, -room, room)
+            if yaw_i * err < 0 or abs(yaw_i) < abs(self.yaw_i):     # only let the integral unwind
+                self.yaw_i = yaw_i
+        else:
+            self.yaw_i = yaw_i
         return (clampf(self.v_wheel - dv, -vmax, vmax), clampf(self.v_wheel + dv, -vmax, vmax))
 
 
-def yaw_differential(g, cmd_w_mrad, yaw_rate_dps):
+def yaw_differential(g, cmd_w_mrad, yaw_rate_dps, yaw_i=0.0):
+    """control::yaw_differential. yaw_i = integral of (cmd_w - yaw rate) in rad (BalanceController keeps it)."""
     w_cmd = cmd_w_mrad * 0.001
     w_meas = math.radians(yaw_rate_dps)
-    return (g["k_yaw"] * w_cmd + g["kp_yaw"] * (w_cmd - w_meas)) * g["track_mm"] * 0.5
+    return (g["k_yaw"] * w_cmd + g["kp_yaw"] * ((w_cmd - w_meas) + yaw_i / YAW_TI_S)) * g["track_mm"] * 0.5
 
 
 class Supervisor:

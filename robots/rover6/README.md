@@ -15,14 +15,36 @@ landscape head on a tall mast; the rear camera looks forward and the screen show
 ## Concept
 
 Per side, a **rocker** turns on a **hip** at the body side. The hip is an STS3215 serial bus servo inside the
-tub; its output drives the rocker through a shaft running in a 6806 thin bearing in the wall. The rocker's front
-arm carries a passive **bogie**, and its rear arm carries the rear **steering corner**. The bogie carries the
-fixed middle wheel and the front steering corner. Each corner is an STS3215 with its output pointing down
-through the wheel centre and a printed L bracket hanging the wheel and its motor from it, so steering on the spot doesn't scrub.
+tub; its horn drives the rocker through a printed 30 mm sleeve that runs in a 6806 thin bearing in the wall. The
+rocker's front arm carries a passive **bogie**, and its rear arm carries the rear **steering corner**. The bogie
+carries the fixed middle wheel and the front steering corner. Each corner is an STS3215 with its output pointing
+down through the wheel centre and a printed L bracket hanging the wheel and its motor from its horn, so steering
+on the spot doesn't scrub.
 Each wheel is an 80 x 46 mm drum with a flat TPU tread and 1 mm chevron grousers. It sits on the output shaft of a
 yellow TT gear motor (dual shaft, 1:120) that stands upright on the inboard side of the wheel: the corner motors
 hang from the steering brackets and steer with their wheels, the middle motors bolt to the bogie feet. The motor's
 inner shaft stub carries a 20-slot encoder disc. The motor model is `robots/parts/tt_motor/`.
+
+The servo model is `robots/parts/sts3215` (sources and the dimension table are in its README); Rover 6 uses the
+**7.4 V 19.5 kg cm variant**. The real servo has no mounting ears. It is screwed through 2 mm self-tapping holes in
+its output face and in the opposite (idler) face, so the mounts are:
+
+- **Steering saddle** (4, part `*_corner_collar`). The servo hangs output down. A printed plate sits on its idler
+  face, now on top, fixed with 4 x ST2.0 x 6 driven straight down from above. Walls run down both long sides of
+  the case and round its far end and take the side loads. A beam at plate level joins the saddle to a flange
+  on the outboard face of the pad at the end of the rocker or bogie arm (2 x M3 x 14 through the arm into
+  heat-set inserts). The plate has a window for the servo's board cover and its two bus plugs. Printed plate
+  side down, no supports.
+- **Hip cradle** (2). A U-shaped part: a plate on the servo's idler face (4 x ST2.0 x 6, on the bench) and two
+  flanks along the case sides that reach a pad on the inside of the tub wall. 4 x M3 x 10 from outside the tub
+  go through the wall into heat-set inserts in the flank ends. Printed plate side down, no supports.
+- **Hip sleeve** (2, part `hip_shaft`). A printed 30 mm tube with a closed end. The closed end bolts to the hip
+  horn with 4 x M3 x 8, reached through the open 20 mm bore. The tube is the journal in the 6806 bearing and
+  carries the rocker hub (2 radial M3).
+- **L bracket.** Its top plate bolts to the steering horn with 4 x M3 x 8 countersunk from below.
+
+`freecadcmd robots/rover6/cad/check_collisions.py` moves the left side through hip +-35, bogie +-35 and steering
++-70 deg and reports every overlap between a servo or mount and its neighbours.
 
 The hip sits at the rocker's load-split point, 150 mm from its single wheel and 75 mm from the bogie pivot. The
 bogie pivot sits midway between its two wheels, so all six wheels carry the same load on flat ground.
@@ -50,7 +72,7 @@ What the six servos add (the "more DOF"):
 | suspension | hips 125 mm above the ground (+-35 deg, servo); bogie pivots 90 mm up, 75 mm ahead of the hips (+-35 deg, passive); steering +-70 deg |
 | ground clearance | 70 mm under the body |
 | speed | 0.35 m/s default (`max_speed_mm_s`); no-load 0.38 m/s at 6 V, about 0.46 m/s from the 2S pack |
-| servos | 6 x Feetech STS3215 (1.9 N m stall at 7.4 V), one half-duplex bus: ids 1-2 hips, 3-6 steering |
+| servos | 6 x Feetech STS3215, 7.4 V 19.5 kg cm variant (1.91 N m stall, 5.45 rad/s no-load, 2.5 A stall, all at 7.4 V), one half-duplex bus: ids 1-2 hips, 3-6 steering |
 
 All dimensions live in `cad/rover6_geometry.py`. `ROVER6_BOGIE=rear` builds Curiosity's way round (bogie behind)
 for comparison (design note 1).
@@ -60,7 +82,8 @@ for comparison (design note 1).
 | path | what |
 |---|---|
 | `cad/rover6_geometry.py` | parameters, kinematic tree and the Ackermann kinematics, shared by CAD, URDF, MJCF and the sim |
-| `cad/build_rover6.py` | FreeCAD headless model: `freecadcmd robots/rover6/cad/build_rover6.py` writes `Rover6.FCStd`, `mass_properties.json`, `meshes/*.stl` and scratch `cad/build/` (25 s) |
+| `cad/build_rover6.py` | FreeCAD headless model: `freecadcmd robots/rover6/cad/build_rover6.py` writes `Rover6.FCStd`, `mass_properties.json`, `meshes/*.stl` and scratch `cad/build/` (a few minutes) |
+| `cad/check_collisions.py` | `freecadcmd robots/rover6/cad/check_collisions.py`: interference check of every servo and servo mount through the joint ranges |
 | `cad/export_models.py` | `python3 robots/rover6/cad/export_models.py` writes `urdf/rover6.urdf`, `mjcf/rover6.xml`, `mjcf/scene.xml` (+ `rough.hfield`, `terrains.json`), and the `physical` / `mass_properties` sections of `robot.yaml` (`--estimate` works without the CAD) |
 | `cad/render.py` | `python3 robots/rover6/cad/render.py [front34 side top rear34 front step rocks spin bow]` |
 | `urdf/rover6.urdf` | flat URDF (`check_urdf` passes): 15 links, 8 revolute (2 hips, 2 bogies, 4 steering) + 6 continuous wheels, `imu_link`, `phone_camera_link` (+ optical frame) |
@@ -125,7 +148,12 @@ All 16 scenarios pass (full table: `sim_results.md`).
 | 6 | TT gear motor **1:120**, **dual shaft**, 3-6 V (yellow) | upright beside each wheel; not the 1:48 one (design note 2) | 30.6 g |
 | 6 | 20-slot encoder disc + slotted opto speed sensor (LM393 module) | on each motor's inner shaft stub | 3 g |
 | 12 | M3 x 25 screw + nyloc nut | 2 per motor | |
-| 6 | Feetech STS3215 serial bus servo (7.4 V, 19.5 kg cm) | 2 hips, 4 steering corners | 55 g |
+| 6 | Feetech STS3215 serial bus servo, 7.4 V 19.5 kg cm variant, with its 25T horn | 2 hips, 4 steering corners; model `robots/parts/sts3215` | 55 g |
+| 24 | ST2.0 x 6 self-tapping screw, pan head | 4 per servo, mount to servo case | |
+| 16 | M3 heat-set insert | 2 per steering saddle, 4 per hip cradle | |
+| 8 + 8 | M3 x 14, M3 x 10 screw | arm to saddle; tub wall to hip cradle | |
+| 16 + 8 | M3 x 8 countersunk, M3 x 8 cap screw | L bracket to steering horn; hip sleeve to hip horn | |
+| 4 | M3 x 8 self-tapping screw | rocker hub to hip sleeve | |
 | 3 | TB6612FNG dual H-bridge | one channel per wheel | 2 g |
 | 1 | half-duplex servo bus buffer (74HC126) or Feetech URT-1 | ESP32 UART -> STS bus | 3 g |
 | 1 | ESP32-S3-DevKitC-1 N16R8 | BLE + Wi-Fi, FWP1 | 9 g |
@@ -136,11 +164,10 @@ All 16 scenarios pass (full table: `sim_results.md`).
 | 2 | 6806-2RS thin bearing 30x42x7 | hip bearings in the body wall | 14 g |
 | 4 | F688ZZ flanged bearing 8x16x5 | 2 per bogie pivot | 4 g |
 | 2 | M8 x 35 shoulder bolt + nyloc | bogie pivots | 14 g |
-| 2 | aluminium hip shaft + horn adapter | servo horn -> rocker hub | 12 g |
 | 6 | M2.5 x 12 self-tapping screw + washer | hub boss onto the TT shaft, from the open side of the drum | |
 | 2 | warm-white 5 mm LEDs | headlights | |
 | 6 | printed TPU 95A flat treads (80 x 46) + PLA drum hubs | | 85 g per wheel |
-| 1 set | printed PLA: tub, lid, hatch, battery pod, mast, ember head frame, 2 rockers, 2 bogies, 4 steering collars, 4 C brackets, 6 motor bosses | warm grey `#B9B3A8`, ember `#FF5B1F` | |
+| 1 set | printed PLA: tub, lid, hatch, battery pod, mast, ember head frame, 2 rockers, 2 bogies, 4 steering saddles, 2 hip cradles, 2 hip sleeves (PETG), 4 L brackets | warm grey `#B9B3A8`, ember `#FF5B1F` | |
 | 1 | iPhone 13 | 146.7 x 71.5 x 7.65, 174 g, landscape | 174 g |
 
 Wiring: `docs/WIRING.md`. Assembly: `docs/ASSEMBLY.md`. Bring-up: `docs/BRINGUP.md`.
@@ -156,7 +183,15 @@ The 6 wheel channels get encoder speed loops, and the hip and steering code port
 
 - Masses are CAD estimates (printed parts use a shell + 20 % infill model). Weigh the prototype.
 - The hip servo's real compliance and backlash, and whether its position loop can run the virtual differential
-  smoothly at a 200 Hz target update (the sim models an ideal 20 N m/rad servo, torque limited to 1.9 N m).
+  smoothly at a 200 Hz target update (the sim models an ideal 20 N m/rad servo, torque limited to 1.91 N m, the
+  7.4 V variant's stall torque at 7.4 V; at 6.5 V the real servo has about 12 % less).
+- The servo's input range is 4 to 7.4 V and a full 2S pack is 8.4 V: the voltage limit register has to be
+  raised and the servo then runs above its listed range (docs/WIRING.md). Not confirmed by the manufacturer.
+- Servo details that no primary source confirms: the depth of the mounting holes, the thread of the horn's bolt
+  holes (taken as M3) and how far the bus plugs stand out of the idler face (10 mm of room is kept). See
+  `robots/parts/sts3215/README.md`.
+- The printed mounts are not load-tested: the steering saddle carries the wheel loads through four 2 mm screws
+  and its side walls.
 - Steering servo torque on high-grip floors while parked (the sim needs well under 1 N m).
 - Clearances were checked on the zero pose and in the sim's poses; check printed parts at full steering lock
   with the hips at +-35 deg.

@@ -22,6 +22,8 @@ const P = {
   phone: '<rect x="6" y="2.75" width="8" height="14.5" rx="2"/><path d="M9 14.75h2"/>',
   phoneOff: '<rect x="6" y="2.75" width="8" height="14.5" rx="2"/><path d="M3.5 3.5l13 13"/>',
   link: '<path d="M8.5 11.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-.9.9"/><path d="M11.5 8.5a3 3 0 0 0-4.2 0l-2.6 2.6a3 3 0 0 0 4.2 4.2l.9-.9"/>',
+  wifi: '<path d="M3 8a10 10 0 0 1 14 0"/><path d="M5.5 10.6a6.4 6.4 0 0 1 9 0"/><path d="M8 13.2a2.8 2.8 0 0 1 4 0"/><circle cx="10" cy="15.6" r=".6" fill="currentColor"/>',
+  usb: '<path d="M10 2.5v12"/><path d="M7.5 5 10 2.5 12.5 5"/><path d="M10 11.5 6 9V7"/><path d="m10 9.5 4-2V6"/><circle cx="10" cy="15.8" r="1.6"/><rect x="5" y="5.4" width="2" height="1.6" rx=".3"/><circle cx="14" cy="5.6" r=".9"/>',
   plus: '<path d="M10 4.5v11M4.5 10h11"/>',
   trash: '<path d="M4 6h12M8 6V4.5h4V6M5.5 6l.7 9.6a1.5 1.5 0 0 0 1.5 1.4h4.6a1.5 1.5 0 0 0 1.5-1.4L14.5 6"/>',
   pencil: '<path d="M12.8 4.2a1.8 1.8 0 0 1 2.5 2.5L7 15l-3.25.75L4.5 12.5z"/>',

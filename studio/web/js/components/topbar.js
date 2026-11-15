@@ -1,6 +1,6 @@
-import { h, setText, replace, duration, storage } from '../ui.js';
+import { h, setText, replace, duration, storage, toast } from '../ui.js';
 import { icon, faceMark } from '../icons.js';
-import { store } from '../store.js';
+import { bus, store } from '../store.js';
 import { STATE_UI, PARAM_BY_NAME } from '../data/flamy.js';
 import { send, sendEstop } from '../ws.js';
 import { menu } from './menu.js';
@@ -82,7 +82,8 @@ export function topbar({ openPalette, cycleTheme, go }) {
       '-',
       { label: 'Connect to' },
       { icon: 'simulate', text: 'Simulated robot', desc: 'MuJoCo, UDP on localhost', checked: link.target === 'sim', run: () => send({ type: 'connect', target: 'sim' }) },
-      { icon: 'link', text: 'Real robot', desc: 'Wi-Fi UDP, broadcast discovery', checked: link.target === 'real' && link.transport === 'udp', run: () => send({ type: 'connect', target: 'real' }) },
+      { icon: 'usb', text: 'Real robot over USB', desc: 'The cable it was flashed over', checked: link.target === 'real' && link.via === 'usb', run: () => send({ type: 'connect', target: 'real', addr: 'usb' }) },
+      { icon: 'wifi', text: 'Real robot over Wi-Fi', desc: link.saved?.wifi_addr ? `Last at ${link.saved.wifi_addr}` : 'UDP, broadcast discovery', checked: link.target === 'real' && link.via === 'wifi', run: () => send({ type: 'connect', target: 'real', ...(link.saved?.wifi_addr ? { addr: link.saved.wifi_addr } : {}) }) },
       { icon: 'phone', text: 'Via phone', desc: store.get('phone')?.connected ? 'Phone owns the robot; Studio drives through it' : 'No phone connected', checked: link.transport === 'via_phone', disabled: true },
       { icon: 'drive', text: 'Claim control', desc: 'Take drive ownership from the phone', run: () => send({ type: 'claim', force: true }) },
     ], { origin: 'top left', cls: 'ws-menu' });
@@ -100,8 +101,18 @@ export function topbar({ openPalette, cycleTheme, go }) {
 
   const armSw = h('button.switch', { role: 'switch', 'aria-checked': 'false', onclick: () => {
     const armed = armSw.getAttribute('aria-checked') === 'true';
+    const l = store.get('link') || {};
+    if (!l.connected) {   // nothing would hear it: say so instead of silently doing nothing
+      toast(l.target === 'none' ? 'No robot connected: connect it from Setup (USB or Wi-Fi)' : `Robot not answering${l.error ? `: ${l.error}` : ''}`, { tone: 'warn' });
+      return;
+    }
     send({ type: 'arm', on: !armed });
   } }, h('span.track'), h('span.lbl', 'Arm'));
+  // the robot says why it did not arm (safety supervisor events)
+  bus.on('log', (m) => {
+    if (m.source === 'robot' && /^(arm|mode|calibrate|wheels test) refused/i.test(m.text || '')) toast(m.text.replace(/^./, c => c.toUpperCase()), { tone: 'warn', ms: 4500 });
+    else if (m.source === 'studio' && /^Wheels at max speed/.test(m.text || '')) toast(m.text, { tone: 'warn', ms: 9000 });
+  });
 
   const estop = h('button.estop', { 'aria-label': 'Emergency stop (Space)', onclick: () => fireEstop() },
     icon('octagon'), h('span.lbl', 'E-stop'), h('span.kbd', 'Space'));
@@ -129,7 +140,7 @@ export function topbar({ openPalette, cycleTheme, go }) {
   function renderLink() {
     const l = store.get('link') || {}, c = store.get('conn') || {};
     let target = l.target === 'sim' ? 'Sim' : l.target === 'real' ? 'Real' : 'Offline';
-    const via = l.transport === 'via_phone' ? 'via phone' : l.transport === 'udp' ? 'UDP' : '';
+    const via = l.transport === 'via_phone' ? 'via phone' : l.via === 'usb' ? 'USB' : l.via === 'wifi' ? 'Wi-Fi' : l.transport === 'udp' ? 'UDP' : '';
     const kids = [h('span', [target, via].filter(Boolean).join(' · '))];
     if (l.connected && l.rtt_ms != null) kids.push(h('span', '·'), h('span.num', `${Number(l.rtt_ms).toFixed(1)} ms`));
     if (c.mode === 'reconnecting') replace(idMeta, h('span', 'Reconnecting to Studio…'));

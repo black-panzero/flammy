@@ -1,5 +1,5 @@
 // Perception for the phone app: what one small camera picture says about the way ahead.
-// Plain JavaScript on a 160x120 frame, about 0.3 ms per frame on a laptop; no libraries, no model.
+// Plain JavaScript on a 160x120 frame, about 1 ms per frame on a laptop; no libraries, no model.
 //
 //   const p = createPerception({ width: 160, height: 120 });
 //   const r = p.process(rgba, w, h, { t: performance.now() });
@@ -13,14 +13,20 @@
 // What this is, honestly:
 //   * One camera gives no depth. "Free" is "these pixels look like the floor just in front of me". The floor is
 //     learnt from a strip at the bottom centre of the picture, so the robot must start with clear floor ahead.
+//   * Thin lines on the floor (gaps between boards, tile grout) are not obstacles: see columns(). The price: a
+//     thing thinner than about 3 cm that does not reach above the horizon in the picture (a cable, a low sill) is
+//     not seen, and a thin leg the colour of the wall behind it can be missed.
+//   * A change of the camera's exposure is followed when the whole picture changes by one factor: see
+//     globalGain(). A floor that blows out to white still closes the way for a second or two.
 //   * It is fooled by: a floor that changes colour or material (rug edge, tile to wood: read as an obstacle, the
-//     safe side), an obstacle the same colour as the floor (NOT seen: the unsafe side), strong shadows and sun
-//     patches (read as obstacles), glass and mirrors (floor seen through or in them counts as free), shiny floors
-//     with reflections, very dark rooms, a camera that auto-exposes hard, and anything above the floor line that
+//     safe side, and the robot will not cross it), an obstacle the same colour as the floor (NOT seen: the unsafe
+//     side), hard shadows and sun patches (read as obstacles), glass and mirrors (floor seen through or in them
+//     counts as free), shiny floors with reflections, very dark rooms, and anything above the floor line that
 //     does not touch the floor in view (table tops, chair seats, overhangs).
 //   * Looming is a coarse two-patch estimate. It says "the middle of the picture is growing", which also happens
 //     when the robot itself drives at a wall. It is a reason to slow down, never proof that the way is free.
 //   * The colour target is a colour, not an object: anything else of that colour is the target too.
+// Measured on scripted clips (tests/js/clips.mjs, tests/camera_e2e.py); the numbers are in docs/PHONE_APP_PLAN.md.
 // The pure part below uses typed arrays only, so node can test it. The browser part is at the end of the file.
 
 export const PERCEPTION_DEFAULTS = {
@@ -35,6 +41,7 @@ export const PERCEPTION_DEFAULTS = {
   tolY: 26, tolC: 10, tolT: 8, k: 3,   // a cell is floor within max(k * spread, tol) of the model
   blockOn: 0.30, blockOff: 0.40, close: 0.14,
   darkMean: 30, dimMean: 45, dimStd: 5,
+  thin: 0.2,            // lines on the floor narrower than this x the camera height (3 cm) are not obstacles
   targetTol: 0.055,
 };
 
@@ -54,6 +61,8 @@ export function createPerception(options = {}) {
   const colRaw = new Float32Array(GW), cols = new Float32Array(GW);
   const profA = new Float32Array(W), profB = new Float32Array(W);
   let prof = profA, profPrev = profB, haveProf = false, havePrev = false;
+  const BX = 8, BY = 6, blkPrev = new Float32Array(BX * BY), blkR = new Float32Array(BX * BY);
+  let haveBlk = false, gains = [], stripOk = false;
   const tCount = new Uint8Array(N), tSeen = new Uint8Array(N), queue = new Int32Array(N);
   const xs = new Int32Array(W), ys = new Int32Array(H);
   let mapW = 0, mapH = 0;
@@ -109,6 +118,32 @@ export function createPerception(options = {}) {
     return { mean, std: Math.sqrt(Math.max(0, sumY2 / N - mean * mean)) };
   }
 
+  // 1b. did the whole picture get brighter or darker at once? That is the camera changing its exposure (or a lamp
+  // switched), not the floor changing. Compare 48 big blocks with the frame before: when nearly all of them moved by
+  // the same factor, return it. Things that move in the picture change a few blocks by different factors, so they give 1.
+  function globalGain() {
+    const bw = Math.floor(GW / BX), bh = Math.floor(GH / BY);
+    let n = 0;
+    for (let by = 0; by < BY; by++) for (let bx = 0; bx < BX; bx++) {
+      let sum = 0;
+      for (let y = by * bh; y < (by + 1) * bh; y++) for (let x = bx * bw; x < (bx + 1) * bw; x++) sum += cY[y * GW + x];
+      const v = sum / (bw * bh), b = by * BX + bx, was = blkPrev[b];
+      blkPrev[b] = v;
+      if (haveBlk && v > 16 && v < 240 && was > 16 && was < 240) blkR[n++] = Math.log(v / was);
+    }
+    const ok = haveBlk && n >= 0.4 * BX * BY; haveBlk = true;       // blown-out or black blocks do not count
+    if (!ok) return 1;
+    const a = blkR.subarray(0, n); a.sort();
+    // nearly all of them, not just most: a wall or a box that suddenly fills the floor part of the picture changes
+    // more than half of the blocks by one factor too, but leaves the rest alone
+    const m = a[n >> 1], spread = a[Math.floor(0.9 * (n - 1))] - a[Math.ceil(0.1 * (n - 1))];
+    return Math.abs(m) > 0.04 && Math.abs(m) < 0.6 && spread < Math.max(0.08, 0.6 * Math.abs(m)) ? Math.exp(m) : 1;
+  }
+  function scaleModel(g) {
+    const y0 = mu[0], kc = g * (y0 + 32) / (g * y0 + 32);          // the colour axes are almost, not quite, free of brightness
+    mu[0] *= g; sd[0] *= g; mu[3] *= g; sd[3] = Math.max(1.5, sd[3] * g); mu[1] *= kc; mu[2] *= kc;
+  }
+
   // 2. the floor strip: robust centre and spread per channel
   function strip() {
     const x0 = Math.floor(GW * cfg.stripFrom), x1 = Math.ceil(GW * cfg.stripTo), y0 = GH - cfg.stripRows;
@@ -136,17 +171,46 @@ export function createPerception(options = {}) {
     return Math.abs(y - mu[0]) <= tol(0) && Math.abs(a - mu[1]) <= tol(1) && Math.abs(b - mu[2]) <= tol(2) && t <= mu[3] + tol(3);
   }
 
+  // is there a thin upright thing in columns x0..x1? Looked for just above the horizon: a bar that differs from the
+  // picture two cells to its left and two cells to its right
+  function standsUp(x0, x1, hz) {
+    const differs = (a, b) => Math.abs(cY[a] - cY[b]) > 20 || Math.abs(cA[a] - cA[b]) > 8 || Math.abs(cB[a] - cB[b]) > 8;
+    for (let y = Math.max(0, hz - 3); y < hz - 1; y++) {
+      const l = x0 - 2, r = x1 + 2;
+      for (let x = x0; x <= x1; x++) {
+        const c = y * GW + x;
+        if ((l < 0 || differs(c, y * GW + l)) && (r >= GW || differs(c, y * GW + r)) && (l >= 0 || r < GW)) return true;
+      }
+    }
+    return false;
+  }
+
   // 3. per column: how far up from the bottom the floor continues (one odd cell is forgiven)
   function columns(hz) {
     const tY = tol(0), tA = tol(1), tB = tol(2), tT = mu[3] + tol(3), maxRun = GH - hz;
     for (let c = 0; c < N; c++) {
       isFloor[c] = Math.abs(cY[c] - mu[0]) <= tY && Math.abs(cA[c] - mu[1]) <= tA && Math.abs(cB[c] - mu[2]) <= tB && cT[c] <= tT ? 1 : 0;
     }
+    // Thin lines on the floor (gaps between boards, tile grout, a cable) are not obstacles. A run of one odd cell in
+    // a row is forgiven, and of two where two cells are still narrower than `thin` x the camera height on the floor
+    // (3 cm: the bottom third of the picture), unless something just as thin stands up through the horizon in the same columns: a line on the floor
+    // can never reach above the horizon, a chair leg does.
+    for (let y = hz; y < GH; y++) {
+      const allow = (y - hz + 1) * cfg.thin >= 2 ? 2 : 1;       // one cell anywhere (a cell is the finest it can tell), two near the wheels
+      for (let x = 0; x < GW; x++) {
+        if (isFloor[y * GW + x]) continue;
+        let x1 = x; while (x1 + 1 < GW && !isFloor[y * GW + x1 + 1]) x1++;
+        if (x1 - x < allow && !standsUp(x, x1, hz)) for (let k = x; k <= x1; k++) isFloor[y * GW + k] = 2;
+        x = x1;
+      }
+    }
     for (let x = 0; x < GW; x++) {
       let run = 0;
       for (let y = GH - 1; y >= hz; y--) {
         if (isFloor[y * GW + x]) { run = GH - y; continue; }
-        if (y > hz && y < GH - 1 && isFloor[(y - 1) * GW + x] && isFloor[(y + 1) * GW + x]) continue;   // a speck
+        // a speck or a line across the way (a seam, grout): one odd cell with floor again above it, two near the wheels
+        if (y > hz && isFloor[(y - 1) * GW + x]) continue;
+        if (y > hz + 1 && (y - hz + 1) * cfg.thin >= 2 && !isFloor[(y - 1) * GW + x] && isFloor[(y - 2) * GW + x]) { y--; continue; }
         break;
       }
       colRaw[x] = Math.min(1, run / maxRun);
@@ -267,6 +331,13 @@ export function createPerception(options = {}) {
     } else { expand = 0; approachN = 0; }
     haveProf = true;
 
+    // exposure: move the floor model along with a change of the whole picture. A hand closing over the lens looks
+    // like that too for a frame or two, so what was followed in the last second is taken back when it ends in the dark.
+    // Only a model that fitted the floor a frame ago is moved: one that did not fit has nothing to follow.
+    const gain = globalGain();
+    if (dark) { for (const q of gains) if (t - q.t <= 1000 && ready) scaleModel(1 / q.g); gains = []; stripOk = false; }
+    else if (gain !== 1 && ready && stripOk) { scaleModel(gain); gains.push({ t, g: gain }); if (gains.length > 12) gains.shift(); }
+
     if (dark) {
       free = [0, 0, 0]; haveFree = false; blocked = true; cols.fill(0);
       last = { t, ready, learning: !ready, dark: true, stale: false, brightness: +lum.mean.toFixed(1), free: [0, 0, 0], blocked: true, close: true,
@@ -290,7 +361,7 @@ export function createPerception(options = {}) {
       const hz = clamp(Math.round(GH * (opts.horizon != null ? opts.horizon : cfg.horizon)), 2, GH - 4);
       raw = columns(hz);
       const stripIsFloor = matches(s[0], s[1], s[2], s[3]);
-      floorChanged = !stripIsFloor;
+      floorChanged = !stripIsFloor; stripOk = stripIsFloor;
       // follow slow changes of light, but never while something stands on the strip or the way is closed
       if (stripIsFloor && even && !blocked && raw[1] > cfg.blockOff) {
         for (let k = 0; k < 4; k++) {
@@ -324,21 +395,74 @@ export function createPerception(options = {}) {
     targetColor: () => (target ? target.rgb.slice() : null),
     hasTarget: () => !!(target || pendingTap),
     // forget the floor and learn it again from the next frames (new room, new light)
-    relearnFloor() { ready = false; learnN = 0; mu.fill(0); sd.fill(0); haveFree = false; blocked = true; },
+    relearnFloor() { gains = []; stripOk = false; ready = false; learnN = 0; mu.fill(0); sd.fill(0); haveFree = false; blocked = true; },
     floorModel: () => ({ ready, mean: Array.from(mu), spread: Array.from(sd) }),
-    isFloorCell: (gx, gy) => isFloor[gy * GW + gx] === 1,
+    isFloorCell: (gx, gy) => isFloor[gy * GW + gx] > 0,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- is the camera alive?
+// Pure, so node can test it.
+//   watch.pixels(rgba, now)  the pixels of a grab: true when they differ from the grab before. A camera sensor is
+//                            never noise free, so the very same pixels again and again mean the picture froze.
+//   watch.stale(now)         no new picture for `frozenMs`
+//   watch.presented(now)     the browser showed a new video frame (requestVideoFrameCallback): kept for the record only
+// The pixel test is the only judge, and every step grabs. It trusts no clock or counter of the video element, which
+// browsers keep differently for a live camera. The frame callback was tried as the judge and as a "nothing new, skip
+// this grab" hint, and measured worse both ways (headless Chrome, busy machine): it is tied to the browser painting,
+// went quiet for up to 0.8 s while the camera kept delivering, and often fired only after the new frame could already
+// be drawn, so trusting it made fresh pictures look stale. It now only measures the longest gap between frames.
+// With steps 100 ms apart a frozen or stopped picture is flagged 200 to 300 ms after its last new frame showed. A
+// camera slower than about 6 pictures a second reads as stale now and then: too slow to drive by.
+export function createFrameWatch({ frozenMs = 190 } = {}) {
+  let hash = null, changeT = -1e9, frameT = -1e9, frames = 0, maxGap = 0;
+  return {
+    presented(now) { if (frames > 3 && now - frameT < 1000) maxGap = Math.max(maxGap, now - frameT); frames++; frameT = now; },
+    counting: (now) => frames > 0 && now - frameT < 1000,
+    pixels(rgba, now) {
+      const u = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.byteLength >> 2);
+      let h = 2166136261;
+      for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619);
+      if (h === hash) return false;
+      hash = h; changeT = now;
+      return true;
+    },
+    stale: (now) => now - changeT > frozenMs,
+    reset() { hash = null; changeT = -1e9; frameT = -1e9; frames = 0; maxGap = 0; },
+    get frames() { return frames; }, get maxGapMs() { return Math.round(maxGap); },
   };
 }
 
 // ---------------------------------------------------------------------------------------------- browser part
+// Draw a <video> or <canvas> (sw x sh) into a W x H canvas context so that it fills it, cropping the longer side
+// around the middle. `turn` (0, 90, 180, 270) turns the picture clockwise first. It never mirrors.
+//
+// Which way is left? The picture a camera sends is what you would see looking the way the camera looks; a browser
+// mirrors a front camera only when it SHOWS it as a selfie preview, never in the frames a page draws. So for any
+// camera that looks where the robot drives (the phone docked with screen and front camera facing forward, or
+// turned round with the rear camera), left in the picture is the robot's left, as long as the picture is upright.
+// The browser keeps it upright by turning the frames with the phone (640 x 480 on its side, 480 x 640 upright).
+// Only a rotation-locked phone needs `turn`.
+export function drawCover(g, source, sw, sh, W, H, turn = 0) {
+  const q = ((Math.round((+turn || 0) / 90) % 4) + 4) % 4;
+  if (!q) { const k = Math.max(W / sw, H / sh), cw = W / k, ch = H / k; g.drawImage(source, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, W, H); return; }
+  const k = Math.max(W / (q & 1 ? sh : sw), H / (q & 1 ? sw : sh));
+  g.save(); g.translate(W / 2, H / 2); g.rotate(q * Math.PI / 2); g.scale(k, k); g.drawImage(source, -sw / 2, -sh / 2, sw, sh); g.restore();
+}
+
 // Copies the current picture of a <video> or <canvas> into a small canvas and runs process() on it.
 //   const eye = createEye({ width: 160, height: 120 });
-//   const r = eye.look(source, now, { frameT });     // frameT: when a canvas source was last drawn (ms)
-// A video counts as fresh while its clock moves; a frozen or ended camera turns into `stale` within 300 ms.
+//   const r = eye.look(source, now, { frameT, turn });   // frameT: when a canvas source was last drawn (ms)
+// A camera <video> is judged by createFrameWatch(): it turns `stale` within 300 ms when its frames stop or the
+// picture freezes, and at once when it is paused or its track is muted or ended (r.stopped says it was one of those).
+// eye.stats: frames processed, ms to grab and to process one (running means), the longest gap between frames.
 export function createEye(options = {}) {
   const perception = createPerception(options);
-  const W = perception.width, H = perception.height;
-  let canvas = null, c2d = null, lastClock = -1, lastNew = -1e9;
+  const W = perception.width, H = perception.height, watch = createFrameWatch(options.watch);
+  let canvas = null, c2d = null, watched = null;
+  const stats = { frames: 0, grabMs: 0, processMs: 0, grabMaxMs: 0, processMaxMs: 0, sourceW: 0, sourceH: 0, byFrames: false, maxGapMs: 0 };
+  const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  const mean = (k, v) => { stats[k] = stats.frames > 1 ? stats[k] + (v - stats[k]) * 0.05 : v; if (stats.frames > 5 && v > stats[k.replace('Ms', 'MaxMs')]) stats[k.replace('Ms', 'MaxMs')] = v; };
   function surface() {
     if (!canvas) {
       canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
@@ -346,26 +470,38 @@ export function createEye(options = {}) {
     }
     return c2d;
   }
+  function follow(video) {               // count the frames this element shows (for stats.maxGapMs only)
+    if (watched === video) return;
+    watched = video; watch.reset();
+    if (typeof video.requestVideoFrameCallback !== 'function') return;
+    const onFrame = () => { if (watched !== video) return; watch.presented(clock()); video.requestVideoFrameCallback(onFrame); };
+    video.requestVideoFrameCallback(onFrame);
+  }
   function look(source, now, opts = {}) {
     if (!source) return { ...perception.read(now), stale: true, noSource: true };
     const isVideo = typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement;
     const sw = isVideo ? source.videoWidth : source.width, sh = isVideo ? source.videoHeight : source.height;
     if (!sw || !sh || (isVideo && source.readyState < 2)) return { ...perception.read(now), stale: true, noSource: true };
+    const old = () => { const r = perception.read(now); return r.stale ? r : { ...r, stale: true }; };
+    if (isVideo) {
+      follow(source);
+      const track = source.srcObject && source.srcObject.getVideoTracks ? source.srcObject.getVideoTracks()[0] : null;
+      if ((track && (track.readyState !== 'live' || track.muted)) || source.paused || source.ended) return { ...old(), stopped: true };
+    }
+    const g = surface(), t0 = clock();
+    try { drawCover(g, source, sw, sh, W, H, isVideo ? opts.turn : 0); } catch { return { ...perception.read(now), stale: true, noSource: true }; }
+    const img = g.getImageData(0, 0, W, H), t1 = clock();
     let frameT = opts.frameT != null ? opts.frameT : now;
     if (isVideo) {
-      const track = source.srcObject && source.srcObject.getVideoTracks ? source.srcObject.getVideoTracks()[0] : null;
-      const live = !track || (track.readyState === 'live' && !track.muted);
-      if (live && source.currentTime !== lastClock) { lastClock = source.currentTime; lastNew = now; }
-      frameT = lastNew;
-      if (now - frameT > 300) return { ...perception.read(now), stale: true };
+      frameT = now;
+      const changed = watch.pixels(img.data, now);
+      stats.byFrames = watch.counting(now); stats.maxGapMs = watch.maxGapMs;
+      if (watch.stale(now)) return old();
+      if (!changed) return perception.read(now);
     }
-    const g = surface();
-    // fill the small picture, cropping the longer side (a portrait camera keeps its middle)
-    const k = Math.max(W / sw, H / sh), cw = W / k, ch = H / k;
-    try { g.drawImage(source, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, W, H); } catch { return { ...perception.read(now), stale: true, noSource: true }; }
-    const img = g.getImageData(0, 0, W, H);
     const r = perception.process(img.data, W, H, { t: frameT, imu: opts.imu, horizon: opts.horizon });
+    stats.frames++; stats.sourceW = sw; stats.sourceH = sh; mean('grabMs', t1 - t0); mean('processMs', clock() - t1);
     return now - frameT > 300 ? { ...r, stale: true } : r;
   }
-  return { perception, look, get canvas() { surface(); return canvas; } };
+  return { perception, look, stats, watch, get canvas() { surface(); return canvas; } };
 }

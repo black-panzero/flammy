@@ -1,0 +1,9 @@
+Run 20261115-013820.jsonl
+robot flamy_shell  ·  299 samples  ·  6.0 s  ·  upright point -3.60°
+
+States: 0.0s lowering  4.0s fallen  5.0s idle
+
+balancing_s: 0
+
+Findings:
+  - ROBOT @ 4.0s: fallen: not on the stand

@@ -1,0 +1,18 @@
+Run 20261115-023146.jsonl
+robot flamy_shell  ·  3463 samples  ·  70.7 s  ·  upright point +0.00°
+
+States: 0.0s balancing  58.1s lowering  68.7s fallen  69.7s idle
+
+pitch_err: {'mean': -1.07, 'min': -14.1, 'max': 10.78, 'std': 3.45}
+wheel_v: {'max_abs': 1291.0}
+at_max_speed_pct: 29.3
+duty_saturated_pct: 1.3
+dir_corr: 0.98
+balancing_s: 58.12
+
+Findings:
+  - LOOP: the control loop's longest period was 40 ms (5 ms nominal).
+  - ROBOT @ 64.4s: mode refused: skill running
+  - ROBOT @ 68.7s: fallen: not on the stand
+
+Commands: 2 (first: 58.1s arm, 64.4s mode)

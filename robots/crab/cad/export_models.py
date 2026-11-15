@@ -23,9 +23,12 @@ ROOT = os.path.normpath(os.path.join(ROBOT, "..", ".."))
 mp = json.load(open(os.path.join(HERE, "mass_properties.json")))
 P, L, F, K = mp["params"], mp["links"], mp["frames"], mp["kinematics"]
 
-# STS3215 @ 12 V
-EFFORT = 1.9          # N m (19.5 kg cm stall)
-VELOCITY = 4.7        # rad/s (0.222 s / 60 deg no load)
+# Feetech STS3215, 12 V variant (ST-3215-C018): the figures come from robots/parts/sts3215 (see its README)
+sys.path.insert(0, os.path.join(ROBOT, "..", "parts", "sts3215"))
+import sts3215 as STS  # noqa: E402  (plain data, no FreeCAD needed)
+SERVO = STS.VARIANTS[P.get("servo_variant", "12V")]
+EFFORT = SERVO["stall_nm"]          # N m: 30 kg cm stall at 12 V
+VELOCITY = SERVO["no_load_rad_s"]   # rad/s: 0.222 s / 60 deg no load at 12 V
 KP, KV = 20.0, 0.30   # position loop as seen at the output shaft (N m/rad, N m s/rad)
 ARMATURE = 0.004      # kg m^2 reflected rotor inertia (estimate, 1:345 gearbox)
 DAMPING = 0.10        # N m s/rad gearbox drag (present also when the torque is off)
@@ -65,8 +68,8 @@ COL = dict(
     pod=dict(size=(P["pod_x"] / 2 * mm, P["pod_y"] / 2 * mm, (ZB + 0.002 - pod_z0) / 2), z=(ZB + 0.002 + pod_z0) / 2),
     phone=dict(size=(P["phone_t"] / 2 * mm + 0.003, P["phone_h"] / 2 * mm + 0.0025, P["phone_w"] / 2 * mm + 0.002)),
     femur_servo=dict(pos=(cl + sh - Ls / 2, 0.0, fdz), size=(Ls / 2, Hs / 2, Ws / 2)),
-    tibia_servo=dict(pos=((0.037 + fl + sh + 0.0025) / 2, 0.0, 0.0), size=((fl + sh + 0.0025 - 0.037) / 2, Hs / 2, Ws / 2 + 0.0032)),
-    shank=dict(a=(0.022, 0.0, 0.0015), b=(tl - 0.012, 0.0, 0.0015), r=0.0105),
+    tibia_servo=dict(pos=((0.037 + fl + sh) / 2, 0.0, 0.0), size=((fl + sh - 0.037) / 2, Hs / 2, Ws / 2 + 0.0035)),
+    shank=dict(a=(0.024, 0.0, 0.015), b=(tl - 0.012, 0.0, 0.0015), r=0.0095),      # the dog-leg shank, knee crosspiece to tip
 )
 
 # ------------------------------------------------------------------ URDF
@@ -411,7 +414,7 @@ mass = f"""mass_properties:                # SI, generated from CAD by robots/cr
   base_link: {{mass_kg: {b['mass_kg']:.4f}, com_m: [{', '.join(f'{c:.4f}' for c in b['com_m'])}], ixx: {b['inertia_kg_m2']['ixx']:.4e}, iyy: {b['inertia_kg_m2']['iyy']:.4e}, izz: {b['inertia_kg_m2']['izz']:.4e}}}
   leg_links_kg: {{coxa: {legm['leg_coxa']:.4f}, femur: {legm['leg_femur']:.4f}, tibia: {legm['leg_tibia']:.4f}, per_leg: {sum(legm.values()):.4f}}}
   com_from_body_centre_m: {{standing: [{', '.join(f'{c:.4f}' for c in poses['stand'])}], sitting: [{', '.join(f'{c:.4f}' for c in poses['sit'])}]}}
-  servo: {{type: STS3215, stall_nm: {EFFORT}, no_load_rad_s: {VELOCITY}, kp_nm_rad: {KP}, kv_nm_s_rad: {KV}, armature_kg_m2: {ARMATURE}}}
+  servo: {{type: "{SERVO['name']}", variant: "{SERVO['key']}", rated_v: {SERVO['rated_v']:g}, stall_nm: {EFFORT}, no_load_rad_s: {VELOCITY}, stall_a: {SERVO['stall_a']:g}, kp_nm_rad: {KP}, kv_nm_s_rad: {KV}, armature_kg_m2: {ARMATURE}}}
   measured: null                # fill in after weighing the built robot
 """
 y = re.sub(r"(?ms)^physical:.*?(?=^\S)", phys + "\n", y, count=1)

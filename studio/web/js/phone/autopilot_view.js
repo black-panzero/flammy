@@ -6,7 +6,21 @@
 // `nav {...}` twice a second so Studio can show what the phone is doing.
 // With the virtual robot the picture is the practice room (practice_room.js); with a real robot only the camera is
 // allowed, because driving a real robot by a pretend room would run it into real things.
-import { createEye } from './perception.js';
+//
+// The camera, and what is assumed about it:
+//   * The phone is docked on its side (landscape) with the screen and the front camera facing the way the robot
+//     drives, the camera level and about 15 cm above the floor. The camera stream is not mirrored, so left in the
+//     picture is the robot's left (see drawCover in perception.js). The same holds for the rear camera with the
+//     phone turned round. A camera that looks backward cannot be told from here: the robot would steer by what is
+//     behind it.
+//   * The picture is cut to 4:3 around its middle, the same cut for the screen and for perception, so a tap on the
+//     picture is the same spot in both. An upright phone (480 x 640) keeps the middle band: it sees less of the
+//     floor near the wheels and judges distances about a quarter longer, the careful side.
+//   * A rotation-locked phone sends the picture on its side. ctx.cameraTurn (0, 90, 180, 270, clockwise) puts it
+//     upright; the shell derives it from the Screen turn setting. Worked out on paper, not yet seen on a phone.
+//   * With the virtual robot and the camera, the phone is in a hand, not on the robot: a knock on the phone is
+//     ignored, tipping it more than 25 degrees from where it was at the start pauses the drive (no halt).
+import { createEye, drawCover } from './perception.js';
 import { createNavigator, createImuMonitor, explain, UP_STATES } from './navigation.js';
 import { createRoom, renderRoom, createRoomPose, insideObstacle, drawMiniMap } from './practice_room.js';
 
@@ -55,13 +69,17 @@ export function autopilotView(ctx) {
   let lastState = null, stateAt = -1e9, stateKey = null;
   let seen = null, out = { v: 0, w: 0, status: 'stopped', reason: '', mode: 'stop' };
   let halted = null, haltedAt = 0, ballT = 0, lastTick = performance.now(), ticks = 0, sentDrive = 0, sentNav = 0, tapAt = -1e9;
-  let alive = true;
+  let alive = true, testVideo = null, onTick = null, camInfo = null;
+  const timing = { tickMs: 0, tickMaxMs: 0, lateMs: 0 };
 
+  const camState = () => (ctx.sensors && ctx.sensors.status && ctx.sensors.status.camera) || 'off';      // 'on' | 'off' | 'denied' | 'needs https' | 'unavailable'
+  const camTurn = () => { try { return +(typeof ctx.cameraTurn === 'function' ? ctx.cameraTurn() : ctx.cameraTurn) || 0; } catch { return 0; } };
   const send = (m) => { try { return ctx.send(m); } catch { return false; } };
   const video = () => {
+    if (testVideo) return testVideo;
     let v = typeof ctx.video === 'function' ? ctx.video() : ctx.video;
-    if (!v && ctx.sensors && ctx.sensors.video) v = ctx.sensors.video;
-    if (!v) v = [...document.querySelectorAll('video')].find(x => x.srcObject && x.videoWidth) || null;   // the sensor module keeps its own
+    if (!v && ctx.sensors) v = ctx.sensors.video || null;       // the shell knows: null means the camera is off
+    else if (!v) v = [...document.querySelectorAll('video')].find(x => x.srcObject && x.videoWidth) || null;   // a shell without sensors: any camera video on the page
     return v || null;
   };
 
@@ -162,19 +180,24 @@ export function autopilotView(ctx) {
       seen = eye.look(pic, now, { frameT: now });
     } else {
       cam = video();
-      if (cam && cam.readyState >= 2 && cam.videoWidth) {
-        const k = Math.max(PW / cam.videoWidth, PH / cam.videoHeight), cw = PW / k, ch = PH / k;
-        try { g.drawImage(cam, (cam.videoWidth - cw) / 2, (cam.videoHeight - ch) / 2, cw, ch, 0, 0, PW, PH); } catch { /* not ready */ }
-      }
-      seen = eye.look(cam, now);
+      const turn = camTurn();
+      seen = eye.look(cam, now, { turn });
+      // the picture on screen: the same cut and turn as perception's copy. Not repainted while the camera is stopped
+      // or frozen, so what shows is the last picture that was looked at.
+      if (cam && !seen.stale && cam.videoWidth) { try { drawCover(g, cam, cam.videoWidth, cam.videoHeight, PW, PH, turn); } catch { /* not ready */ } }
+      camInfo = cam ? { w: cam.videoWidth, h: cam.videoHeight, turn } : null;
     }
 
     const st = lastState;
-    let imu = null;
+    // The phone's motion sensor. On a real robot the phone rides along: tilt and bumps are the robot's. With the
+    // virtual robot and the practice room it means nothing (a bump is the pretend robot inside a pretend box). With
+    // the virtual robot and the camera the phone is in a hand: see phoneInHand in navigation.js.
+    let imu = null, phoneInHand = false;
     if (link === 'real') { const m = imuMon.read(now); if (m.fresh) imu = m; }
-    else if (source === 'practice' && insideObstacle(room, roomPose.pose.x, roomPose.pose.y, room.robotRadius)) imu = { tiltDeg: 0, bumpG: 9 };   // ran into a pretend box
+    else if (source === 'practice') { if (insideObstacle(room, roomPose.pose.x, roomPose.pose.y, room.robotRadius)) imu = { tiltDeg: 0, bumpG: 9 }; }   // ran into a pretend box
+    else if (link === 'sim') { const m = imuMon.read(now); if (m.fresh) { imu = m; phoneInHand = true; } }
     if (link == null && nav.mode !== 'stop') stop('no_robot', true);
-    out = nav.step({ perception: seen, imu, robotState: st, stateAge: now - stateAt, dt, now });
+    out = nav.step({ perception: seen, imu, phoneInHand, robotState: st, stateAge: now - stateAt, dt, now });
     if (out.relearn) perception.relearnFloor();
     if (out.halt) stop(out.status === 'stuck' ? 'stuck' : out.reason, true);
     else if (nav.mode !== 'stop') { send({ type: 'drive', v: out.v, w: out.w }); sentDrive++; }
@@ -186,6 +209,9 @@ export function autopilotView(ctx) {
       sentNav++;
     }
     draw(now); paint();
+    const took = performance.now() - now;
+    timing.tickMs += (took - timing.tickMs) * 0.05; if (ticks > 10 && took > timing.tickMaxMs) timing.tickMaxMs = took;
+    if (onTick) { try { onTick({ now, seen, out, mode: nav.mode, line: line.textContent }); } catch { /* a test hook must not stop the loop */ } }
   }
 
   // ---- drawing: a thin line where the floor ends, a ring on the thing to follow
@@ -212,6 +238,7 @@ export function autopilotView(ctx) {
   // ---- words
   function words() {
     const s = seen, camOff = source === 'camera' && (!s || s.noSource);
+    const camStuck = source === 'camera' && s && s.stale && !s.noSource;        // it was on, and the picture stopped coming
     if (nav.mode !== 'stop') {
       const what = nav.mode === 'explore' ? 'Exploring' : 'Following';
       return [explain(out.status, out.reason), `${what}. Press Stop to end.`];
@@ -223,17 +250,28 @@ export function autopilotView(ctx) {
       return [text, tip];
     }
     if (link == null) return ['Waiting for a robot', 'Connect a robot to use autopilot.'];
-    if (camOff) return ["I can't see: the camera is off", link === 'sim' ? 'Turn the camera on in Settings, or use the practice room.' : 'Turn the camera on in Settings.'];
-    if (s && s.dark) return ["I can't see: too dark", 'Give the camera more light.'];
+    if (camOff) {
+      const cs = camState(), orRoom = link === 'sim' ? ', or use the practice room' : '';
+      if (cs === 'denied') return ["I can't see: the camera is blocked", `Allow the camera for this page, then switch the sensors off and on in Settings${orRoom}.`];
+      if (cs === 'needs https') return ["I can't see: the camera needs the secure address", `The steps are in Settings${orRoom}.`];
+      if (cs === 'unavailable') return ["I can't see: no camera here", link === 'sim' ? 'Use the practice room.' : 'This device has no camera the app can use.'];
+      if (cs === 'on') return ["I can't see: the camera is starting", 'One moment.'];
+      return ["I can't see: the camera is off", `Turn the camera on in Settings${orRoom}.`];
+    }
+    if (camStuck) return ["I can't see: the picture stopped", 'Switch the sensors off and on in Settings if it does not come back.'];
+    if (s && s.dark) return ["I can't see: too dark", 'Give the camera more light, and check nothing covers it.'];
     if (lastState && !UP_STATES.includes(lastState.state_name)) return ['The robot is not standing up', 'Stand it up in Control, then come back.'];
     if (performance.now() - tapAt < 4000 && perception.hasTarget()) return ['Got it', 'Press Follow and I will go after it.'];
+    if (source === 'camera' && s && !s.ready) return ['Looking at the floor', 'Point the camera at clear floor, level, a hand above the ground.'];
     if (s && s.ready && s.blocked) return ['Something in the way', 'Explore will turn away from it.'];
-    return ['Ready', source === 'practice' ? 'Explore the practice room, or tap the ball and press Follow.' : 'Start with clear floor in front. Tap something to follow it.'];
+    if (source === 'practice') return ['Ready', 'Explore the practice room, or tap the ball and press Follow.'];
+    return ['Ready', link === 'sim' ? 'The virtual robot moves by what this camera sees. Tap something to follow it.' : 'Start with clear floor in front. Tap something to follow it.'];
   }
   let painted = '';
   function paint() {
-    const [a, b] = words(), camOff = source === 'camera' && (!seen || seen.noSource);
-    const key = [a, b, source, link, nav.mode, camOff].join('|');
+    const [a, b] = words(), camOff = source === 'camera' && (!seen || seen.noSource), cs = camState();
+    const camStuck = source === 'camera' && !camOff && seen.stale;
+    const key = [a, b, source, link, nav.mode, camOff, camStuck, cs].join('|');
     if (key === painted) return; painted = key;
     line.textContent = a; sub.textContent = b;
     bRoom.setAttribute('aria-pressed', String(source === 'practice')); bCam.setAttribute('aria-pressed', String(source === 'camera'));
@@ -241,7 +279,9 @@ export function autopilotView(ctx) {
     bExplore.setAttribute('aria-pressed', String(nav.mode === 'explore')); bFollow.setAttribute('aria-pressed', String(nav.mode === 'follow'));
     el.dataset.mode = nav.mode; el.dataset.source = source;
     floorBtn.hidden = source !== 'camera';
-    note.hidden = !camOff; note.textContent = camOff ? 'Camera is off' : '';
+    note.hidden = !camOff && !camStuck;
+    note.textContent = camStuck ? 'The picture stopped' : !camOff ? '' : cs === 'denied' ? 'Camera is blocked' : cs === 'needs https' ? 'Camera needs the secure address' : cs === 'unavailable' ? 'No camera' : cs === 'on' ? 'Camera is starting' : 'Camera is off';
+    note.classList.toggle('ap-note-over', camStuck);
   }
 
   // ---- life
@@ -262,9 +302,13 @@ export function autopilotView(ctx) {
     get info() {
       return { mode: nav.mode, status: out.status, reason: out.reason, halted, source, link, v: out.v, w: out.w, pose: { ...roomPose.pose }, sentDrive, sentNav, ticks,
         free: seen ? seen.free : null, blocked: seen ? seen.blocked : null, target: seen ? seen.target : null, stale: seen ? seen.stale : null, dark: seen ? seen.dark : null,
-        line: line.textContent, sub: sub.textContent, state: lastState ? lastState.state_name : null };
+        close: seen ? seen.close : null, learning: seen ? seen.learning : null, noSource: seen ? !!seen.noSource : null,
+        line: line.textContent, sub: sub.textContent, note: note.hidden ? '' : note.textContent, state: lastState ? lastState.state_name : null,
+        camera: camInfo, cameraState: camState(), eye: { ...eye.stats }, timing: { ...timing } };
     },
-    room, perception, nav, start, stop, setSource,
+    room, perception, nav, eye, start, stop, setSource,
+    useVideo(v) { testVideo = v || null; },          // tests: look through this <video> instead of the phone's camera
+    set onTick(fn) { onTick = typeof fn === 'function' ? fn : null; },   // tests: called after every step with { now, seen, out, mode, line }
   };
 
   function destroy() {
@@ -278,5 +322,6 @@ export function autopilotView(ctx) {
     if (ro) ro.disconnect();
     el.remove();
   }
-  return { el, destroy };
+  // stop(): the shell's big STOP button also ends Explore or Follow
+  return { el, destroy, stop: () => stop('') };
 }

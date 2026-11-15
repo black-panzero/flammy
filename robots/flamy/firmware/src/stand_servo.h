@@ -52,10 +52,19 @@ class StandServo {
   float command_deg() const { return cmd_; }      // slewed command (ACTUATORS stand_cmd)
   float estimate_deg() const { return est_; }     // estimated horn position (ACTUATORS stand)
   void release();                                 // stop pulses (servo goes limp)
+  // The PWM write itself. update()/release() only compute the duty: on the ESP32 an LEDC duty update on a
+  // 50 Hz channel can block for up to a PWM period (20 ms), which stalled the 200 Hz control loop to 25 Hz.
+  // servo_writer_start() runs flush() for every servo from a low-priority task.
+  void flush();
 
  private:
   float pulse_min_, pulse_per_deg_, travel_, horn_max_;
   int pin_ = -1;
   float cmd_ = 0, est_ = 0;
   bool driving_ = false;
+  volatile uint32_t duty_ = 0;     // wanted (control task)
+  uint32_t written_ = 0xFFFFFFFFu; // last written (writer task)
 };
+
+// Start the task that writes the servos' PWM (core 0, low priority, 50 Hz; only changed values are written).
+void servo_writer_start(StandServo* const* servos, int n);

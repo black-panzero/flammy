@@ -142,6 +142,7 @@ void handle_frame(const uint8_t* buf, size_t n, ReplyTo to, uint32_t now) {
       start_dump(to);
       log_post(LOG_INFO, "hello from '%s' (role %u) via %s", name, role,
                to.link == LINK_BLE ? "BLE" : to.link == LINK_UDP ? "UDP" : "serial");
+      log_post(LOG_INFO, "Wi-Fi status: %s", link_udp::status_text());
     } break;
     case T_PARAM_SET: {
       uint8_t id;
@@ -183,6 +184,11 @@ void handle_frame(const uint8_t* buf, size_t n, ReplyTo to, uint32_t now) {
       } else if (robot_balancing()) {
         reply_ack(to, f.type, f.seq, ACK_REFUSED);
         log_post(LOG_WARN, "WIFI_SET refused while balancing");
+      } else if (ssid[0] == 0) {  // forget the network -> soft-AP
+        bool ok = wifi_creds_clear();
+        reply_ack(to, f.type, f.seq, ok ? ACK_OK : ACK_REFUSED);
+        log_post(ok ? LOG_INFO : LOG_ERROR, ok ? "Wi-Fi credentials cleared" : "Wi-Fi clear failed");
+        if (ok) link_udp::forget();
       } else {
         bool ok = wifi_creds_save(ssid, pass);
         reply_ack(to, f.type, f.seq, ok ? ACK_OK : ACK_REFUSED);
@@ -317,6 +323,10 @@ void stall_watchdog(uint32_t now) {
   const bool moving = t.state == ST_BALANCING || t.state == ST_WHEELS_TEST ||
                       t.state == ST_GETTING_UP || t.state == ST_LOWERING;
   if (t.tick != last_tick || !moving) {
+    if (tripped && t.tick != last_tick && g_motors_init_ok) {
+      g_motor_ok = true;  // the loop runs again (the supervisor has disarmed): arming is possible without a reboot
+      log_post(LOG_INFO, "control loop running again: arm to continue");
+    }
     last_tick = t.tick;
     g_wd_last_change = now;
     tripped = false;
@@ -330,7 +340,7 @@ void stall_watchdog(uint32_t now) {
     digitalWrite(PIN_EN, HIGH);  // A4988/DRV8825 ~EN: high = off
 #endif
     g_motor_ok = false;
-    log_post(LOG_ERROR, "control loop stalled > %d ms: drivers disabled", CONTROL_STALL_MS);
+    log_post(LOG_ERROR, "control loop stalled > %d ms: motors off, disarmed", CONTROL_STALL_MS);
   }
 }
 
@@ -387,7 +397,7 @@ void comms_task(void*) {
       handle_frame(buf, n, ReplyTo{LINK_SERIAL, 0}, now);
 
     service_dumps();
-    link_udp::loop(now);
+    link_udp::loop(now, robot_balancing());
     stall_watchdog(now);
     watch_supervisor();
 
@@ -408,6 +418,15 @@ void comms_task(void*) {
       next_led = now + 40;
       const Telemetry t = telemetry_read();
       g_led.update(t.state, t.faults, now);
+    }
+    if (g_frame_save_pending) {
+      // Set by the control task with the motors off (imu_cal), so a flash write is safe.
+      const uint8_t what = g_frame_save_pending;
+      g_frame_save_pending = 0;
+      bool ok = control_save_frame();
+      if (what == 1) ok &= params_save(g_params);  // pitch_trim_deg = 0 belongs to the new frame
+      g_wd_last_change = millis();
+      log_post(ok ? LOG_INFO : LOG_ERROR, ok ? "IMU mounting saved" : "IMU mounting save failed");
     }
     if (g_calib_save_pending) {
       // Only reached in CALIBRATING -> IDLE (motors off), so a flash write is safe.

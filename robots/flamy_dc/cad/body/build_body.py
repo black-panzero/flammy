@@ -90,6 +90,7 @@ P = dict(
     gap=0.2,                                 # running clearance around bought parts
     # wheel
     wheel_d=100.0, wheel_w=22.0, wheel_gap=1.5, tyre_t=4.0,
+    tyre_in=3.3, tyre_out=1.7, tyre_c=1.5,   # tyre band: inset from the wheel's inner / outer face, shoulder chamfer
     bore_fit=FIT,
     # shelves and battery bay
     s1_z=4.1, s2_z=57.0, shelf_t=2.4,      # shelf_high: 3 mm over the motor cans, 25 mm of headroom above the ESP32 pins
@@ -118,12 +119,13 @@ PARTS = []
 
 
 def add(name, shape, color, mass=None, rho=None, k=0.92, explode=(0, 0, 0), group="body", printed=None, link="base_link",
-        note="", render_only=False):
+        note="", render_only=False, material=None):
     """mass in g for bought parts; rho (g/mm^3) x volume x k for printed ones (k = wall/infill fill factor)."""
     if mass is None:
         mass = rho * sum(s.Volume for s in shape.Solids) * k if rho else 0.0
     PARTS.append(dict(name=name, shape=shape, color=color, mass=mass, explode=explode, group=group, printed=printed,
-                      link=link, note=note, render_only=render_only, material=("TPU" if rho == TPU else "PETG") if rho else "bought"))
+                      link=link, note=note, render_only=render_only,
+                      material=material or (("TPU" if rho == TPU else "PETG") if rho else "bought")))
 
 
 # --------------------------------------------------------------------------- helpers
@@ -543,10 +545,10 @@ def wheel():
                 cyl_y(2.7, y_sh + 2.7, yo + 1),                  # screw head well (2.7 mm of plastic under the head)
                 cyl_y(8.15, yo - 1.2, yo + 1),                   # cap seat
                 cyl_y(38.2, yo - 0.6, yo + 1).cut(cyl_y(37.0, yo - 1, yo + 2))])   # accent groove
-    tyre = cyl_y(RW, yi + 3.3, yo - 1.7).cut(cyl_y(rr + 0.15, yi, yo))
+    tyre = cyl_y(RW, yi + P["tyre_in"], yo - P["tyre_out"]).cut(cyl_y(rr + 0.15, yi, yo))
     try:
         # 45 deg chamfers, not fillets: one of these edges is on the bed
-        tyre = tyre.makeChamfer(1.5, [e for e in tyre.Edges if abs(e.BoundBox.XLength - 2 * RW) < 0.01])
+        tyre = tyre.makeChamfer(P["tyre_c"], [e for e in tyre.Edges if abs(e.BoundBox.XLength - 2 * RW) < 0.01])
     except Exception:
         pass
     grooves = []
@@ -659,7 +661,13 @@ else:
 PAN_DROP = 5.0                                # the pan servo sits straight in the roof, 5 mm lower than in the reference
 TURRET_Z0, TURRET_Z1, TURRET_R = ZT + 0.4, 117.5, 34.8
 TURRET_CHAMFER = 1.2                          # top edge; the flat top ends at TURRET_R - TURRET_CHAMFER
-MAST_SCREWS = [(-36.0 + P["head_dx"], sy * 5.0) for sy in (-1, 1)]   # the solid middle of the mast foot (its sides are hollowed)
+MAST_SCREWS = [(-36.0 + P["head_dx"], sy * 5.0) for sy in (-1, 1)]   # the flat middle of the mast foot: build_flamy.py MAST_SCREW_Y puts its own pilot holes here too
+# Printed parts that come from the Flamy 1 model (build_flamy.py, PETG there): how each one lies on the bed.  Their
+# mass is the reference model's (wall + infill settings of that script).
+REF_PRINT = dict(neck_mast=("flat", "stands on its foot"), tilt_block=("y_down", "on its +y side"),
+                 case_mount=("face_down_front", "flat, front face down"),
+                 holder_cradle=("face_down_rear", "on its back, 3 perimeters"),
+                 holder_cap=("face_down_front", "flat, front face down, 100 % infill for the prongs"))
 
 
 def ref_add(nm, dx=0.0, group="head"):
@@ -671,8 +679,10 @@ def ref_add(nm, dx=0.0, group="head"):
         s_ = cut(s_, [cyl_z(1.25, TURRET_Z1 - 1, TURRET_Z1 + 9.0, x, y) for x, y in MAST_SCREWS])
     key = "neck_base" if nm == "neck_base001" else nm
     add(key, s_, REF_COL.get(nm, C["neck"]), mass=REF_MASS.get(key, 0.0), explode=(0, 0, 60), group=group,
-        render_only=(nm == "face_eyes"), printed="flat" if nm == "neck_mast" else None,
-        note="from build_flamy.py, plus two pilot holes in its foot for the turret screws" if nm == "neck_mast" else "from build_flamy.py (unchanged)",
+        render_only=(nm == "face_eyes"), printed=REF_PRINT[nm][0] if nm in REF_PRINT else None,
+        material="PETG" if nm in REF_PRINT else None,
+        note=("from build_flamy.py, printed: %s" % REF_PRINT[nm][1] + ("; the two pilot holes in its foot take the turret screws" if nm == "neck_mast" else ""))
+        if nm in REF_PRINT else "from build_flamy.py (unchanged)",
         link="neck_tilt" if nm in TILT_PARTS else ("neck_pan" if nm in PAN_PARTS else "base_link"))
 
 
@@ -937,6 +947,9 @@ report = dict(
                 note="clip-in cradles sized from these; FLAMY_MCU / FLAMY_DRIVER / FLAMY_BUCK or FLAMY_BOARD_<NAME>=length,width"),
     frames=dict(pan_axis_xy_mm=[NX, 0.0], tilt_axis_xz_mm=list(TILT_AXIS), tail_pivot_mm=[TPX, 0.0, TPZ], tail_foot_mm=[round(FOOT_C[0], 2), 0.0, round(FOOT_C[1], 2)], tail_foot_r_mm=FOOT_R,
                 tail_max_deg=round(Q_MAX, 2), tail_down_deg=round(Q_DOWN, 2), tail_park_pitch_deg=PARK_PITCH, tail_w_mm=TW, track_mm=round(Y_WIN + Y_WOUT, 2), wheel_r_mm=RW, wheel_w_mm=P["wheel_w"],
+                tread_w_mm=round(P["wheel_w"] - P["tyre_in"] - P["tyre_out"] - 2 * P["tyre_c"], 2),   # flat of the tyre: the line that rolls on the floor
+                tread_centre_dy_mm=round((P["tyre_in"] - P["tyre_out"]) / 2, 2),                       # its centre, outboard of the wheel centre
+               
                 body_box_mm=[-BD, BD, -BW, BW, ZB, ZT]),
     parts=[dict(name=p["name"], mass_g=round(p["mass"], 1), material=p["material"], note=p["note"]) for p in PARTS if not p["render_only"]],
 )
@@ -947,7 +960,8 @@ if TAIL == "up":
     os.makedirs(pdir, exist_ok=True)
     ORIENT = dict(face_down_front=((0, 1, 0), 90.0), face_down_rear=((0, 1, 0), -90.0), flange_down_x=((0, 1, 0), -90.0), flat=None,
                   wheel=((1, 0, 0), -90.0), tyre=((1, 0, 0), 90.0), cap=((1, 0, 0), -90.0), flat_x=((0, 1, 0), 90.0),
-                  mag_back=((0, 1, 0), 90.0), top_down=((1, 0, 0), 180.0), x_up=((0, 1, 0), 90.0), side_y=((1, 0, 0), 90.0))
+                  mag_back=((0, 1, 0), 90.0), top_down=((1, 0, 0), 180.0), x_up=((0, 1, 0), 90.0), side_y=((1, 0, 0), 90.0),
+                  y_down=((1, 0, 0), -90.0))
     ptab = []
 
     def overhang(m):

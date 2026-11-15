@@ -78,7 +78,7 @@ ENC_EDGES = 40                   # 20-slot disc, both edges, per wheel turn
 ENC_STEP = 2 * math.pi / ENC_EDGES
 ENC_TIMEOUT_S = 0.25             # no edge for this long = stopped
 I_STALL_A = 1.5                 # TT 1:120 6 V stall current
-I_SERVO_STALL_A = 2.7            # STS3215 at 7.4 V
+I_SERVO_STALL_A = 2.5            # STS3215 7.4 V variant, stall current at 7.4 V (robots/parts/sts3215)
 I_IDLE_A = 0.30                  # ESP32-S3 + IMU + drivers + 6 idle servos
 STEER_WAIT_DEG = 12.0            # wheels hold back while a corner is further off its target than this
 HIP_MARGIN_DEG = 4.0             # level loop keeps the common mode this far inside the hip range

@@ -1,0 +1,19 @@
+Run 20261115-013022.jsonl
+robot flamy_shell  ·  1858 samples  ·  38.9 s  ·  upright point -3.60°
+
+States: 0.0s armed_wait  0.5s balancing  26.1s lowering  36.9s fallen  37.7s idle
+
+pitch_err: {'mean': 1.57, 'min': 1.56, 'max': 1.59, 'std': 0.01}
+wheel_v: {'max_abs': 234.0}
+at_max_speed_pct: 0.0
+duty_saturated_pct: 0.0
+dir_corr: -0.11
+balancing_s: 25.61
+
+Findings:
+  - LOOP: the control loop's longest period was 40 ms (5 ms nominal).
+  - ROBOT @ 26.7s: mode refused: skill running
+  - ROBOT @ 36.9s: Wi-Fi join failed: 'Code.Zer.0': no answer (password or signal)
+  - ROBOT @ 36.9s: fallen: not on the stand
+
+Commands: 2 (first: 26.1s arm, 26.6s mode)

@@ -122,14 +122,20 @@ def zero_pose():
     return {n["name"]: (np.eye(3), np.array(n["abs"], float) + [0, 0, z0]) for n in G.tree()}
 
 
-def load_robot(pose):
+def load_robot(pose, hide=(), only=None):
+    """hide: part-name prefixes to leave out (detail views look inside the tub); only: keep just the links whose
+    name starts with one of these."""
     man = json.load(open(os.path.join(BUILD, "parts.json")))
     cache = {}
     T, Cc, Sp = [], [], []
     for n in G.tree():
         var = "base_link" if n["kind"] == "base" else f"{n['kind']}_{'left' if n['side'] > 0 else 'right'}"
+        if only and not n["name"].startswith(tuple(only)):
+            continue
         R, t = pose[n["name"]]
         for p in man["variants"][var]:
+            if p["name"].startswith(tuple(hide)):
+                continue
             if p["file"] not in cache:
                 cache[p["file"]] = read_stl(os.path.join(BUILD, "parts", p["file"]))
             tr = cache[p["file"]] @ R.T + t
@@ -257,7 +263,7 @@ def render(view, fname):
         pose, terr = sim_pose(view["sim"])
     else:
         pose, terr = zero_pose(), np.zeros((0, 3, 3))
-    tris, cols, spec = load_robot(pose)
+    tris, cols, spec = load_robot(pose, view.get("hide", ()), view.get("only"))
     if len(terr):
         k = len(terr)
         hz = terr[:, :, 2].mean(1)
@@ -381,6 +387,13 @@ VIEWS = {
     "rocks": dict(az=-48, el=22, dist=1800, zoff=-50, sim="rocks"),
     "spin": dict(az=-35, el=55, dist=1800, zoff=-40, sim="spin"),
     "bow": dict(az=40, el=12, dist=1700, zoff=-40, sim="bow"),
+    # servo mount details (the STS3215 from robots/parts/sts3215 and the printed parts that hold it)
+    "corner": dict(az=128, el=24, dist=520, target=[-140, 150, 112], only=("left_rocker", "left_rear", "left_wheel_3")),
+    "corner_top": dict(az=165, el=58, dist=470, target=[-138, 160, 118], only=("left_rocker", "left_rear", "left_wheel_3")),
+    "hip": dict(az=-52, el=26, dist=520, target=[-10, 78, 125], only=("base_link", "left_rocker"),
+                hide=("body_shell", "top_deck", "electronics", "status", "screw_", "battery", "kill", "usb", "antenna", "headlight",
+                      "front_bar", "mast", "phone", "head_pin", "iphone", "face", "esp32", "tb6612", "servo_bus", "mp1584", "imu",
+                      "standoffs", "wiring", "fasteners", "hip_servo_r", "hip_cradle_r", "hip_bearing_r")),
 }
 
 if __name__ == "__main__":

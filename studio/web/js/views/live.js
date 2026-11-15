@@ -1,6 +1,6 @@
-import { h, setText, replace, sfmt, fmt } from '../ui.js';
+import { h, setText, replace, sfmt, fmt, toast } from '../ui.js';
 import { icon, faceMark } from '../icons.js';
-import { store } from '../store.js';
+import { bus, store } from '../store.js';
 import { tele, rxHz, resetTrail } from '../model.js';
 import { onFrame } from '../frame.js';
 import { send } from '../ws.js';
@@ -161,6 +161,26 @@ export function liveView(ws) {
   }, { now: true });
   const modeLabel = h('span', 'Mode');
   const modeRow = h('div.field-row', h('div.row-label', modeLabel), modeSeg, terrainSeg, gaitSeg);
+  // the balance point: hold the robot upright where it balances, then store that pitch as pitch_trim_deg
+  const uprightOut = h('span.faint.num');
+  const uprightBtn = h('button.btn.btn-sm', { type: 'button', title: 'Disarmed: hold the robot still at its balance point, then press. The IMU can be mounted any way round: this pose becomes 0°.', onclick: () => send({ type: 'trim_here' }) }, icon('target'), 'Set upright here');
+  // step 2 of the IMU mounting: which way is forward (lean it forward 10-30°, hold still, press)
+  const forwardBtn = h('button.btn.btn-sm', { type: 'button', title: 'After Set upright: lean the robot forward 10-30°, hold it still, then press. Tells the robot which way is forward.', onclick: () => send({ type: 'trim_here', forward: true }) }, icon('chevron'), 'Set forward');
+  // bench check: the wheels follow the lean (no balancing) — lean forward, both wheels must turn forward
+  const tiltBtn = h('button.btn.btn-sm', { type: 'button', 'aria-pressed': 'false', title: 'Wheels in the air: lean the robot and the wheels follow the lean. Checks motor and IMU directions before balancing.',
+    onclick: () => send({ type: 'tilt_test', on: tiltBtn.getAttribute('aria-pressed') !== 'true' }) }, icon('scale'), 'Tilt test');
+  bus.on('tilt_test', (m) => { tiltBtn.setAttribute('aria-pressed', String(!!m.on)); setText(tiltBtn.lastChild, m.on ? 'Stop tilt test' : 'Tilt test'); });
+  const uprightRow = h('div.field-row.upright-row', { hidden: !controls.has('mode') },
+    h('div.row-label', h('span', 'Upright'), uprightOut), h('span.upright-btns', tiltBtn, uprightBtn, forwardBtn));
+  // every armed run is recorded; its report lands here when the run ends
+  bus.on('run_report', (m) => toast(`Run recorded: ${m.summary_line}`, { tone: (m.findings || []).some(f => /^(RUNAWAY|DIRECTION|SATURATION)/.test(f)) ? 'warn' : 'ok', ms: 6000 }));
+  let trim = null;
+  const renderUpright = (s) => {
+    const p = s?.pitch_deg;
+    setText(uprightOut, `${p == null ? '—' : `${p >= 0 ? '+' : ''}${Number(p).toFixed(1)}°`} now · ${trim == null ? '—' : `${trim >= 0 ? '+' : ''}${Number(trim).toFixed(1)}°`} set`);
+  };
+  ws.on('params', (ps) => { trim = ps?.pitch_trim_deg ?? trim; renderUpright(store.get('robot')); }, { now: true });
+  bus.on('trim_result', (m) => toast(m.text, { tone: m.ok ? 'ok' : 'warn', ms: 4500 }));
   const keysHint = h('p.drive-keys');
   const keysMini = h('span.keys-mini', { title: 'Drive with W A S D or the arrow keys (also while the CAD view has focus; Shift + arrows orbit it)' },
     ['W', 'A', 'S', 'D'].map(k => h('span.kbd', k)), h('span.faint', '/'), ['←', '↑', '↓', '→'].map(k => h('span.kbd', k)));
@@ -175,6 +195,7 @@ export function liveView(ws) {
         h('div', turnLabel, h('div', wOut, turnUnit))),
       h('div.field-row', h('div.row-label', h('span', 'Speed'), presetNote), presetSeg),
       modeRow,
+      uprightRow,
       keysHint));
 
   ws.on('drive', (d) => {
@@ -186,6 +207,7 @@ export function liveView(ws) {
     else if (!d.source) joy.showInput(0, 0);
   });
   ws.on('robot', (s) => {
+    renderUpright(s);
     const canDrive = s.state_name === 'balancing' || s.state_name === 'wheels_test' || s.state_name === 'active';
     const name = ws.desc()?.name || 'the robot';
     armHint.hidden = canDrive;
@@ -194,7 +216,7 @@ export function liveView(ws) {
       : s.state_name === 'resting' ? `Resting on the stand. Arm to get ${name} up.`
       : s.state_name === 'lowering' ? 'Lowering onto the stand.'
       : s.state_name === 'fallen' ? (controls.has('mode') ? `Fallen. Stand ${name} upright; it re-arms itself.` : `${name} tipped over. Reset the sim or set it upright.`)
-      : s.state_name === 'armed_wait' ? `Hold ${name} upright to start balancing.` : 'Not armed. Arm in the top bar to drive.');
+      : s.state_name === 'armed_wait' ? `Hold ${name} upright on the floor to start balancing.` : 'Not armed. Arm in the top bar to drive.');
     joy.classList.toggle('is-off', !canDrive);
     const mode = s.state_name === 'wheels_test' ? 'wheels_test' : s.state_name === 'calibrating' ? 'calibrate_imu' : (s.state_name === 'balancing' || s.state_name === 'armed_wait') ? 'balance' : '';
     modeSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === mode)));

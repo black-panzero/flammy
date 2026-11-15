@@ -25,6 +25,7 @@ about each solid's CoM scaled to the part mass), combined per link with the para
 import json
 import math
 import os
+import sys
 
 import FreeCAD as App
 import Part
@@ -37,6 +38,10 @@ if not os.path.exists(os.path.join(HERE, "build_crab.py")):
     HERE = os.path.join(os.getcwd(), "robots", "crab", "cad")
 ROBOT = os.path.dirname(HERE)
 BUILD = os.environ.get("CRAB_BUILD", os.path.join(HERE, "build"))
+sys.path.insert(0, os.path.join(os.path.dirname(ROBOT), "parts", "sts3215"))
+import sts3215 as STS  # noqa: E402  (the shared, dimensionally faithful servo model)
+
+SERVO = STS.VARIANTS["12V"]        # the 3S pack (9.0 .. 12.6 V) needs the 12 V variant
 
 # --------------------------------------------------------------------------- parameters
 P = dict(
@@ -47,8 +52,9 @@ P = dict(
     r_coxa=70.0,                                  # coxa servo axis radius
     coxa_len=45.0, femur_dz=-16.5,                # coxa axis -> femur axis
     femur_len=80.0, tibia_len=112.0, foot_r=8.0,  # knee -> foot-cap centre; tip = +foot_r
-    servo_L=45.2, servo_W=24.7, servo_H=35.0, servo_shaft=11.0, servo_mass=55.0,
-    horn_r=10.0, horn_t=3.0,
+    servo_L=STS.L, servo_W=STS.W, servo_H=STS.H, servo_shaft=STS.NEAR, servo_mass=STS.MASS_G,   # robots/parts/sts3215
+    servo_variant=SERVO["key"],
+    horn_r=STS.HORN_D / 2, horn_t=STS.HORN_FACE,
     phone_h=146.7, phone_w=71.5, phone_t=7.65, phone_mass=174.0,
     phone_tilt_deg=float(os.environ.get("CRAB_PHONE_TILT", 15.0)),   # top tilts forward: camera looks down-ahead
     hinge_z=40.0, phone_x=-2.0,
@@ -171,38 +177,39 @@ def ellipse_wire(x, zc, ry, rz, n=36):
     return Part.Wire(bs.toShape())
 
 
-def servo(link, name, place, horn=True, idler=True):
-    """Feetech STS3215 (45.2 x 24.7 x 35 mm, 55 g) in its own frame: output shaft on the +z axis at
-    the origin, case top face at z = -0.5 (horn above), case spans x in [-(L-shaft), shaft],
-    y in [-W/2, W/2], z in [-H-0.5, -0.5].  `place(shape)` maps it into the link frame."""
-    L, W, H, s = P["servo_L"], P["servo_W"], P["servo_H"], P["servo_shaft"]
-    z1 = -0.5
-    z0 = z1 - H
-    case = rbox(s - L, s, -W / 2, W / 2, z0 + 4.5, z1 - 4.0, 2.0, "z")          # middle (dark grey)
-    top = rbox(s - L, s, -W / 2, W / 2, z1 - 4.0, z1, 2.0, "z")                    # top cap (black)
-    bot = rbox(s - L, s, -W / 2, W / 2, z0, z0 + 4.5, 2.0, "z")                    # bottom cap (black)
-    ears = fuse([rbox(s - L - 3.5, s - L + 0.5, -W / 2, W / 2, z1 - 12.5, z1 - 9.5, 1.0, "z"),
-                 rbox(s - 0.5, s + 3.5, -W / 2, W / 2, z1 - 12.5, z1 - 9.5, 1.0, "z")])
-    ears = ears.cut(fuse([cyl(1.4, 6, (s - L - 1.6, sy * 7.5, z1 - 13.5), (0, 0, 1)) for sy in (-1, 1)] +
-                         [cyl(1.4, 6, (s + 1.6, sy * 7.5, z1 - 13.5), (0, 0, 1)) for sy in (-1, 1)]))
-    boss = cyl(6.0, 1.2, (0, 0, z1), (0, 0, 1))
-    conn = box(s - L + 4, s - L + 14, -6, 6, z0 + 6, z0 + 13).cut(box(s - L + 3, s - L + 15, -4, 4, z0 + 7, z0 + 12))
-    label = box(s - L + 8, s - 6, W / 2 - 0.05, W / 2 + 0.15, z0 + 9, z0 + 21)
+FIT = 0.3                   # printed part to servo case
+SCREW_D = 2.2               # clearance hole for the ST2.0 case screws
+CHEEK = 2.0                 # printed wall screwed onto a servo face
+SERVO_PARTS = {}            # name -> placement function, for the interference check
+
+
+def servo(link, name, place, horn=True):
+    """Feetech STS3215 from the shared model (robots/parts/sts3215), placed by `place` = STS.place(...).
+    No ears: it is fixed with ST2.0 self-tapping screws into the holes in its output and idler faces.  The rear
+    horn of a leg joint belongs to the link it carries (femur_idler, tibia_idler)."""
+    S = STS.solids()
+    SERVO_PARTS[name] = (link, place)
     m = P["servo_mass"]
-    vt = case.Volume + top.Volume + bot.Volume
-    add(f"{name}_case", link, place(case.fuse(conn)), C["servo"], mass=m * 0.80 * case.Volume / vt + 0.0, material="servo",
-        note="Feetech STS3215 12 V 19 kg.cm serial bus servo")
-    add(f"{name}_caps", link, place(fuse([top, bot, ears, boss])), C["servo2"],
-        mass=m * 0.80 * (top.Volume + bot.Volume) / vt, material="servo")
+    vt = S["case"].Volume + S["caps"].Volume
+    add(f"{name}_case", link, place(S["case"]), C["servo"], mass=m * 0.80 * S["case"].Volume / vt, material="servo",
+        note=SERVO["name"] + " serial bus servo")
+    add(f"{name}_caps", link, place(S["caps"]), C["servo2"], mass=m * 0.80 * S["caps"].Volume / vt, material="servo")
+    add(f"{name}_conn", link, place(S["connector"]), STS.COLORS["sts_conn"], mass=0.0, render_only=True)
+    label = box(-STS.FAR + 8, STS.NEAR - 16, STS.W / 2 - 0.05, STS.W / 2 + 0.15, -21, -8)
     add(f"{name}_label", link, place(label), C["label"], mass=0.0, render_only=True)
-    # gears/motor lumped: remaining 20 % of the mass on the shaft axis inside the case
-    add(f"{name}_gearbox", link, place(cyl(5.0, H - 6, (0, 0, z0 + 3), (0, 0, 1))), C["servo"], mass=m * 0.17,
+    # gears/motor lumped: 17 % of the mass on the shaft axis inside the case
+    add(f"{name}_gearbox", link, place(cyl(5.0, STS.BODY_H - 6, (0, 0, -STS.BODY_H + 3), (0, 0, 1))), C["servo"], mass=m * 0.17,
         material="steel", render_only=False)
     if horn:
-        h = cyl(P["horn_r"], P["horn_t"], (0, 0, z1 + 1.2), (0, 0, 1))
-        h = h.cut(fuse([cyl(1.1, 5, (7.0 * math.cos(a), 7.0 * math.sin(a), z1), (0, 0, 1))
-                        for a in [k * math.pi / 2 + math.pi / 4 for k in range(4)]] + [cyl(1.6, 6, (0, 0, z1), (0, 0, 1))]))
-        add(f"{name}_horn", link, place(h), C["horn"], mass=m * 0.03, material="Al")
+        add(f"{name}_horn", link, place(S["horn"]), C["horn"], mass=m * 0.03, material="Al")
+
+
+def face_screws(place, face, xs, proud):
+    """Pan heads of ST2.0 screws on a servo face at the given hole x positions, standing `proud` of the rail
+    (the thickness of the printed part they hold).  face: "top" = output face, "bottom" = idler face."""
+    sgn = 1 if face == "top" else -1
+    pts = [h for h in STS.mount_holes(face) if any(abs(h[0] - x) < 0.01 for x in xs)]
+    return place(fuse([cyl(1.9, 1.3, (x, y, z + sgn * proud + (0 if sgn > 0 else -1.3)), (0, 0, 1)) for x, y, z in pts]))
 
 
 # =========================================================================== BASE (round body)
@@ -222,7 +229,41 @@ for a in P["leg_angles_deg"]:
     ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
     holes.append(cyl(11.0, 10, (P["r_coxa"] * ca, P["r_coxa"] * sa, ZB - 2), (0, 0, 1)))
 lower = cut(lower, holes)
-add("shell_belly", "base_link", lower, C["body"], note="printed lower shell (PETG/PLA)")
+# The six coxa servos stand on the belly floor, output down.  Their output-face screw rails drop into two slots in
+# the floor (this keys each servo against the joint torque) and the motor cover shows through a window.  The deck
+# above is screwed to each servo's idler face (4 x ST2.0) and to six posts on the floor (M3), so the servos are
+# clamped between floor and deck.
+W_S = STS.W / 2
+Z_HORN = ZB - 1.5                               # outer face of the coxa horns: 1.5 mm below the belly (= coxa joint z)
+P["z_coxa"] = Z_HORN
+DECK_Z = ZB + wall + 0.3 + 35.0 + 1.5           # underside of the electronics deck (unchanged: 11.7)
+Z_IDLER_RAIL = Z_HORN + STS.HORN_FACE - STS.Z_BOTTOM_RAIL      # top of the servos' idler-face rails (6.2)
+POST_R, POST_A = 60.0, [a - 30.0 for a in P["leg_angles_deg"]]
+
+
+def coxa_place(a):
+    ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+    return STS.place((P["r_coxa"] * ca, P["r_coxa"] * sa, Z_HORN), (0, 0, -1), (-ca, -sa, 0))
+
+
+floor_tools, posts, blisters = [], [], []
+z_under = Z_HORN + STS.HORN_FACE - ZB           # servo-local z of the belly's underside (3.2)
+for a in P["leg_angles_deg"]:
+    cp = coxa_place(a)
+    floor_tools += [cp(box(-34.16 - FIT, -6.23 + FIT, sy * (6.96 - FIT), sy * (11.75 + FIT), 0.0, STS.RAIL + 0.2)) for sy in (-1, 1)]
+    floor_tools.append(cp(box(-33.67 - FIT, -9.57 + FIT, -6.72 - FIT, 6.72 + FIT, 0.0, 6.0)))
+    # the shaft end of the case reaches into the rounded lower edge of the shell: a pocket for it, and a blister on
+    # the outside that keeps 2.4 mm of wall round it (it fills the edge radius, flush with the belly underside)
+    floor_tools.append(cp(box(-STS.FAR - FIT, STS.NEAR + FIT, -W_S - FIT, W_S + FIT, -STS.BODY_H, 0.0)))
+    blisters.append(cp(rbox(0.0, STS.NEAR + FIT + wall, -W_S - FIT - wall, W_S + FIT + wall, -9.0, z_under, 3.0, "z")))
+for a in POST_A:
+    px_, py_ = POST_R * math.cos(math.radians(a)), POST_R * math.sin(math.radians(a))
+    posts.append(cyl(4.0, DECK_Z - (ZB + wall) + 0.5, (px_, py_, ZB + wall - 0.5), (0, 0, 1))
+                 .fuse(Part.makeCone(6.5, 4.0, 5.0, V(px_, py_, ZB + wall - 0.5), V(0, 0, 1)))
+                 .cut(cyl(1.25, 12.0, (px_, py_, DECK_Z - 11.0), (0, 0, 1))))
+lower = cut(fuse([lower] + posts + blisters), floor_tools + holes)
+add("shell_belly", "base_link", lower, C["body"],
+    note="printed lower shell (PETG/PLA): rail slots + cover window under each coxa servo, six deck posts")
 # lid: shallow concentric grooves + the cradle pedestal boss + an LED window
 lid_tools = []
 for rr in (58.0, 66.0):
@@ -249,7 +290,7 @@ try:
 except Exception:
     pass
 pod_in = rbox(-P["pod_x"] / 2 + 2, P["pod_x"] / 2 - 2, -P["pod_y"] / 2 + 2, P["pod_y"] / 2 - 2, pz0 + 2, pz1 + 1, 14.0, "z")
-pod = pod.cut(pod_in)
+pod = cut(pod.cut(pod_in), floor_tools)        # its rim clears the coxa servos' rails and motor covers
 pod = pod.cut(fuse([box(-P["pod_x"] / 2 + 14 + 9 * k, -P["pod_x"] / 2 + 17 + 9 * k, -P["pod_y"] / 2 + 12, P["pod_y"] / 2 - 12,
                         pz0 - 1, pz0 + 3) for k in range(6)]))                  # vent slots
 add("belly_pod", "base_link", pod, C["body2"], note="battery tray / skid plate")
@@ -258,26 +299,29 @@ add("battery_3s", "base_link", bat, C["battery"], mass=P["battery_mass"], materi
     note="3S1P 18650 11.1 V 3000 mAh")
 
 # --- the six coxa servos inside the shell: shaft down at r_coxa, case long axis radial (inward)
-z_case_bottom = ZB + wall + 0.3
+deck = cyl(68.0, 2.0, (0, 0, DECK_Z), (0, 0, 1))
+deck_tools, deck_heads = [], []
 for i, a in enumerate(P["leg_angles_deg"]):
-    def place_coxa(sh, a=a):
-        s = sh.copy()
-        s.rotate(V(0, 0, 0), V(1, 0, 0), 180)                 # shaft points down (-z), y flips
-        s.translate(V(0, 0, z_case_bottom - 0.5))              # case bottom face (was top) on the floor
-        s.rotate(V(0, 0, 0), V(0, 0, 1), a)
-        s.translate(V(P["r_coxa"] * math.cos(math.radians(a)), P["r_coxa"] * math.sin(math.radians(a)), 0))
-        return s
-    servo("base_link", f"coxa_servo{i}", place_coxa)
-# z of the coxa horn underside (bottom of the horn after flipping) -> check against z_coxa
-Z_HORN = (z_case_bottom - 0.5) - (-0.5 + 1.2 + P["horn_t"])   # horn underside after the flip
-P["z_coxa"] = Z_HORN                                                    # coxa joint origin height
-
-# --- electronics deck above the servos: ESP32-S3 DevKitC-1, bus servo adapter, buck, IMU
-dz = ZB + wall + 0.3 + P["servo_H"] + 1.5
-deck = cyl(64.0, 2.0, (0, 0, dz), (0, 0, 1))
-deck = deck.cut(fuse([cyl(9.0, 4, (40 * math.cos(math.radians(a)), 40 * math.sin(math.radians(a)), dz - 1), (0, 0, 1))
-                      for a in P["leg_angles_deg"]]))
-add("deck", "base_link", deck, C["body2"])
+    cp = coxa_place(a)
+    servo("base_link", f"coxa_servo{i}", cp)
+    zl0, zl1 = STS.Z_BOTTOM_RAIL - (DECK_Z - Z_IDLER_RAIL), STS.Z_BOTTOM_RAIL       # servo-local z: deck underside .. rails
+    for x0, x1 in ((-10.4, -5.4), (-35.5, -30.0)):          # two pads per servo, one under each pair of screws
+        deck = deck.fuse(cp(box(x0, x1, -13.0, 13.0, zl0 - 0.1, zl1)))
+    deck_tools.append(cp(rbox(-29.6, -11.2, -STS.CONN_Y - 0.6, STS.CONN_Y + 0.6, zl0 - 3.0, zl0 + 1.0, 1.0, "z")))   # plugs + cables + board cover
+    for x, y, z in STS.mount_holes("bottom"):
+        deck_tools.append(cp(cyl(SCREW_D / 2, 12.0, (x, y, zl0 - 3.0), (0, 0, 1))))
+        deck_tools.append(cp(cyl(2.1, 1.5, (x, y, zl0 - 2.5), (0, 0, 1))))            # 1 mm counterbore in the deck top
+        deck_heads.append(cp(cyl(1.9, 1.3, (x, y, zl0 - 2.3), (0, 0, 1))))
+for a in POST_A:
+    px_, py_ = POST_R * math.cos(math.radians(a)), POST_R * math.sin(math.radians(a))
+    deck_tools.append(cyl(1.7, 4.0, (px_, py_, DECK_Z - 1), (0, 0, 1)))
+    deck_heads.append(cyl(2.75, 2.0, (px_, py_, DECK_Z + 2.0), (0, 0, 1)).fuse(cyl(1.2, 8.0, (px_, py_, DECK_Z - 6.0), (0, 0, 1))))   # core dia
+deck = cut(deck.removeSplitter(), deck_tools)
+add("deck", "base_link", deck, C["body2"],
+    note="printed deck: screwed to the idler face of all six coxa servos (24 x ST2.0 x 10) and to six floor posts (M3 x 10)")
+add("deck_screws", "base_link", fuse(deck_heads), C["metal"], mass=6.0, material="steel",
+    note="24 x ST2.0 x 10 self-tapping into the coxa servos + 6 x M3 x 10 self-tapping into the floor posts")
+dz = DECK_Z
 dt = dz + 2.0
 add("esp32s3_devkit", "base_link", box(-34.5, 34.5, -13.0, 13.0, dt + 3, dt + 4.6), C["pcb"], mass=9.0, material="FR4",
     note="ESP32-S3-DevKitC-1 N16R8")
@@ -352,74 +396,126 @@ add("status_led", "base_link", cyl(2.2, 0.6, (RB - 16, 0, ZT - 0.3), (0, 0, 1)),
 
 # =========================================================================== LEG links (one leg, link frames)
 L, W, H, s = P["servo_L"], P["servo_W"], P["servo_H"], P["servo_shaft"]
-SHIFT_Y = (H + 1.0) / 2.0          # servo placed shaft-along-+y is shifted so its case is centred on y = 0
-HORN_Y = SHIFT_Y + 0.7 + P["horn_t"] - 0.5 + 0.5   # +y face of the horn  (= 21.7)
-PL0, PL1 = HORN_Y + 0.2, HORN_Y + 3.4              # side-plate y span (outside the horn / idler)
-CASE_Y = H / 2.0                                    # case half-length along y (17.5)
+HORN_Y = STS.HORN_SPAN / 2.0                       # the two horn faces of a leg servo are at y = +-18.625
+PL0, PL1 = HORN_Y, HORN_Y + 3.2                    # fork plates bolt straight onto the horn and the rear horn
+Y_OUT = STS.Z_TOP_RAIL - STS.Z_MID                 # y of the output-face rails (15.425)
+Y_IDL = STS.Z_BOTTOM_RAIL - STS.Z_MID              # y of the idler-face rails (-16.575)
+Y_F0, Y_F1 = -STS.BODY_H - STS.Z_MID, -STS.Z_MID   # y of the case's idler face / output face (-15.075, 13.925)
+BAND = 15.0                                        # a mount wraps the far 15 mm of the case, behind the swept forks
+HW_C = W / 2 + FIT                                 # half-width of the pocket around the case flanks
 
 
-def shaft_y(sh, at):
-    """Servo frame (shaft +z) -> shaft along +y through point `at`, case centred on y = 0."""
+def shaft_y(at):
+    """Placement: shaft along +y through `at`, the two horn faces symmetric about y = at[1], case running -x."""
+    return STS.place(at, (0, 1, 0), (-1, 0, 0), ref="mid")
+
+
+def horn_bolts(x, y0, y1, centre=3.5):
+    """Holes through a fork plate for the horn: 4 x M3 on the 14 mm circle and one for the centre screw / boss."""
+    r = STS.HORN_PCD / 2
+    return [cyl(1.7, y1 - y0 + 2, (x + dx, y0 - 1, dz_), (0, 1, 0)) for dx, dz_ in ((r, 0), (-r, 0), (0, r), (0, -r))] + \
+           [cyl(centre, y1 - y0 + 2, (x, y0 - 1, 0), (0, 1, 0))]
+
+
+def servo_band(xa, zc, z_open=None):
+    """Printed band round the far end of a leg servo whose shaft is at (xa, zc), in the link frame: a web behind
+    the case and a cheek on each face carrying two ST2.0 x 6 screws (output face holes 29.0 behind the shaft, idler
+    face holes 32.75 behind it).  Both pairs sit behind anything the next link sweeps, so pan heads are fine and a
+    driver always reaches them from the side.  The output cheek is two bars (the motor cover slides between them),
+    the idler cheek a short strip behind the board cover; the bus connectors stay open."""
+    x_end = xa - STS.FAR - FIT                      # the case's far end (with fit)
+    xw = x_end - 3.0
+    zt, zb = zc + HW_C, zc - HW_C
+    web = box(xw, x_end, Y_IDL - CHEEK, Y_OUT + CHEEK, zb, zt)
+    out_bars = [box(xw, xa - STS.FAR + BAND, Y_OUT, Y_OUT + CHEEK, zc + sz * 7.05, zc + sz * HW_C) for sz in (-1, 1)]
+    out_tail = box(xw, xa - 33.67 - FIT, Y_OUT, Y_OUT + CHEEK, zb, zt)
+    idl = box(xw, xa - 29.6, Y_IDL - CHEEK, Y_IDL, zb, zt)
+    pl = shaft_y((xa, 0, zc))
+    holes = [pl(cyl(SCREW_D / 2, 6, (x, y, z - 1), (0, 0, 1))) for x, y, z in STS.mount_holes("top") if x < -20] + \
+            [pl(cyl(SCREW_D / 2, 6, (x, y, z - 5), (0, 0, 1))) for x, y, z in STS.mount_holes("bottom") if x < -20]
+    return [web, out_tail, idl] + out_bars, holes, pl
+
+
+# ---- coxa link: printed saddle under the coxa horn, carries the femur servo (shaft along +y)
+fdz, cl = P["femur_dz"], P["coxa_len"]
+fpl = shaft_y((cl, 0, fdz))
+servo("leg_coxa", "femur_servo", fpl)
+case_x0 = cl - STS.FAR
+case_ztop = fdz + W / 2
+plate = rbox(-13.0, cl - STS.FAR + BAND, -15.0, 15.0, case_ztop + 0.15, 0.0, 12.0, "z")
+plate = plate.fuse(cyl(13.0, -case_ztop - 0.15, (0, 0, case_ztop + 0.15), (0, 0, 1)))
+band, band_holes, _ = servo_band(cl, fdz)
+band.append(box(cl - STS.FAR - FIT - 3.0, cl - STS.FAR + BAND, Y_IDL - CHEEK, Y_OUT + CHEEK, case_ztop + 0.15, 0.0))   # plate over the cheeks
+coxa_br = fuse([plate] + band)
+r7 = STS.HORN_PCD / 2
+coxa_bolts = [(-r7, 0.0), (0.0, r7), (0.0, -r7)]                   # 3 of the horn's 4 holes; the 4th is under the web
+coxa_br = cut(coxa_br, [cyl(3.5, 10, (0, 0, -5), (0, 0, 1))] + band_holes
+              + [cyl(1.7, 10, (x, y, -5), (0, 0, 1)) for x, y in coxa_bolts]
+              + [Part.makeCone(3.2, 1.7, 1.7, V(x, y, case_ztop + 0.15), V(0, 0, 1)) for x, y in coxa_bolts])
+add("coxa_bracket", "leg_coxa", coxa_br, C["body"],
+    note="printed coxa saddle: plate under the coxa horn (3 x M3 x 8 countersunk) + band round the far end of the femur servo (4 x ST2.0 x 6)")
+add("coxa_bracket_screws", "leg_coxa", fuse([face_screws(fpl, "top", (-29.0,), CHEEK), face_screws(fpl, "bottom", (-32.75,), CHEEK)]),
+    C["metal"], mass=1.0, material="steel", note="4 x ST2.0 x 6 self-tapping, femur servo to the coxa saddle")
+Z_COXA_TOP = 0.0
+
+# ---- femur link: fork on the femur servo's two horns -> bridge -> top/bottom plates -> band round the far end
+#      of the tibia servo.  Everything of the femur near the knee stays behind the band, clear of the tibia fork.
+fl = P["femur_len"]
+tpl = shaft_y((fl, 0, 0))
+servo("leg_femur", "tibia_servo", tpl)
+forks = [link_plate(0.0, 30.0, 14.0, 13.0, PL0, PL1),
+         link_plate(0.0, 30.0, 9.6, 10.5, -PL1, -PL0)]      # narrow on the idler side: clear of the femur servo's bus plugs
+bridge = rbox(27.0, 40.0, -PL1, PL1, -15.5, 15.5, 4.0, "x")
+bridge = bridge.cut(rbox(26.0, 41.0, Y_IDL + 2.0, Y_OUT - 2.0, -9.0, 9.0, 3.0, "x"))
+x_band = fl - STS.FAR + BAND
+clamp = [box(37.0, x_band, Y_IDL - CHEEK, Y_OUT + CHEEK, zs * HW_C, zs * (HW_C + 3.2)) for zs in (1, -1)]
+band, band_holes, _ = servo_band(fl, 0.0)
+fem = fuse(forks + [bridge] + clamp + band)
+fem = cut(fem, [rbox(46.0, 57.0, -8.0, 8.0, -30, 30, 3.0, "z")] + band_holes
+          + horn_bolts(0.0, PL0, PL1) + horn_bolts(0.0, -PL1, -PL0, centre=4.2))
+add("femur_link", "leg_femur", fem, C["body"],
+    note="printed femur: fork on the femur servo's horn and rear horn (4 x M3 each) + bridge + band round the tibia servo (4 x ST2.0 x 6)")
+add("femur_link_screws", "leg_femur", fuse([face_screws(tpl, "top", (-29.0,), CHEEK), face_screws(tpl, "bottom", (-32.75,), CHEEK)]),
+    C["metal"], mass=1.0, material="steel", note="4 x ST2.0 x 6 self-tapping, tibia servo to the femur band")
+add("femur_idler", "leg_femur", shaft_y((0, 0, 0))(STS.solids()["rear_horn"]), C["metal"], mass=3.0,
+    material="Al", note="rear horn of the femur servo: turns on the servo's 6 mm rear boss, bolted to the femur fork")
+add("femur_cap", "leg_femur", cyl(4.0, 1.4, (0, PL1, 0), (0, 1, 0)), C["ember"], note="ember button over the horn screw")
+
+# ---- tibia link: fork on the tibia servo's two horns, crosspiece, lofted crab-leg shank, ember tip, foot cap.
+#      The fork arms leave the knee KNEE_UP degrees above the line to the foot (a dog-leg, like a crab's claw
+#      joint).  Through the whole tibia range (-34 .. +137.5 deg) the arms therefore stay within 88 deg of the
+#      servo's shaft end: they never pass over the servo body, the band screws or the bus plugs on its idler face.
+tl, fr_ = P["tibia_len"], P["foot_r"]
+KNEE_UP = 50.0
+XP0, XP1 = 18.0, 28.0                              # crosspiece, radial span from the knee axis
+
+
+def knee_up(sh):
     t = sh.copy()
-    t.rotate(V(0, 0, 0), V(1, 0, 0), -90)
-    t.translate(V(at[0], SHIFT_Y + at[1], at[2]))
+    t.rotate(V(0, 0, 0), V(0, 1, 0), -KNEE_UP)
     return t
 
 
-# ---- coxa link: printed bracket under the coxa horn, carries the femur servo (shaft along +y)
-fdz, cl = P["femur_dz"], P["coxa_len"]
-servo("leg_coxa", "femur_servo", lambda sh: shaft_y(sh, (cl, 0, fdz)))
-case_x0 = cl + s - L
-case_ztop = fdz + W / 2
-plate = rbox(-13.0, cl + s + 3.0, -15.0, 15.0, case_ztop + 0.15, 0.0, 12.0, "z")
-plate = plate.fuse(cyl(13.0, -case_ztop - 0.15, (0, 0, case_ztop + 0.15), (0, 0, 1)))
-plate = plate.cut(cyl(1.6, 10, (0, 0, -5), (0, 0, 1)))
-web = rbox(case_x0 - 4.0, case_x0 - 0.2, -14.0, 14.0, fdz - W / 2 + 2.0, 0.0, 2.0, "x")
-outer_web = rbox(cl + s + 0.2, cl + s + 3.0, -14.0, 14.0, fdz - 4.0, 0.0, 1.4, "x")
-coxa_br = soften(fuse([plate, web, outer_web]), 0.8)
-add("coxa_bracket", "leg_coxa", coxa_br, C["body"], note="printed coxa bracket")
-Z_COXA_TOP = 0.0
-
-# ---- femur link: fork on the femur servo (plates |y| in [PL0, PL1]) -> bridge -> top/bottom clamp plates
-#      around the tibia servo case (|y| <= 17.5), so the tibia fork at the knee is free to use |y| in [PL0, PL1]
-fl = P["femur_len"]
-servo("leg_femur", "tibia_servo", lambda sh: shaft_y(sh, (fl, 0, 0)))
-forks = [link_plate(0.0, 30.0, 14.0, 13.0, y0, y1, hole0=2.0) for y0, y1 in ((PL0, PL1), (-PL1, -PL0))]
-bridge = rbox(27.0, 40.0, -PL1, PL1, -15.5, 15.5, 4.0, "x")
-bridge = bridge.cut(rbox(26.0, 41.0, -CASE_Y + 3, CASE_Y - 3, -9.0, 9.0, 3.0, "x"))
-clamp = [rbox(37.0, fl + s + 2.5, -CASE_Y + 1.0, CASE_Y - 1.0, zs * (W / 2 + 0.2), zs * (W / 2 + 3.2), 6.0, "z")
-         for zs in (1, -1)]
-clamp = [c if True else c for c in clamp]
-fem = fuse(forks + [bridge] + [c if c.Volume > 0 else c for c in clamp])
-fem = fem.cut(fuse([rbox(48.0, 72.0, -9.0, 9.0, -30, 30, 6.0, "z")]))          # lightening window in the clamps
-fem = soften(fem, 0.6)
-add("femur_link", "leg_femur", fem, C["body"], note="printed femur: fork + bridge + tibia-servo clamp")
-add("femur_idler", "leg_femur", cyl(5.0, 4.4, (0, -CASE_Y - 4.4 + 0.2, 0), (0, 1, 0)), C["metal"], mass=3.0,
-    material="steel", note="idler bearing on the femur servo back")
-add("femur_cap", "leg_femur", cyl(9.0, 1.4, (0, PL1, 0), (0, 1, 0)), C["ember"], note="ember hub cap")
-
-# ---- tibia link: fork on the knee + lofted crab-leg shank, ember tip, rubber foot cap
-tl, fr_ = P["tibia_len"], P["foot_r"]
-tforks = [link_plate(0.0, 26.0, 12.5, 11.0, y0, y1) for y0, y1 in ((PL0, PL1), (-PL1, -PL0))]
-add_idler = cyl(5.0, 4.4, (0, -CASE_Y - 4.4 + 0.2, 0), (0, 1, 0))
-sections = [(19.0, 0.0, 15.5, 12.0), (42.0, 3.5, 12.6, 10.6), (68.0, 3.8, 9.6, 8.4), (90.0, 1.6, 7.2, 6.6)]
+tforks = [knee_up(link_plate(0.0, XP1 - 4.0, 12.5, 8.0, PL0, PL1)), knee_up(link_plate(0.0, XP1 - 4.0, 10.5, 8.0, -PL1, -PL0))]
+root = knee_up(rbox(XP0, XP1, -PL1, PL1, -8.0, 8.0, 3.0, "y"))
+ku = math.radians(KNEE_UP)
+xc_, zc_ = (XP0 + XP1) / 2 * math.cos(ku), (XP0 + XP1) / 2 * math.sin(ku)
+sections = [(xc_ + 3.0, zc_ - 0.5, 13.0, 6.5), (36.0, 13.5, 12.6, 8.0), (52.0, 8.5, 11.0, 8.8), (70.0, 4.2, 9.4, 8.2), (90.0, 1.6, 7.2, 6.6)]
 try:
     shank = Part.makeLoft([ellipse_wire(*sct) for sct in sections], True, False)
 except Exception as e:
     print("loft failed", e)
     shank = fuse([cyl(rz, 25, (x, 0, zc), (1, 0, 0)) for x, zc, ry, rz in sections[:-1]])
-root = rbox(17.0, 30.0, -PL1, PL1, -10.0, 10.0, 4.0, "y")
-try:
-    ridge = Part.makeLoft([ellipse_wire(26.0, 9.5, 1.6, 1.0), ellipse_wire(46.0, 13.2, 2.2, 1.6),
-                           ellipse_wire(70.0, 11.4, 1.8, 1.4), ellipse_wire(88.0, 7.6, 1.0, 0.8)], True, False)
-except Exception:
-    ridge = None
-tib = fuse(tforks + [root, shank] + ([ridge] if ridge is not None else []))
-tib = soften(tib, 0.5)
-add("tibia_shank", "leg_tibia", tib, C["body"], note="printed tibia, crab-leg profile")
-add("tibia_idler", "leg_tibia", add_idler.translate(V(0, 0, 0)) or add_idler, C["metal"], mass=3.0, material="steel")
-add("knee_cap", "leg_tibia", cyl(8.5, 1.4, (0, PL1, 0), (0, 1, 0)), C["ember"], note="ember knee cap")
-tip = Part.makeLoft([ellipse_wire(89.0, 1.6, 7.2, 6.6), ellipse_wire(99.0, 0.7, 6.5, 6.1), ellipse_wire(tl - 6.0, 0.0, 5.7, 5.7)],
+tib = fuse(tforks + [root, shank])
+rb_ = STS.HORN_PCD / 2
+tib = cut(tib, [cyl(1.7, 60, (dx, -30, dz_), (0, 1, 0)) for dx, dz_ in ((rb_, 0), (-rb_, 0), (0, rb_), (0, -rb_))]
+          + [cyl(3.5, 10, (0, PL0 - 1, 0), (0, 1, 0)), cyl(4.2, 10, (0, -PL1 - 1, 0), (0, 1, 0))])
+add("tibia_shank", "leg_tibia", tib, C["body"],
+    note="printed tibia, crab-leg profile: fork on the tibia servo's horn and rear horn (4 x M3 each)")
+add("tibia_idler", "leg_tibia", shaft_y((0, 0, 0))(STS.solids()["rear_horn"]), C["metal"], mass=3.0, material="Al",
+    note="rear horn of the tibia servo")
+add("knee_cap", "leg_tibia", cyl(4.0, 1.4, (0, PL1, 0), (0, 1, 0)), C["ember"], note="ember button over the horn screw")
+tip = Part.makeLoft([ellipse_wire(90.0, 1.6, 7.2, 6.6), ellipse_wire(99.0, 0.7, 6.5, 6.1), ellipse_wire(tl - 6.0, 0.0, 5.7, 5.7)],
                     True, False)
 add("tibia_tip", "leg_tibia", tip, C["ember"], note="ember tapered tip")
 cap = Part.makeSphere(fr_, V(tl, 0, 0)).fuse(Part.makeCone(5.5, fr_, 7.0, V(tl - 7.0, 0, 0), V(1, 0, 0)))
@@ -487,7 +583,7 @@ for p in PARTS:
     if p["mass"] <= 0:
         continue
     key = p["name"]
-    for pre in ("coxa_servo", "femur_servo", "tibia_servo"):
+    for pre in ("coxa_servo", "femur_servo", "tibia_servo"):   # (the servo's own parts; the screws are listed apart)
         if key.startswith(pre):
             key = pre
     mult = n_leg if p["link"] != "base_link" else 1
@@ -530,6 +626,9 @@ mp = dict(
         hinge=dict(xyz_m=[0.0, 0.0, hz / 1000.0], axis=[0, 1, 0]),
     ),
     parts_g=breakdown,
+    servo=dict(model="robots/parts/sts3215", variant=SERVO["key"], part_number=SERVO["part_number"],
+               case_mm=[STS.L, STS.W, STS.H], shaft_from_end_mm=STS.NEAR, mass_g=STS.MASS_G, stall_nm=SERVO["stall_nm"],
+               no_load_rad_s=SERVO["no_load_rad_s"], stall_a=SERVO["stall_a"], rated_v=SERVO["rated_v"]),
 )
 
 # =========================================================================== outputs

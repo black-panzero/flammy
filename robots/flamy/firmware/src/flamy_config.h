@@ -241,7 +241,8 @@
 #define WIFI_JOIN_TIMEOUT_MS 20000
 #define SOFTAP_PASSWORD "flamy1234"
 #define MDNS_HOSTNAME "flamy"
-#define SERIAL_BAUD 115200
+#define SERIAL_BAUD 921600  // USB link (Studio): 115200 is too slow for telemetry at telem_hz; the boot ROM still
+                             // prints at 115200, so its first lines look garbled in a 921600 monitor
 #define BLE_MTU 247
 #define LOG_TEXT_MAX 120  // keeps LOG frames <= 129 B (fits a 185 B iOS MTU)
 

@@ -30,6 +30,10 @@ phone level on slopes, within the hip range) or from a move (nod, bow).  Moves c
 """
 import math
 import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "parts", "sts3215"))
+import sts3215 as _STS  # noqa: E402  (plain data without FreeCAD)
 
 P = dict(
     # wheels: flat, thick drums
@@ -62,13 +66,17 @@ P = dict(
     # on the 80 mm step: README design note 2)
     motor_ratio=120, motor_no_load_rpm=90.0, motor_stall_nm=0.19,
     motor_rotor_reflected=8.6e-4,    # kg m^2: 130-size rotor ~0.6 g cm^2 x (ratio 120)^2, seen at the wheel
-    # STS3215 (7.4 V): 19.5 kg cm stall = 1.9 N m, ~0.22 s / 60 deg no-load
-    servo_stall_nm=1.9, servo_speed_rad_s=4.7,
+    # Feetech STS3215, 7.4 V variant (robots/parts/sts3215): 19.5 kg cm stall = 1.91 N m, 0.192 s / 60 deg = 5.45 rad/s
+    # no-load, 2.5 A stall, all at 7.4 V.  The 2S pack feeds the servos directly.
+    servo_variant="7.4V",
+    servo_stall_nm=_STS.VARIANTS["7.4V"]["stall_nm"], servo_speed_rad_s=_STS.VARIANTS["7.4V"]["no_load_rad_s"],
 )
 
 if os.environ.get("ROVER6_GEOM"):            # JSON overrides for design sweeps
     import json as _json
     P.update(_json.loads(os.environ["ROVER6_GEOM"]))
+
+SERVO = _STS.VARIANTS[P["servo_variant"]]    # the exact servo variant: torque, speed, stall current (robots/parts/sts3215)
 
 SIDES = (("left", 1), ("right", -1))
 STEERED = {1: "front", 3: "rear"}           # wheel index -> steering corner

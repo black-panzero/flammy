@@ -35,7 +35,7 @@ LANES = {
 STEP_H = 0.080            # one wheel diameter, the classic rocker-bogie obstacle
 RAMP_DEG = 20.0
 KINDS = ("base", "rocker", "bogie", "steer", "wheel")
-SERVO_KP = 20.0           # N m / rad: an STS3215 reaches its stall torque ~5 deg off target
+SERVO_KP = 20.0           # N m / rad: the STS3215 (7.4 V variant, 1.91 N m) reaches its stall torque ~5.5 deg off target
 SERVO_KV = 0.25           # N m s / rad
 
 
@@ -109,10 +109,10 @@ def collision(n, P):
     R = P["wheel_d"] / 2.0
     horn = R + P["horn_above"]                                 # steering horn face above the wheel centre (build_rover6.HORN_Z)
 
-    def servo_box(c):
+    def servo_box(c):                                 # STS3215 (45.2 x 24.7 x 35, shaft 10.1 from one end) + its saddle
         sx, sy, sz = c["xyz"]
         sg = 1 if c["abs"][0] > 0 else -1             # the case runs from the steer axis towards the hip
-        return ("box", dict(c=(sx - sg * 11.6, sy, sz + horn + 17.5), h=(25.0, 15.0, 19.0)))
+        return ("box", dict(c=(sx - sg * 13.9, sy, sz + horn + 19.8), h=(27.0, 15.3, 17.0)))
     def tt_box(w):                                    # upright TT motor + mount plate, inboard of the wheel at w
         yi = w[1] - s * (P["wheel_w"] / 2 + P["tt_gap"] + 8.0)
         return ("capsule", dict(r=11.3, a=(w[0], yi, w[2] - 5.0), b=(w[0], yi, w[2] + 43.0)))   # round gearbox end
@@ -121,7 +121,7 @@ def collision(n, P):
         st = next(c for c in kids if c["kind"] == "steer")
         sx, sy, sz = st["xyz"]
         sg = 1 if sx > 0 else -1
-        out.append(("capsule", dict(r=6.0, a=(0, 0, 0), b=(sx - sg * 20.0, 0, sz + horn + 13.0))))
+        out.append(("capsule", dict(r=6.0, a=(0, 0, 0), b=(sx - sg * 24.0, 0, sz + horn + 26.7))))    # arm to its saddle pad
         out.append(servo_box(st))
         for c in kids:
             if c["kind"] == "bogie":
@@ -455,7 +455,7 @@ def write_yaml(mp, kv, TS, W0):
   joint_limits_deg: {{hip: {P['hip_range']:g}, bogie: {P['bogie_range']:g}, steer: {P['steer_range']:g}}}
   phone_mount: {{type: "iPhone 13 head on a Curiosity-style mast", orientation: landscape, camera: rear camera faces forward, screen faces back toward the user, tilt_deg: {P['phone_tilt']:g}}}
   motor_model: {{stall_torque_nm: {TS:g}, no_load_rad_s: {W0:.2f}, rated_v: 6, mjcf_kv: {kv:.5f}}}
-  servo_model: {{type: STS3215, stall_torque_nm: {P['servo_stall_nm']:g}, speed_rad_s: {P['servo_speed_rad_s']:g}, mjcf_kp: {SERVO_KP:g}, mjcf_kv: {SERVO_KV:g}}}
+  servo_model: {{type: "{G.SERVO['name']}", variant: "{G.SERVO['key']}", rated_v: {G.SERVO['rated_v']:g}, stall_torque_nm: {P['servo_stall_nm']:g}, speed_rad_s: {P['servo_speed_rad_s']:g}, stall_a: {G.SERVO['stall_a']:g}, mjcf_kp: {SERVO_KP:g}, mjcf_kv: {SERVO_KV:g}}}
 """
     mass = f"""mass_properties:                # SI, generated from CAD by robots/rover6/cad/export_models.py
   source: robots/rover6/cad/mass_properties.json ({mp.get('source', 'cad')})

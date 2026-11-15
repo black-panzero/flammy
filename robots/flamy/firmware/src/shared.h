@@ -48,6 +48,8 @@ Telemetry telemetry_read();
 extern char g_device_name[17];  // "Flamy-XXXX"
 extern volatile float g_vbat_mv;  // written by comms (battery), read by control
 extern volatile bool g_motor_ok;
+extern volatile bool g_motors_init_ok;  // false = the motor backend failed to start (permanent)
+extern volatile uint8_t g_frame_save_pending;  // control -> comms: write the IMU mounting to NVS (1 up, 2 forward)
 extern volatile bool g_calib_save_pending;  // control -> comms: write gyro bias to NVS
 
 // Non-blocking logging from any task (drops when the queue is full).

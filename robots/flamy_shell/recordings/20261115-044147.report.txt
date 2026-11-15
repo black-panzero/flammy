@@ -1,0 +1,18 @@
+Run 20261115-044147.jsonl
+robot flamy_shell  ·  663 samples  ·  14.5 s  ·  upright point +0.00°
+
+States: 0.0s balancing  1.9s lowering  12.5s fallen
+
+pitch_err: {'mean': 3.89, 'min': -2.77, 'max': 10.09, 'std': 3.02}
+wheel_v: {'max_abs': 1291.0}
+at_max_speed_pct: 10.5
+duty_saturated_pct: 10.5
+dir_corr: 0.35
+balancing_s: 1.89
+
+Findings:
+  - OFFSET: the pitch sat +3.9° from the upright point on average: set the upright point again (Live > Set upright here) with the robot held at its balance angle.
+  - LOOP: the control loop's longest period was 40 ms (5 ms nominal).
+  - ROBOT @ 12.5s: fallen: not on the stand
+
+Commands: 1 (first: 1.9s arm)

@@ -105,6 +105,13 @@ control::Gains gains_from_params() {
   g.max_tilt_deg = P(params::MAX_TILT_DEG);
   g.max_speed_mm_s = P(params::MAX_SPEED_MM_S);
   g.track_mm = P(params::TRACK_MM);
+#if defined(FLAMY_MOTOR_DC)
+  g.direct = g_params.flag(params::BAL_MODE) && !(g_motors && g_motors->has_encoders());
+  g.bal_kp = P(params::BAL_KP);
+  g.bal_ki = P(params::BAL_KI);
+  g.bal_kd = P(params::BAL_KD);
+  g.v_full_mm_s = DC_V_FULL_MM_S;
+#endif
   return g;
 }
 
@@ -141,6 +148,14 @@ MotorConfig motor_from_params() {
 uint8_t control_begin() {
   uint8_t faults = 0;
   g_imu.set_orientation(FLAMY_IMU_ORIENT);
+  {
+    float R[9], ascale = 1.0f;
+    if (imu_frame_load(R, &ascale)) {  // mounting learned with "Set upright here"
+      g_imu.set_frame(R);
+      g_imu.set_accel_scale(ascale);
+      log_post(fwp1::LOG_INFO, "IMU mounting: learned (up = sensor %.2f %.2f %.2f)", R[6], R[7], R[8]);
+    }
+  }
   float bias[3];
   if (imu_bias_load(bias)) g_imu.set_bias(bias);
   if (!g_imu.begin(PIN_SDA, PIN_SCL, FLAMY_IMU_ADDR)) {
@@ -155,6 +170,7 @@ uint8_t control_begin() {
   if (!g_motors->begin()) {
     faults |= fwp1::F_MOTOR;
     g_motor_ok = false;
+    g_motors_init_ok = false;
     log_post(fwp1::LOG_ERROR, "motor backend init failed");
   }
   g_motors->enable(false);
@@ -172,6 +188,8 @@ uint8_t control_begin() {
     g_neck_tilt.set_now(90.0f);
     log_post(fwp1::LOG_INFO, "neck servos on GPIO %d (pan) / %d (tilt)", PIN_NECK_PAN, PIN_NECK_TILT);
   }
+  static StandServo* const servos[] = {&g_stand, &g_front, &g_neck_pan, &g_neck_tilt};
+  servo_writer_start(servos, 4);  // servo PWM writes off the control loop (stand_servo.h)
   return faults;
 }
 
@@ -180,6 +198,25 @@ void control_attach_supervisor() { g_sup.set_skill_known(skill_known); }
 bool control_has_encoders() { return g_motors && g_motors->has_encoders(); }
 
 bool control_save_bias() { return imu_bias_save(g_new_bias); }
+bool control_save_frame() {
+  float R[9];
+  g_imu.get_frame(R);
+  return imu_frame_save(R, g_imu.accel_scale());
+}
+
+// Loop profiler: the longest time each section took in the last 5 s, logged only when a tick ran long.
+namespace {
+enum Sec : uint8_t { S_WAIT, S_IMU, S_SUP, S_CTRL, S_SERVO, S_PUB, S_N };
+const char* const SEC_NAME[S_N] = {"wait", "imu", "sup", "ctrl", "servo", "pub"};
+uint32_t g_sec_max[S_N];
+int64_t g_sec_t = 0;
+inline void sec_mark(Sec s) {
+  const int64_t t = esp_timer_get_time();
+  const uint32_t d = (uint32_t)(t - g_sec_t);
+  if (d > g_sec_max[s]) g_sec_max[s] = d;
+  g_sec_t = t;
+}
+}  // namespace
 
 void control_task(void*) {
   const bool wdt = esp_task_wdt_add(nullptr) == ESP_OK;
@@ -197,8 +234,11 @@ void control_task(void*) {
   uint8_t run_req = 0;
   float direct_v = 0, prev_l = 0, prev_r = 0;
 
+  uint32_t prof_ms = 0, prof_long = 0;
   for (;;) {
+    g_sec_t = esp_timer_get_time();
     vTaskDelayUntil(&last_wake, period);
+    sec_mark(S_WAIT);
     const int64_t t_us = esp_timer_get_time();
     const uint32_t loop_us = (uint32_t)(t_us - prev_us);
     prev_us = t_us;
@@ -208,9 +248,21 @@ void control_task(void*) {
     if (dt > 0.02f) dt = 0.02f;
     const uint32_t now_ms = (uint32_t)(t_us / 1000);
 
-    // 1. IMU + filter
+    // 1. IMU + filter (a read that blocks for ms = I2C trouble, e.g. motor noise on SDA/SCL)
+    const int64_t imu_t0 = esp_timer_get_time();
     imu_ok = g_imu.read(&body);
+    const uint32_t imu_us = (uint32_t)(esp_timer_get_time() - imu_t0);
+    static uint32_t imu_warn_ms = 0, imu_slow = 0;
+    if (imu_us > 3000) {
+      ++imu_slow;
+      if ((int32_t)(now_ms - imu_warn_ms) > 1000) {
+        imu_warn_ms = now_ms;
+        log_post(fwp1::LOG_WARN, "IMU read took %u ms%s (%u slow reads): check the MPU wires, keep them away "
+                 "from the motor wires", (unsigned)(imu_us / 1000), imu_ok ? "" : " and failed", (unsigned)imu_slow);
+      }
+    }
     if (imu_ok) g_filter.update(body, P(params::COMP_ALPHA), dt);
+    sec_mark(S_IMU);
     const float pitch = g_filter.pitch_deg();
     const float pitch_rate = imu_ok ? body.gy : 0.0f;
     const float yaw_rate = imu_ok ? body.gz : 0.0f;
@@ -248,6 +300,61 @@ void control_task(void*) {
       front_rest_override = g_sup.stand_rest_override_deg(fwp1::STAND_FRONT);
     }
 
+    sec_mark(S_SUP);
+    // 2b. IMU mounting from gravity (param imu_cal, motors off): average 0.5 s of raw accelerometer, robot still.
+    {
+      static uint8_t cal_cmd = 0;
+      static int cal_n = 0;
+      static float cal_sum[3], cal_lo[3], cal_hi[3];
+      const int want = (int)(P(params::IMU_CAL) + 0.5f);
+      if (want) {
+        g_params.set(params::IMU_CAL, 0.0f);
+        const bool off = state == fwp1::ST_IDLE || state == fwp1::ST_FALLEN || state == fwp1::ST_RESTING;
+        if (!off) log_post(fwp1::LOG_WARN, "IMU mounting refused: disarm first");
+        else if (!imu_ok) log_post(fwp1::LOG_WARN, "IMU mounting refused: the IMU is not answering");
+        else if (!cal_cmd) {
+          cal_cmd = (uint8_t)want;
+          cal_n = 0;
+          for (int i = 0; i < 3; ++i) { cal_sum[i] = 0; cal_lo[i] = 9; cal_hi[i] = -9; }
+        }
+      }
+      if (cal_cmd && imu_ok) {
+        float a[3];
+        g_imu.last_raw_accel(a);
+        for (int i = 0; i < 3; ++i) {
+          cal_sum[i] += a[i];
+          if (a[i] < cal_lo[i]) cal_lo[i] = a[i];
+          if (a[i] > cal_hi[i]) cal_hi[i] = a[i];
+        }
+        if (++cal_n >= 100) {
+          const float avg[3] = {cal_sum[0] / cal_n, cal_sum[1] / cal_n, cal_sum[2] / cal_n};
+          float spread = 0;
+          for (int i = 0; i < 3; ++i) if (cal_hi[i] - cal_lo[i] > spread) spread = cal_hi[i] - cal_lo[i];
+          float R[9];
+          g_imu.get_frame(R);
+          if (spread > 0.12f) {
+            log_post(fwp1::LOG_WARN, "IMU mounting failed: hold the robot still");
+          } else if (cal_cmd == 1 ? imu_math::frame_set_up(avg, R) : imu_math::frame_set_forward(avg, R)) {
+            g_imu.set_frame(R);
+            g_filter.invalidate();
+            if (cal_cmd == 1) {
+              const float n = sqrtf(avg[0] * avg[0] + avg[1] * avg[1] + avg[2] * avg[2]);
+              if (n > 0.1f) g_imu.set_accel_scale(1.0f / n);  // a still robot reads 1 g from now on
+              g_params.set(params::PITCH_TRIM_DEG, 0.0f);  // this pose IS upright now
+              log_post(fwp1::LOG_INFO, "IMU mounting: upright set (up = sensor %.2f %.2f %.2f), pitch reads 0 here",
+                       R[6], R[7], R[8]);
+            } else {
+              log_post(fwp1::LOG_INFO, "IMU mounting: forward set (forward = sensor %.2f %.2f %.2f)", R[0], R[1], R[2]);
+            }
+            g_frame_save_pending = cal_cmd;
+          } else {
+            log_post(fwp1::LOG_WARN, cal_cmd == 1 ? "IMU mounting failed: the accelerometer does not read 1 g"
+                                                  : "IMU mounting failed: lean it forward at least 8 deg from upright first");
+          }
+          cal_cmd = 0;
+        }
+      }
+    }
     // 3. Gyro calibration (motors are off in CALIBRATING)
     if (calibrating) {
       if (!g_calib_running) {
@@ -403,6 +510,7 @@ void control_task(void*) {
       prev_l = prev_r = 0;
     }
 
+    sec_mark(S_CTRL);
     // 4b. Kickstand servo
     {
       float tgt, rate;
@@ -436,6 +544,7 @@ void control_task(void*) {
       g_neck_tilt.update(90.0f + NECK_TILT_SIGN * (tuck ? 0.0f : P(params::NECK_TILT_DEG)), rate, 0.0f, dt);
     }
 
+    sec_mark(S_SERVO);
     // 5. Odometry: wheel travel for distance, gyro for heading.
     float dl, dr;
     g_motors->get_distances(mc, &dl, &dr);
@@ -495,6 +604,19 @@ void control_task(void*) {
     t.skill_id = g_skills.active_id();
     t.skill_t_ms = (uint32_t)(g_skills.t() * 1000.0f);
     telemetry_publish(t);
+    sec_mark(S_PUB);
+    if (loop_us > 2 * CONTROL_PERIOD_US) ++prof_long;
+    if ((int32_t)(now_ms - prof_ms) >= 5000) {
+      if (prof_long) {
+        log_post(fwp1::LOG_WARN, "loop slow: %u long ticks/5s, max us %s %u %s %u %s %u %s %u %s %u %s %u",
+                 (unsigned)prof_long, SEC_NAME[0], (unsigned)g_sec_max[0], SEC_NAME[1], (unsigned)g_sec_max[1],
+                 SEC_NAME[2], (unsigned)g_sec_max[2], SEC_NAME[3], (unsigned)g_sec_max[3], SEC_NAME[4],
+                 (unsigned)g_sec_max[4], SEC_NAME[5], (unsigned)g_sec_max[5]);
+      }
+      prof_ms = now_ms;
+      prof_long = 0;
+      for (auto& m : g_sec_max) m = 0;
+    }
 
     if (wdt) esp_task_wdt_reset();
   }

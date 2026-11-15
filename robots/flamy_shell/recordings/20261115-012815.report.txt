@@ -1,0 +1,18 @@
+Run 20261115-012815.jsonl
+robot flamy_shell  ·  268 samples  ·  5.6 s  ·  upright point -3.60°
+
+States: 0.0s armed_wait  0.5s balancing  3.6s idle
+
+pitch_err: {'mean': 1.58, 'min': 1.57, 'max': 1.59, 'std': 0.0}
+wheel_v: {'max_abs': 234.0}
+at_max_speed_pct: 0.0
+duty_saturated_pct: 0.0
+dir_corr: 0.07
+balancing_s: 3.13
+
+Findings:
+  - ROBOT @ 3.6s: Wi-Fi join failed: 'Code.Zer.0': no answer (password or signal)
+  - ROBOT @ 3.6s: control loop stalled > 50 ms: drivers disabled until a reboot (Studio: Restart robot)
+  - ROBOT @ 3.6s: motor driver fault
+
+Commands: 2 (first: 4.1s arm, 4.6s mode)

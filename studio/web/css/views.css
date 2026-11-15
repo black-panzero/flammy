@@ -369,3 +369,8 @@
 .mv-foot { min-height: 18px; font-size: var(--fs-12); }
 .mv-status { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: reduce) { .mv-btn { transition: none; } }
+.field-row[hidden] { display: none; }
+.upright-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
+.upright-row .row-label { display: flex; align-items: baseline; gap: 8px; }
+.upright-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.upright-btns .btn[aria-pressed="true"] { background: var(--accent-soft, var(--surface-2)); box-shadow: 0 0 0 1px var(--accent, var(--line)); }

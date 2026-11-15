@@ -82,8 +82,10 @@ bool Mpu6050::read(imu_math::Body* out) {
                        be16(buf + 10) / GYRO_LSB_PER_DPS - bias_[1],
                        be16(buf + 12) / GYRO_LSB_PER_DPS - bias_[2]};
   float a[3], g[3];
-  imu_math::remap(orient_, sa, a);
-  imu_math::remap(orient_, sg, g);
+  for (int i = 0; i < 3; ++i) raw_a_[i] = sa[i];
+  imu_math::frame_apply(R_, sa, a);
+  for (int i = 0; i < 3; ++i) a[i] *= ascale_;
+  imu_math::frame_apply(R_, sg, g);
   out->ax = a[0]; out->ay = a[1]; out->az = a[2];
   out->gx = g[0]; out->gy = g[1]; out->gz = g[2];
   return true;
@@ -135,6 +137,25 @@ bool imu_bias_save(const float b[3]) {
   bool ok = p.putFloat("gx", b[0]) == 4 && p.putFloat("gy", b[1]) == 4 &&
             p.putFloat("gz", b[2]) == 4;
   p.putBool("ok", ok);
+  p.end();
+  return ok;
+}
+
+bool imu_frame_load(float R[9], float* accel_scale) {
+  Preferences p;
+  if (!p.begin("flamy_imu", true)) return false;
+  const bool ok = p.getBytesLength("frame") == 9 * sizeof(float) &&
+                  p.getBytes("frame", R, 9 * sizeof(float)) == 9 * sizeof(float);
+  *accel_scale = p.getFloat("ascale", 1.0f);
+  p.end();
+  return ok;
+}
+
+bool imu_frame_save(const float R[9], float accel_scale) {
+  Preferences p;
+  if (!p.begin("flamy_imu", false)) return false;
+  const bool ok = p.putBytes("frame", R, 9 * sizeof(float)) == 9 * sizeof(float);
+  p.putFloat("ascale", accel_scale);
   p.end();
   return ok;
 }

@@ -1,0 +1,11 @@
+Run 20261115-034904.jsonl
+robot flamy_shell  ·  576 samples  ·  11.5 s  ·  upright point -3.50°
+
+States: 0.0s armed_wait  9.5s idle
+
+balancing_s: 0
+
+Findings:
+  - Nothing unusual found.
+
+Commands: 1 (first: 9.5s arm)

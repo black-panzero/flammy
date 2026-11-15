@@ -23,7 +23,7 @@ class ManifestParamsTest(unittest.TestCase):
         robots = {r["id"]: r for r in registry.load_robots(REPO_ROOT / "robots")}
         self.assertEqual([r["id"] for r in registry.load_robots(REPO_ROOT / "robots")][:3], ["flamy", "rover", "crab"])
         flamy = registry.params_schema(robots["flamy"])
-        self.assertEqual(len(flamy), 37)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37
+        self.assertEqual(len(flamy), 42)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37 + direct balance 38-41 + imu_cal 42
         self.assertEqual(flamy, registry.params_schema())
         for rid in ("rover", "crab"):
             schema = registry.params_schema(robots[rid])
@@ -89,7 +89,7 @@ class MultiRobotApiTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hello["active_robot"], "flamy")
         self.assertEqual([r["id"] for r in hello["robots"]][:3], ["flamy", "rover", "crab"])
         self.assertTrue(all("sim_available" in r for r in hello["robots"]))
-        self.assertEqual(len(hello["params_schema"]), 37)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37
+        self.assertEqual(len(hello["params_schema"]), 42)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37 + direct balance 38-41 + imu_cal 42
         robot = await self.ui.wait(lambda m: m["type"] == "robot")
         self.assertEqual((robot["active"], robot["holonomic"], robot["joints"]), ("flamy", False, ["stand_joint"]))  # A1 kickstand
         link = await self.ui.wait(lambda m: m["type"] == "link" and m["connected"])
@@ -180,7 +180,7 @@ class MultiRobotApiTest(unittest.IsolatedAsyncioTestCase):
         await self._select("flamy")
         self.assertIsInstance(self.studio.sim.sim, FakeSim)
         hello_schema = [m for m in self.ui.of("robot") if m["active"] == "flamy"][-1]["params_schema"]
-        self.assertEqual(len(hello_schema), 37)
+        self.assertEqual(len(hello_schema), 42)
         await self.ui.wait(lambda m: m["type"] == "param" and m["name"] == "kp_pitch")
 
     async def test_unavailable_sim_degrades(self) -> None:

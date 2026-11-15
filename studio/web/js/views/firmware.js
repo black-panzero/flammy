@@ -8,7 +8,7 @@ import { icon } from '../icons.js';
 import { bus, store } from '../store.js';
 import { send, isDemo } from '../ws.js';
 import { BOARD_LABELS, PIN_LABELS } from '../data/flamy.js';
-import { human, pageHead } from './common.js';
+import { human, pageHead, navigate } from './common.js';
 
 // ------------------------------------------------------------------ pin map (from the manifest)
 const EXTRA_PINS = {
@@ -317,6 +317,7 @@ export function firmwareView(ws) {
     }
   }
   for (const t of ['firmware_log', 'firmware_job', 'firmware_history', 'firmware_ports', 'firmware_monitor', 'firmware_serial']) bus.on(t, ingest);
+  store.on('link', () => { if (ws.active() && (job?.action === 'upload')) renderJob(); });
   // a USB board was plugged in or pulled out (js/hot.js): rescan, no Refresh click needed
   window.addEventListener('perceptx:ports', () => { if (ws.active() && ready() && !portsLoading) askPorts(); });
 
@@ -373,6 +374,10 @@ export function firmwareView(ws) {
       const tag = p.chip || (p.likely_esp32 ? 'ESP32' : p.description || '');
       opts.push(h('option', { value: p.port }, `${p.port}${tag ? ` · ${tag}` : ''}`));
     }
+    // over Wi-Fi: the address the robot reported (Setup > Robot Wi-Fi), once it has the two-slot firmware
+    const lk = store.get('link') || {};
+    const wip = (lk.wifi?.mode === 'sta' && lk.wifi.ip) || lk.saved?.wifi_addr || (lk.via === 'wifi' ? String(lk.addr || '').split(':')[0] : '');
+    if (wip && !have.has(wip)) { have.add(wip); opts.push(h('option', { value: wip }, `${wip} · Wi-Fi`)); }
     if (port && !have.has(port)) opts.push(h('option', { value: port }, `${port} · not seen`));
     replace(portSel, opts);
     portSel.value = port || '';
@@ -473,8 +478,16 @@ export function firmwareView(ws) {
       : null;
     const meters = (s.ram_pct != null || s.flash_pct != null) ? h('div.fw-meters', meter('RAM', s.ram_pct, s.ram_bytes, s.ram_total), meter('Flash', s.flash_pct, s.flash_bytes, s.flash_total)) : null;
     const err = !live && st === 'failed' && s.error ? h('p.fw-error.mono', { title: s.error }, s.error) : null;
+    // after a flash: Studio connects to the robot over USB by itself; say where that stands and go on
+    const lk = store.get('link') || {};
+    const next = !live && !shown && j.action === 'upload' && st === 'done'
+      ? h('div.fw-next',
+        h('span.dot.tone-' + (lk.connected && lk.target === 'real' ? 'ok' : 'idle')),
+        h('span', lk.connected && lk.target === 'real' ? `Connected to ${D().name || 'the robot'} over ${lk.via === 'usb' ? 'USB' : 'Wi-Fi'}` : `Connecting to ${D().name || 'the robot'} over USB…`),
+        h('button.btn.btn-sm.btn-primary', { type: 'button', onclick: () => navigate(D().id, 'setup') }, 'Continue in Setup', icon('chevron')))
+      : null;
     const pending = live && !meters && !tests ? h('div.fw-pending', h('div.fw-meter-track.is-indeterminate', h('div.fw-meter-fill'))) : null;
-    replace(resultBody, headline, sub ? h('p.fw-sub' + (live && sub === j.command ? '.is-cmd' : ''), sub) : null, pending, meters, tests, err);
+    replace(resultBody, headline, sub ? h('p.fw-sub' + (live && sub === j.command ? '.is-cmd' : ''), sub) : null, pending, meters, tests, err, next);
     resultCard.dataset.state = live ? 'running' : st;
     if (live) { updElapsed(); tick = setInterval(() => { if (!el.isConnected) return; updElapsed(); }, 1000); }
     out.setEmpty(emptyOut());

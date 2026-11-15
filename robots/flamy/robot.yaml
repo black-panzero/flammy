@@ -107,7 +107,7 @@ workspace:
     - {id: balance,   title: First balance (hand ready),    doc: docs/BRINGUP.md}
     - {id: park,      title: Park on the kickstand and stand up again, doc: docs/BRINGUP.md}
     - {id: phone,     title: Dock the iPhone and pair,      doc: docs/BRINGUP.md}
-  firmware: {project: firmware, envs: [esp32dev, esp32s3, esp32c3, esp32s2], only_envs: [esp32dev, esp32s3, esp32c3, esp32s2], default_env: esp32s3, monitor_baud: 115200}   # only_envs hides the *_dc builds: those belong to Flamy 1 (robots/flamy_dc)
+  firmware: {project: firmware, envs: [esp32dev, esp32s3, esp32c3, esp32s2], only_envs: [esp32dev, esp32s3, esp32c3, esp32s2], default_env: esp32s3, monitor_baud: 921600}   # only_envs hides the *_dc builds: those belong to Flamy 1 (robots/flamy_dc)
   training: {module: training/jobs.py}
   tune:
     groups:

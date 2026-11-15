@@ -1,0 +1,13 @@
+Run 20261115-034916.jsonl
+robot flamy_shell  ·  543 samples  ·  10.8 s  ·  upright point -3.50°
+
+States: 0.0s armed_wait  7.8s getting_up  8.8s fallen
+
+balancing_s: 0
+
+Findings:
+  - ROBOT @ 8.3s: get-up attempt failed: retrying
+  - ROBOT @ 8.5s: get-up attempt failed: retrying
+  - ROBOT @ 8.8s: get-up failed after max tries: help me up
+
+Commands: 10 (first: 8.8s drive, 8.9s drive, 8.9s drive, 9.0s drive, 9.0s drive, 9.1s drive)

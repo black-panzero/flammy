@@ -69,3 +69,11 @@ bool wifi_creds_save(const char* ssid, const char* pass) {
   p.end();
   return ok;
 }
+
+bool wifi_creds_clear() {
+  Preferences p;
+  if (!p.begin("flamy_wifi", false)) return false;
+  const bool ok = p.clear();
+  p.end();
+  return ok;
+}

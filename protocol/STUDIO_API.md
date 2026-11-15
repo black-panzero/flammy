@@ -90,6 +90,9 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `place` | `action`: "add" \| "rename" \| "delete", `name`, … |
 | `say` | `text` — phone speaks it |
 | `firmware` | `action`: "build" \| "upload" \| "clean" \| "test" \| "cancel" \| "ports" \| "monitor" \| "send" \| "stop" \| "status", `env`?, `port`?, `baud`?, `line`?, `eol`? — see "Firmware" below |
+| `connect` (USB) | `target`: "real", `addr`: "usb:/dev/ttyUSB0" \| "usb" (the first ESP32-looking port) — FWP1 over the USB cable (COBS, 115200). `link` then carries `via` ("usb" \| "wifi" \| "sim"), `error` (port / permission problems), `wifi` (the robot's last Wi-Fi status) and `saved` {last_addr, wifi_addr, wifi_ssid}. An upload borrows the port and the link reconnects after it; a successful upload connects over USB by itself |
+| `usb_ports` | — → `usb_ports` {ports: [{port, chip, likely_esp32, …}]} (to the requester) |
+| `wifi` | `action`: "set" (`ssid`, `password`) \| "forget" \| "status" \| "use" (`addr`?) → `wifi_result` {action, ok, text} to the requester. "set"/"forget" send WIFI_SET over the current link (the password is never stored by Studio); "use" checks the robot answers at its Wi-Fi address, then connects there (saved as the address for next time) |
 
 ## Firmware (the Firmware page, `perceptx_studio/firmware.py`)
 

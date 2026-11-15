@@ -19,7 +19,9 @@ portMUX_TYPE g_sup_mux = portMUX_INITIALIZER_UNLOCKED;
 char g_device_name[17] = "Flamy";
 volatile float g_vbat_mv = 0;
 volatile bool g_motor_ok = true;
+volatile bool g_motors_init_ok = true;
 volatile bool g_calib_save_pending = false;
+volatile uint8_t g_frame_save_pending = 0;
 
 static Telemetry g_telem = {};
 static portMUX_TYPE g_telem_mux = portMUX_INITIALIZER_UNLOCKED;

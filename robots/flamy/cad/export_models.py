@@ -37,6 +37,13 @@ wi_wheel_only["ixx"] -= ROTOR / 2; wi_wheel_only["izz"] -= ROTOR / 2
 R = P["wheel_d"] / 2000.0
 WY = P["track"] / 2000.0
 WW = P["wheel_w"] / 1000.0
+# Tyre-floor contact.  The tyre rolls on the flat of its tread, a line `TREAD` wide.  Turning on the spot makes that
+# line scrub: with the load spread evenly along it the resisting moment is mu * N * TREAD / 4.  MuJoCo puts a
+# cylinder on a plane on two points at its ends, which scrub with mu * N * (length / 2), so the collision cylinder
+# is TREAD / 2 long (half-length TREAD / 4): same radius, same scrub moment as the real line.  condim 3: no extra
+# torsional friction on top (a full-width cylinder with condim 4 took 4 to 5 times the real moment and the
+# wheels could hardly turn the robot).
+TREAD = (P["wheel_w"] - 2.0 * P.get("tire_fillet", 5.0)) / 1000.0
 
 # ------------------------------------------------------------------ kickstand (see build_flamy.py)
 S = mp["stand"]
@@ -211,8 +218,8 @@ for side, s in (("left", 1), ("right", -1)):
         <joint name="{side}_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="{f(ROTOR)}" frictionloss="{f(W_FRIC)}"/>
         <inertial pos="0 {f(s * abs(w['com_m'][1]))} 0" mass="{f(w['mass_kg'])}" diaginertia="{f(wi_wheel_only['ixx'])} {f(wi_wheel_only['iyy'])} {f(wi_wheel_only['izz'])}"/>
         <geom name="{side}_wheel_visual" class="flamy_visual" type="mesh" mesh="flamy_wheel" material="flamy_ember" {'euler="0 0 3.14159265"' if s < 0 else ''}/>
-        <geom name="{side}_tire" type="cylinder" size="{f(R)} {f(WW / 2)}" zaxis="0 1 0" group="3" density="0"
-              friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
+        <geom name="{side}_tire" type="cylinder" size="{f(R)} {f(TREAD / 4)}" zaxis="0 1 0" group="3" density="0"
+              friction="1.0 0.01 0.0005" condim="3" rgba="0.2 0.2 0.2 0.4"/>
       </body>
 """
 sp_rel = lambda a, b: f"{f(a[0])} {f(a[1])} {f(a[2])} {f(b[0])} {f(b[1])} {f(b[2])}"

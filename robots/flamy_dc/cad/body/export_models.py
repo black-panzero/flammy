@@ -87,6 +87,13 @@ def export(head):
     F = rep["frames"]
     bdir = os.path.join(CAD, "build", "body_%s" % head)
     R, WY, WW = F["wheel_r_mm"] / 1000.0, F["track_mm"] / 2000.0, F["wheel_w_mm"] / 1000.0
+    # Tyre-floor contact.  The tyre rolls on the flat of its tread, a line `tread_w_mm` wide.  Turning on the spot makes that
+    # line scrub: with the load spread evenly along it the resisting moment is mu * N * tread / 4.  MuJoCo puts a
+    # cylinder on a plane on two points at its ends, which scrub with mu * N * (length / 2), so the collision cylinder
+    # is tread / 2 long (half-length tread / 4): same radius, same scrub moment as the real line.  condim 3: no extra
+    # torsional friction on top (a full-width cylinder with condim 4 took 4 to 5 times the real moment and the
+    # wheels could hardly turn the robot).
+    TREAD = F["tread_w_mm"] / 1000.0
     NX = F["pan_axis_xy_mm"][0]
     TILT = np.array([F["tilt_axis_xz_mm"][0], 0.0, F["tilt_axis_xz_mm"][1]])
     TAILP = np.array(F["tail_pivot_mm"])
@@ -169,15 +176,15 @@ def export(head):
         <joint name="left_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="{f(ROTOR)}" frictionloss="0.004"/>
         <inertial pos="{vec(wc)}" mass="{f(wm)}" diaginertia="{vec([wI[0, 0], wI[1, 1], wI[2, 2]])}"/>
         <geom name="left_wheel_visual" class="flamy_visual" type="mesh" mesh="flamy_wheel" material="flamy_body"/>
-        <geom name="left_tire" type="cylinder" size="{f(R)} {f(WW / 2)}" zaxis="0 1 0" group="3" density="0"
-              friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
+        <geom name="left_tire" type="cylinder" size="{f(R)} {f(TREAD / 4)}" zaxis="0 1 0" group="3" density="0"
+              friction="1.0 0.01 0.0005" condim="3" rgba="0.2 0.2 0.2 0.4"/>
       </body>
       <body name="right_wheel" pos="0 {f(-WY)} 0">
         <joint name="right_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="{f(ROTOR)}" frictionloss="0.004"/>
         <inertial pos="{vec([wc[0], -wc[1], wc[2]])}" mass="{f(wm)}" diaginertia="{vec([wI[0, 0], wI[1, 1], wI[2, 2]])}"/>
         <geom name="right_wheel_visual" class="flamy_visual" type="mesh" mesh="flamy_wheel" material="flamy_body" euler="0 0 3.14159265"/>
-        <geom name="right_tire" type="cylinder" size="{f(R)} {f(WW / 2)}" zaxis="0 1 0" group="3" density="0"
-              friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
+        <geom name="right_tire" type="cylinder" size="{f(R)} {f(TREAD / 4)}" zaxis="0 1 0" group="3" density="0"
+              friction="1.0 0.01 0.0005" condim="3" rgba="0.2 0.2 0.2 0.4"/>
       </body>
       <body name="stand" pos="{vec(TAILP / 1000.0)}">
         <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 {f(SMAX)}" damping="{f(s_damp)}" armature="0.0005" frictionloss="0.004"/>

@@ -73,6 +73,11 @@ struct ParamSpec: Sendable, Identifiable, Hashable {
         .init(id: 35, name: "neck_pan_deg", defaultValue: 0, min: -90, max: 90, unit: "deg", group: .neck),
         .init(id: 36, name: "neck_tilt_deg", defaultValue: 0, min: -30, max: 60, unit: "deg", group: .neck),
         .init(id: 37, name: "neck_speed_dps", defaultValue: 180, min: 10, max: 600, unit: "deg/s", group: .neck),
+        .init(id: 38, name: "bal_mode", defaultValue: 0, min: 0, max: 1, unit: "", group: .balance),
+        .init(id: 39, name: "bal_kp", defaultValue: 0.08, min: 0, max: 1, unit: "duty/deg", group: .balance),
+        .init(id: 40, name: "bal_ki", defaultValue: 0.5, min: 0, max: 5, unit: "duty/deg·s", group: .balance),
+        .init(id: 41, name: "bal_kd", defaultValue: 0.0025, min: 0, max: 0.1, unit: "duty/(deg/s)", group: .balance),
+        .init(id: 42, name: "imu_cal", defaultValue: 0, min: 0, max: 2, unit: "", group: .balance),
     ]
 
     static let byID: [UInt8: ParamSpec] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })

@@ -97,4 +97,68 @@ inline void remap(int orient, const float s[3], float b[3]) {
   }
 }
 
+// --- Mounting learned from gravity ("Set upright here"), for an IMU fitted in ANY orientation.
+// R is the sensor -> body rotation, row-major: body = R * sensor; its rows are the body x (forward), y (left)
+// and z (up) axes written in the sensor frame. A still accelerometer reads +1 g along body z.
+inline void frame_from_orient(int orient, float R[9]) {
+  const float e[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  for (int c = 0; c < 3; ++c) {
+    float b[3];
+    remap(orient, e[c], b);
+    for (int r = 0; r < 3; ++r) R[3 * r + c] = b[r];
+  }
+}
+
+inline void frame_apply(const float R[9], const float s[3], float b[3]) {
+  for (int r = 0; r < 3; ++r) b[r] = R[3 * r] * s[0] + R[3 * r + 1] * s[1] + R[3 * r + 2] * s[2];
+}
+
+inline bool frame_norm3(float v[3]) {
+  const float n = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  if (n < 1e-3f) return false;
+  for (int i = 0; i < 3; ++i) v[i] /= n;
+  return true;
+}
+
+// Build y = z × x and store the rows. x must be unit and perpendicular to z.
+inline void frame_store(const float x[3], const float z[3], float R[9]) {
+  const float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+  for (int i = 0; i < 3; ++i) { R[i] = x[i]; R[3 + i] = y[i]; R[6 + i] = z[i]; }
+}
+
+// "This pose is upright": `acc` = the still accelerometer reading (sensor frame). The new up axis is its
+// direction; forward keeps the old forward as far as it can (its part perpendicular to the new up), or the
+// old up axis when the old forward now points along gravity. False if `acc` is not about 1 g.
+inline bool frame_set_up(const float acc[3], float R[9]) {
+  const float n = sqrtf(acc[0] * acc[0] + acc[1] * acc[1] + acc[2] * acc[2]);
+  if (n < 0.7f || n > 1.3f) return false;
+  float z[3] = {acc[0] / n, acc[1] / n, acc[2] / n};
+  for (int pick = 0; pick < 3; ++pick) {  // old x, then old z, then old y
+    const float* h = pick == 0 ? &R[0] : (pick == 1 ? &R[6] : &R[3]);
+    const float d = h[0] * z[0] + h[1] * z[1] + h[2] * z[2];
+    float x[3] = {h[0] - d * z[0], h[1] - d * z[1], h[2] - d * z[2]};
+    if (sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]) < 0.3f) continue;
+    frame_norm3(x);
+    frame_store(x, z, R);
+    return true;
+  }
+  return false;
+}
+
+// "Now it leans forward": `acc` read while the robot is tilted forward by at least `min_deg` from the
+// upright pose. Leaning forward moves the reading towards -x, which fixes the forward axis (up is kept).
+inline bool frame_set_forward(const float acc[3], float R[9], float min_deg = 8.0f) {
+  float a[3] = {acc[0], acc[1], acc[2]};
+  if (!frame_norm3(a)) return false;
+  const float* z = &R[6];
+  const float d = a[0] * z[0] + a[1] * z[1] + a[2] * z[2];
+  float x[3] = {-(a[0] - d * z[0]), -(a[1] - d * z[1]), -(a[2] - d * z[2])};
+  const float s = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);  // sin(lean)
+  if (s < sinf(min_deg / RAD2DEG)) return false;
+  frame_norm3(x);
+  const float zz[3] = {z[0], z[1], z[2]};
+  frame_store(x, zz, R);
+  return true;
+}
+
 }  // namespace imu_math

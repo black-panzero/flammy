@@ -26,10 +26,13 @@ inline float dc_duty(float a_cmd_m_s2, float v_target_mm_s, float kp_motor_dc,
                      float deadband_dc, float v_full_mm_s) {
   float d = kp_motor_dc * a_cmd_m_s2;
   if (v_full_mm_s > 0.0f) d += v_target_mm_s / v_full_mm_s;
-  const float eps = 1e-3f;
-  if (d > eps) d += deadband_dc;
-  else if (d < -eps) d -= deadband_dc;
-  else d = 0.0f;
+  // The deadband offset fades in over the first DEADBAND_RAMP of command. Added in full at any nonzero command,
+  // every sign change jumped the duty by 2 x deadband (0.3 on the L298N build): a kick through the gearbox
+  // backlash at each reversal while balancing.
+  const float DEADBAND_RAMP = 0.04f;
+  const float m = d < 0.0f ? -d : d;
+  const float k = m >= DEADBAND_RAMP ? 1.0f : m / DEADBAND_RAMP;
+  d += (d < 0.0f ? -deadband_dc : deadband_dc) * k;
   if (d > 1.0f) d = 1.0f;
   if (d < -1.0f) d = -1.0f;
   return d;

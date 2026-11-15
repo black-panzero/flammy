@@ -1,8 +1,11 @@
 // Autopilot: the phone looks through its camera and moves the robot. The seeing and deciding live in
 // ./autopilot_view.js (perception + navigation); this screen only mounts that view and hands it the app's context:
 //   autopilotView(ctx) -> { el, destroy }
-//   ctx = { send(msg, droppable), on(type, fn) -> off, getState(), getDescriptor(), getLink(), sensors, video }
+//   ctx = { send(msg, droppable), on(type, fn) -> off, getState(), getDescriptor(), getLink(), sensors, video, cameraTurn }
 // `video` is the camera stream's <video> element, or null until the camera is on (it is a getter: read it each time).
+// `cameraTurn`: quarter turns (degrees, clockwise) that put the camera picture upright. 0 unless the phone is rotation
+// locked and "Screen turn" in Settings is used: then the frames arrive on their side. The front camera needs the same
+// turn as the screen, the rear camera the opposite one (it looks out of the other face of the phone).
 import { el } from '../util.js';
 
 export function autopilotScreen(app) {
@@ -18,6 +21,7 @@ export function autopilotScreen(app) {
     getLink: () => app.link,
     sensors: app.sensors,
     get video() { return app.sensors.video; },
+    get cameraTurn() { const rot = app.face?.st?.rot || 0; return app.sensors.state.facing === 'user' ? rot : (360 - rot) % 360; },
     stop: () => app.stop(),
     toast: (t) => app.toast(t),
     goSettings: () => app.go('settings'),

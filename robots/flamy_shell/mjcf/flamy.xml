@@ -38,15 +38,15 @@
         <joint name="left_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="0.00016" frictionloss="0.004"/>
         <inertial pos="0 0.00192276 0" mass="0.06902" diaginertia="5.88517e-05 0.000111915 5.88519e-05"/>
         <geom name="left_wheel_visual" class="flamy_visual" type="mesh" mesh="flamy_wheel" material="flamy_body"/>
-        <geom name="left_tire" type="cylinder" size="0.05 0.011" zaxis="0 1 0" group="3" density="0"
-              friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
+        <geom name="left_tire" type="cylinder" size="0.05 0.0035" zaxis="0 1 0" group="3" density="0"
+              friction="1.0 0.01 0.0005" condim="3" rgba="0.2 0.2 0.2 0.4"/>
       </body>
       <body name="right_wheel" pos="0 -0.0745 0">
         <joint name="right_wheel_joint" type="hinge" axis="0 1 0" damping="0.0005" armature="0.00016" frictionloss="0.004"/>
         <inertial pos="0 -0.00192276 0" mass="0.06902" diaginertia="5.88517e-05 0.000111915 5.88519e-05"/>
         <geom name="right_wheel_visual" class="flamy_visual" type="mesh" mesh="flamy_wheel" material="flamy_body" euler="0 0 3.14159265"/>
-        <geom name="right_tire" type="cylinder" size="0.05 0.011" zaxis="0 1 0" group="3" density="0"
-              friction="1.0 0.01 0.0005" condim="4" rgba="0.2 0.2 0.2 0.4"/>
+        <geom name="right_tire" type="cylinder" size="0.05 0.0035" zaxis="0 1 0" group="3" density="0"
+              friction="1.0 0.01 0.0005" condim="3" rgba="0.2 0.2 0.2 0.4"/>
       </body>
       <body name="stand" pos="-0.033 0 0.018">
         <joint name="stand_joint" type="hinge" axis="0 -1 0" range="0 2.99272" damping="0.0171429" armature="0.0005" frictionloss="0.004"/>

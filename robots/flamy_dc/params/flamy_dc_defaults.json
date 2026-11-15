@@ -15,6 +15,7 @@
   "kd_pitch": 0.20559,
   "kp_speed": 0.02172,
   "ki_speed": 0.00115,
+  "kp_motor_dc": 0.3,
   "front_stand_enable": 0
  }
 }

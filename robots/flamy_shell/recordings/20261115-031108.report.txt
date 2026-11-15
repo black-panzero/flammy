@@ -1,0 +1,18 @@
+Run 20261115-031108.jsonl
+robot flamy_shell  ·  3717 samples  ·  74.8 s  ·  upright point +0.00°
+
+States: 0.0s armed_wait  0.5s balancing  69.6s lowering  72.8s fallen
+
+pitch_err: {'mean': -0.17, 'min': -38.69, 'max': 11.26, 'std': 3.04}
+wheel_v: {'max_abs': 1291.0}
+at_max_speed_pct: 11.1
+duty_saturated_pct: 11.1
+dir_corr: 0.57
+balancing_s: 69.11
+
+Findings:
+  - LOOP: the control loop's longest period was 30 ms (5 ms nominal).
+  - ROBOT @ 69.6s: fallen: catching on the stand
+  - ROBOT @ 72.8s: fallen: not on the stand
+
+Commands: 371 (first: 12.6s drive, 12.6s drive, 12.7s drive, 12.7s drive, 12.8s drive, 12.8s drive)

@@ -126,12 +126,17 @@ class FlamyDcSim(_flamy.FlamySim):
             elif half <= 0.0:
                 T = T0 * (duty - w / w0)
             else:
-                th = self._thm[k] + self._wm[k] * h  # where the motor side would be if nothing stopped it
-                side = 1.0 if th >= q + half - 1e-7 else (-1.0 if th <= q - half + 1e-7 else 0.0)
+                # The motor side on its own for one step (semi-implicit Euler: speed first, then angle).  Taking the
+                # speed first matters: a motor pushing its tooth accelerates with the wheel, and with the old speed it
+                # would fall 1e-6 rad behind every step, count as "in the play" and lose half its torque.
+                wm = self._wm[k] + T0 * (duty - self._wm[k] / w0) / J * h
+                th = self._thm[k] + wm * h
+                side = 1.0 if th >= q + half else (-1.0 if th <= q - half else 0.0)
                 Tc = T0 * (duty - w / w0)            # motor torque if it turns with the wheel
-                if side and Tc * side > 0.0:         # teeth in contact and pushing
-                    T, self._wm[k], self._thm[k] = Tc, w, q + side * half
+                if side:                             # teeth meet: the motor side takes the wheel's speed
+                    self._wm[k], self._thm[k] = w, q + side * half
+                    if Tc * side > 0.0:              # and pushes; pulling away it leaves the tooth on the next step
+                        T = Tc
                 else:                                # in the play: the motor side runs on its own inertia
-                    self._wm[k] += T0 * (duty - self._wm[k] / w0) / J * h
-                    self._thm[k] = min(max(th, q - half), q + half)
+                    self._wm[k], self._thm[k] = wm, th
             d.qfrc_applied[dof] = T

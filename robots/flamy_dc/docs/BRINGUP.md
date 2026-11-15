@@ -12,7 +12,7 @@
    | `max_speed_mm_s` / `max_accel_mm_s2` | 500 / 300 | wheel-speed headroom for balancing; gentle setpoint ramp |
    | `kp_pitch` / `kd_pitch` | 1.625 / 0.206 | LQR on this robot's model |
    | `kp_speed` / `ki_speed` | 0.0217 / 0.00115 | same |
-   | `kp_motor_dc` | 0.8 | below 0.2 it falls in the simulator: the motor needs the acceleration term |
+   | `kp_motor_dc` | 0.3 | duty per m/s² of wheel acceleration, about m·r / (2·T_stall). Higher (the table default 0.8) makes the motors hammer through the gear play |
    | `front_stand_enable` | 0 | no front kickstand |
 
    A board that ran an older build keeps its saved values: use "reset to defaults" on the Tune page once.

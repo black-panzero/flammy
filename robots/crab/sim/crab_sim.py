@@ -13,7 +13,7 @@ written here first, as plain Python with no MuJoCo calls, so it can be ported li
   CrabSim.handle   FWP1 dispatch (HELLO -> INFO + PARAMs, PARAM_SET/GET/SAVE with the crab's own table)
 
 The physics half is MuJoCo with the CAD-derived model robots/crab/mjcf/scene.xml: 18 position servos
-(Feetech STS3215: kp 20 N m/rad, +-1.9 N m with a torque-speed derating, 4.7 rad/s), foot spheres with
+(Feetech STS3215 12 V variant: kp 20 N m/rad, +-2.94 N m with a torque-speed derating, 4.7 rad/s), foot spheres with
 friction, IMU sensors, and a height-field terrain (set_terrain).
 
 Frames: base_link at the body centre, x forward (the phone's rear camera), y left, z up.
@@ -65,8 +65,8 @@ ANG_ACCEL_RAD_S2 = 3.0
 LOW_BATT_MV = 10500.0              # 3S Li-ion
 LOW_BATT_HOLD_MS = 2000
 LOW_BATT_SPEED_SCALE = 0.5
-SERVO_MAX_SPEED = 4.7              # rad/s, STS3215 @ 12 V (0.222 s / 60 deg)
-SERVO_STALL_NM = 1.9               # 19.5 kg cm
+SERVO_MAX_SPEED = 4.7              # rad/s goal slew, just under the no-load speed of the STS3215 12 V variant (0.222 s / 60 deg = 4.72)
+SERVO_STALL_NM = 2.94              # N m: 30 kg cm, STS3215 12 V variant (ST-3215-C018) at 12 V (robots/parts/sts3215)
 SIT_HEIGHT_MM = 62.0               # body centre height when sitting on the belly pod
 STAND_FOOT_RADIUS_MM = 220.0       # nominal foot circle (from the body centre)
 PREPOSE_S, STANDUP_S, SITDOWN_S = 0.8, 1.6, 1.4
@@ -1057,7 +1057,7 @@ class CrabSim:
 
     def _physics_step(self, h):
         mj, m, d = self._mj, self.m, self.d
-        if self._torque:   # STS3215 torque falls with speed (stall 1.9 N m, ~0 at 1.1 x no-load speed)
+        if self._torque:   # STS3215 torque falls with speed (stall SERVO_STALL_NM, ~0 at 1.1 x no-load speed)
             om = np.abs(d.qvel[self._jv])
             T = SERVO_STALL_NM * np.clip(1.0 - om / (1.1 * SERVO_MAX_SPEED), 0.25, 1.0)
             m.actuator_forcerange[self._act, 0] = -T

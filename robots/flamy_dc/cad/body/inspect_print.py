@@ -256,8 +256,9 @@ EXTRA = """## Not covered by this inspection
   estimate; the web behind the horn recess is 3.8 mm), the collar at the end of the floor slot that the leg
   stops on, the two bosses of the tail servo mount, the hood beads and the cradle hooks are not analysed or
   tested. A fall backwards over the lowered leg loads the leg and the collar with far more than the servo can.
-- The tilt block, case mount and phone holder come from the older Flamy 1 CAD and are not in `print/`; they are
-  not inspected here.
+- The mast, tilt block, case mount and phone holder (cradle and cap) come from the Flamy 1 CAD
+  (`robots/flamy/cad/build_flamy.py`). They are in `print/` and inspected above like every other part; a finding
+  on one of them is fixed in that script, and Flamy 1 and Flamy 2 get the same fix.
 - Printer and slicer behaviour: warping of the 125 x 124 mm shells on the bed, stringing, elephant foot,
   seam placement, support removal.
 - Print settings assumed: 0.4 mm nozzle, 0.2 mm layers, PETG; `tail_leg` and `tail_mount` at 100 % infill; TPU

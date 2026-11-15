@@ -123,7 +123,7 @@ the neck servos from the 6 V servo regulator.
 | `neck_base` | PETG | 28 g | flat, no supports |
 | `neck_retainer` | PETG | 7 g | flat |
 | `pan_turntable` | PETG | 19 g | top face down |
-| `neck_mast` | PETG | 19 g | on its back (rear face down), 3 perimeters |
+| `neck_mast` | PETG | 19 g | standing on its foot (as modelled), 3 perimeters |
 | `tilt_block` | PETG | 12 g | front face up, 4 perimeters |
 | `case_mount` (bayonet puck) | PETG graphite | 5 g | lugs up, 100 % infill |
 | `holder_cradle` | PETG ember | 54 g | on its back, 3 perimeters |

@@ -159,6 +159,10 @@ RxResult Supervisor::do_arm(uint32_t now, uint8_t src, uint8_t on) {
       start_lowering(SK_CATCH, "get-up aborted: back onto the stand");
     } else if (state_ == ST_LOWERING || state_ == ST_RESTING) {
       event("disarmed");
+    } else if (state_ == ST_FALLEN) {
+      faults_ &= (uint8_t)~F_TILT;
+      disarm_to(ST_IDLE);
+      event("disarmed: idle");
     } else {
       disarm_to(ST_IDLE);
       event("disarmed");
@@ -191,7 +195,7 @@ RxResult Supervisor::do_arm(uint32_t now, uint8_t src, uint8_t on) {
   armed_ = true;
   if (state_ == ST_ESTOP) state_ = ST_IDLE;  // ARM is the only way out of ESTOP
   const bool lying_rest =
-      state_ == ST_RESTING || state_ == ST_FALLEN || (state_ == ST_IDLE && (lying() || parked()));
+      state_ == ST_RESTING || (state_ == ST_FALLEN && lying()) || (state_ == ST_IDLE && (lying() || parked()));
   if (mode_ == MODE_BALANCE && cfg_.getup_enable && lying_rest) {
     start_getup();
     return {true, ACK_OK};
@@ -458,12 +462,16 @@ void Supervisor::tick(const TickIn& in) {
   pitch_ = in.pitch_deg;
   const float dt = (in.dt > 0 && in.dt < 0.1f) ? in.dt : 0.005f;
 
-  // --- motor fault (init failure) is permanent
+  // --- motor fault: disarms. An init failure never clears; a control-loop stall (comms watchdog) clears once the
+  //     loop runs again, and the robot stays disarmed until the next ARM.
   if (!in.motor_ok) {
     if (!(faults_ & F_MOTOR)) event("motor driver fault");
     faults_ |= F_MOTOR;
     if (motors_enabled() || state_ == ST_ARMED_WAIT || state_ == ST_FALLEN || state_ == ST_RESTING)
       disarm_to(ST_IDLE);
+  } else if (faults_ & F_MOTOR) {
+    faults_ &= (uint8_t)~F_MOTOR;
+    event("motor driver fault cleared");
   }
 
   // --- IMU health
@@ -538,12 +546,17 @@ void Supervisor::tick(const TickIn& in) {
       }
       break;
     case ST_FALLEN:
-      if (armed_ && upright) {
+      if (upright) {
         if (!upright_timing_) { upright_timing_ = true; upright_since_ = now; }
         if (since(now, upright_since_) >= (int32_t)REARM_UPRIGHT_MS) {
           faults_ &= (uint8_t)~F_TILT;
-          enter(ST_BALANCING);
-          event("recovered: balancing");
+          if (armed_) {
+            enter(ST_BALANCING);
+            event("recovered: balancing");
+          } else {
+            disarm_to(ST_IDLE);
+            event("upright again: idle");
+          }
         }
       } else {
         upright_timing_ = false;

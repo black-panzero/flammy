@@ -1,12 +1,16 @@
 // Wi-Fi + UDP link.
 //  - STA with credentials from NVS (WIFI_SET). No credentials, or no IP after
-//    20 s -> soft-AP "Flamy-XXXX" / "flamy1234" at 192.168.4.1.
+//    20 s -> soft-AP "Flamy-XXXX" / "flamy1234" at 192.168.4.1. WIFI_SET with an empty SSID
+//    forgets the stored network (soft-AP from then on).
+//  - Every change (and every HELLO) logs "Wi-Fi status: STA <ip> '<ssid>'" | "AP <ip> '<name>'" |
+//    "JOINING '<ssid>'": Studio parses that line (perceptx_studio/link.py WIFI_STATUS).
 //  - UDP 4210: one FWP1 frame per datagram. HELLO/HEARTBEAT subscribe the
 //    sender for telemetry (max 3, expire after 5 s silence). Clients discover
 //    the robot by broadcasting HELLO to 255.255.255.255:4210; the INFO reply
 //    goes back unicast to the sender.
 //  - mDNS flamy.local, service _flamy._udp.
 #include <Arduino.h>
+#include <ArduinoOTA.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
@@ -37,13 +41,18 @@ WifiState g_state = WifiState::OFF;
 uint32_t g_join_start = 0;
 bool g_udp_open = false;
 bool g_mdns = false;
+bool g_ota = false;       // ArduinoOTA started (firmware upload over Wi-Fi; needs a two-slot partition table)
+bool g_ota_busy = false;
 char g_name[17];
 char g_ssid[33];
 char g_pass[65];
-char g_status[40] = "Wi-Fi off";
+char g_status[64] = "Wi-Fi off";
+
+void start_ota();
 
 void open_services() {
   if (!g_udp_open) g_udp_open = g_udp.begin(UDP_PORT);
+  start_ota();
   if (!g_mdns) {
     g_mdns = MDNS.begin(MDNS_HOSTNAME);
     if (g_mdns) {
@@ -53,7 +62,27 @@ void open_services() {
   }
 }
 
+// Firmware upload over Wi-Fi (Studio: Firmware page, port "Wi-Fi"; pio upload_protocol espota, port 3232).
+// handle() is only called with the motors off (loop()), and an upload blocks the comms task until it ends.
+void start_ota() {
+  if (g_ota) return;
+  ArduinoOTA.setHostname(MDNS_HOSTNAME);
+  ArduinoOTA.setPassword(SOFTAP_PASSWORD);
+  ArduinoOTA.setMdnsEnabled(false);  // mDNS is ours (open_services)
+  ArduinoOTA.onStart([]() { g_ota_busy = true; log_post(1, "firmware upload over Wi-Fi started"); });
+  ArduinoOTA.onEnd([]() { g_ota_busy = false; });
+  ArduinoOTA.onError([](ota_error_t e) {
+    g_ota_busy = false;
+    log_post(3, "firmware upload over Wi-Fi failed (%u)%s", (unsigned)e,
+             e == OTA_BEGIN_ERROR ? ": no free firmware slot (flash once over USB with the two-slot layout)" : "");
+  });
+  ArduinoOTA.begin();
+  g_ota = true;
+}
+
 void close_services() {
+  if (g_ota) ArduinoOTA.end();
+  g_ota = false;
   if (g_udp_open) g_udp.stop();
   g_udp_open = false;
   if (g_mdns) MDNS.end();
@@ -68,9 +97,10 @@ void start_ap() {
   WiFi.softAP(g_name, SOFTAP_PASSWORD);
   g_state = WifiState::AP;
   open_services();
-  snprintf(g_status, sizeof g_status, "AP %s %s", g_name, WiFi.softAPIP().toString().c_str());
+  snprintf(g_status, sizeof g_status, "AP %s '%s'", WiFi.softAPIP().toString().c_str(), g_name);
   log_post(1, "Wi-Fi soft-AP %s (pass %s) at %s", g_name, SOFTAP_PASSWORD,
            WiFi.softAPIP().toString().c_str());
+  log_post(1, "Wi-Fi status: %s", g_status);
 }
 
 void start_sta() {
@@ -81,7 +111,8 @@ void start_sta() {
   WiFi.begin(g_ssid, g_pass);
   g_state = WifiState::JOINING;
   g_join_start = millis();
-  snprintf(g_status, sizeof g_status, "joining %s", g_ssid);
+  snprintf(g_status, sizeof g_status, "JOINING '%s'", g_ssid);
+  log_post(1, "Wi-Fi status: %s", g_status);
   log_post(1, "Wi-Fi joining '%s'", g_ssid);
 }
 
@@ -107,18 +138,26 @@ void begin(const char* name) {
   else start_ap();
 }
 
-void loop(uint32_t now) {
+void loop(uint32_t now, bool motors_on) {
+  if (motors_on) return;  // see links.h
+  if (g_ota) ArduinoOTA.handle();
   switch (g_state) {
     case WifiState::JOINING:
       if (WiFi.status() == WL_CONNECTED) {
         g_state = WifiState::STA;
         open_services();
-        snprintf(g_status, sizeof g_status, "STA %s", WiFi.localIP().toString().c_str());
+        snprintf(g_status, sizeof g_status, "STA %s '%s'", WiFi.localIP().toString().c_str(), g_ssid);
+        log_post(1, "Wi-Fi status: %s", g_status);
         log_post(1, "Wi-Fi connected: %s (flamy.local), UDP %d", WiFi.localIP().toString().c_str(),
                  UDP_PORT);
       } else if ((int32_t)(now - g_join_start) > WIFI_JOIN_TIMEOUT_MS) {
-        log_post(2, "Wi-Fi join failed after %d s: falling back to soft-AP",
-                 WIFI_JOIN_TIMEOUT_MS / 1000);
+        // Why: no such network (name typo, 5 GHz-only, out of range) vs. it refused us (password).
+        const wl_status_t st = WiFi.status();
+        const char* why = st == WL_NO_SSID_AVAIL ? "network not found (check the name; ESP32 needs 2.4 GHz)"
+                          : st == WL_CONNECT_FAILED ? "wrong password or refused"
+                          : st == WL_CONNECTION_LOST ? "connection lost"
+                          : "no answer (password or signal)";
+        log_post(2, "Wi-Fi join failed: '%s': %s", g_ssid, why);
         start_ap();
       }
       break;
@@ -130,6 +169,8 @@ void loop(uint32_t now) {
         WiFi.reconnect();
         g_state = WifiState::JOINING;
         g_join_start = now;
+        snprintf(g_status, sizeof g_status, "JOINING '%s'", g_ssid);
+        log_post(1, "Wi-Fi status: %s", g_status);
       }
       break;
     default:
@@ -211,6 +252,11 @@ void reconfigure(const char* ssid, const char* pass) {
   g_pass[sizeof g_pass - 1] = 0;
   WiFi.disconnect(true);
   start_sta();
+}
+
+void forget() {
+  g_ssid[0] = g_pass[0] = 0;
+  start_ap();
 }
 
 const char* status_text() { return g_status; }

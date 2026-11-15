@@ -1,0 +1,17 @@
+Run 20261115-010006.jsonl
+robot flamy_shell  ·  3127 samples  ·  63.9 s  ·  upright point -3.60°
+
+States: 0.0s armed_wait  0.5s balancing  52.7s lowering  61.9s estop
+
+pitch_err: {'mean': 0.51, 'min': -21.44, 'max': 17.48, 'std': 4.73}
+wheel_v: {'max_abs': 500.0}
+at_max_speed_pct: 97.2
+duty_saturated_pct: 96.7
+dir_corr: 0.73
+balancing_s: 52.17
+
+Findings:
+  - SATURATION: motor duty at 100% for 97% of the balancing time: the motors cannot keep up (battery charge, the L298N's ~2 V drop, or gains too high).
+  - LOOP: the control loop's longest period was 40 ms (5 ms nominal).
+
+Commands: 64 (first: 16.5s drive, 16.5s drive, 16.6s drive, 16.6s drive, 16.7s drive, 16.7s drive)

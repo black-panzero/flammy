@@ -1,0 +1,18 @@
+Run 20261115-012606.jsonl
+robot flamy_shell  ·  821 samples  ·  17.6 s  ·  upright point -3.60°
+
+States: 0.0s armed_wait  0.5s balancing  5.1s lowering  15.7s fallen  16.7s idle
+
+pitch_err: {'mean': 1.59, 'min': 1.58, 'max': 1.61, 'std': 0.01}
+wheel_v: {'max_abs': 701.0}
+at_max_speed_pct: 85.5
+duty_saturated_pct: 0.0
+dir_corr: -0.53
+balancing_s: 4.57
+
+Findings:
+  - RUNAWAY: the wheels sat at max speed 86% of the balancing time while the pitch only moved 0.0°. The wheels are not moving the body: the IMU is not on the robot, or the robot is held / on a stand. Balancing only works with the robot on the floor (hold it loosely). Use the Tilt test for bench checks.
+  - LOOP: the control loop's longest period was 40 ms (5 ms nominal).
+  - ROBOT @ 15.7s: fallen: not on the stand
+
+Commands: 1 (first: 5.1s arm)

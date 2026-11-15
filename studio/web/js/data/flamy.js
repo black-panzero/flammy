@@ -43,6 +43,11 @@ export const PARAMS = [
   [35, 'neck_pan_deg', 0, -90, 90, '°', 'neck', 'Head pan (+ left)', 1],
   [36, 'neck_tilt_deg', 0, -30, 60, '°', 'neck', 'Head tilt (+ up)', 1],
   [37, 'neck_speed_dps', 180, 10, 600, '°/s', 'neck', 'Head speed', 5],
+  [38, 'bal_mode', 0, 0, 1, '', 'balance', 'Direct balance law (TT DC)', 1],
+  [39, 'bal_kp', 0.08, 0, 1, 'duty/°', 'balance', 'Direct Kp', 0.005],
+  [40, 'bal_ki', 0.5, 0, 5, 'duty/°·s', 'balance', 'Direct Ki', 0.01],
+  [41, 'bal_kd', 0.0025, 0, 0.1, 'duty per °/s', 'balance', 'Direct Kd', 0.0005],
+  [42, 'imu_cal', 0, 0, 2, '', 'filters', 'IMU mounting command', 1],
 ].map(([id, name, def, min, max, unit, group, label, step]) => ({ id, name, default: def, min, max, unit, group, label, step }));
 
 export const PARAM_BY_NAME = Object.fromEntries(PARAMS.map(p => [p.name, p]));

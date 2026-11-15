@@ -12,19 +12,90 @@ void BalanceController::reset(float v_wheel_mm_s) {
   pitch_i_ = 0;
   target_pitch_ = 0;
   speed_dt_acc_ = 0;
+  yaw_i_ = 0;
   tick_ = 0;  // first step() runs the speed loop immediately
+  duty_lp_ = 0;
+  rate_lp_ = 0;
 }
 
-float yaw_differential(const Gains& g, float cmd_w_mrad_s, float yaw_rate_dps) {
+// Direct law: PID on the tilt -> motor duty (controller.h). pitch_i_ is ∫e dt [deg·s], v_wheel_ = duty * v_full.
+// A geared DC motor is a speed source (duty sets wheel speed), and only wheel ACCELERATION rights the body, so
+// the integral is the term that balances: l·θ'' = g·θ - v' with v = Kp·θ + Ki·∫θ + Kd·θ' is stable only for
+// Ki > g (as wheel speed per rad·s). Without it the robot leans, drives at a matching speed and tips over.
+Output BalanceController::step_direct(const Gains& g, const Input& in, float dt) {
+  Output o;
+  const float v_full = g.v_full_mm_s > 1.0f ? g.v_full_mm_s : 1.0f;
+  // Speed regulation (PI on the speed error -> target lean). There are no encoders, so the speed is estimated
+  // from the duty. Without it nothing stops the robot: the stored upright point is never exactly where it
+  // balances, and the tilt integral turns that fraction of a degree into full throttle. The integral part
+  // trims the upright point by itself; the drive command is simply the speed it regulates to.
+  const float v_err = duty_lp_ * v_full - in.cmd_v_mm_s;
+  speed_i_ += v_err * dt;
+  if (g.ki_speed > 0.0f) {
+    const float i_lim = DIRECT_MAX_LEAN_DEG / g.ki_speed;
+    speed_i_ = clampf(speed_i_, -i_lim, i_lim);
+  } else {
+    speed_i_ = 0;
+  }
+  // The drive command leans the target with its own gain: kp_speed is kept small for smooth standing, and a
+  // command through it alone (1 deg at 120 mm/s) was lost in the motor deadband.
+  target_pitch_ = g.pitch_trim_deg -
+                  clampf(g.kp_speed * duty_lp_ * v_full - DIRECT_CMD_LEAN_DEG_PER_MM_S * in.cmd_v_mm_s +
+                             g.ki_speed * speed_i_,
+                         -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
+  o.target_pitch_deg = target_pitch_;
+
+  const float e = in.pitch_deg - target_pitch_;
+  // Damping on a low-passed gyro rate: the raw rate carries the gearbox backlash rattle (about 10 Hz), and the
+  // D term fed it straight back to the motors (recording 20261115-043744: 12 duty reversals a second).
+  rate_lp_ += (in.pitch_rate_dps - rate_lp_) * clampf(dt / DIRECT_RATE_TAU_S, 0.0f, 1.0f);
+  const float pd = g.bal_kp * e + g.bal_kd * rate_lp_;
+  if (g.bal_ki > 0.0f) {
+    // anti-windup: the integral may use the full duty range, and stops growing while the output is saturated
+    const float raw = pd + g.bal_ki * pitch_i_;
+    if (!((raw >= 1.0f && e > 0.0f) || (raw <= -1.0f && e < 0.0f))) pitch_i_ += e * dt;
+    const float i_lim = 1.0f / g.bal_ki;
+    pitch_i_ = clampf(pitch_i_, -i_lim, i_lim);
+  } else {
+    pitch_i_ = 0;
+  }
+  const float duty = clampf(pd + g.bal_ki * pitch_i_, -1.0f, 1.0f);
+  duty_lp_ += (duty - duty_lp_) * clampf(dt / DIRECT_V_EST_TAU_S, 0.0f, 1.0f);
+  v_wheel_ = duty * v_full;
+  o.a_cmd = 0.0f;
+  o.v_wheel_mm_s = v_wheel_;
+
+  // yaw split, as in the acceleration law, with the room the balance duty leaves
+  const float yaw_err = in.cmd_w_mrad_s * 0.001f - in.yaw_rate_dps * DEG2RAD;
+  float yaw_i = 0;
+  if (g.kp_yaw > 0.0f) {
+    const float i_lim = YAW_I_MAX_RAD_S * YAW_TI_S / g.kp_yaw;
+    yaw_i = clampf(yaw_i_ + yaw_err * dt, -i_lim, i_lim);
+  }
+  o.dv_mm_s = yaw_differential(g, in.cmd_w_mrad_s, in.yaw_rate_dps, yaw_i);
+  const float room = v_full > fabsf(v_wheel_) ? v_full - fabsf(v_wheel_) : 0.0f;
+  if (fabsf(o.dv_mm_s) > room) {
+    o.dv_mm_s = clampf(o.dv_mm_s, -room, room);
+    if (yaw_i * yaw_err < 0.0f || fabsf(yaw_i) < fabsf(yaw_i_)) yaw_i_ = yaw_i;
+  } else {
+    yaw_i_ = yaw_i;
+  }
+  o.v_left_mm_s = clampf(v_wheel_ - o.dv_mm_s, -v_full, v_full);
+  o.v_right_mm_s = clampf(v_wheel_ + o.dv_mm_s, -v_full, v_full);
+  return o;
+}
+
+float yaw_differential(const Gains& g, float cmd_w_mrad_s, float yaw_rate_dps, float yaw_i_rad) {
   const float w_cmd = cmd_w_mrad_s * 0.001f;     // rad/s
   const float w_meas = yaw_rate_dps * DEG2RAD;  // rad/s
-  const float w = g.k_yaw * w_cmd + g.kp_yaw * (w_cmd - w_meas);
+  const float w = g.k_yaw * w_cmd + g.kp_yaw * ((w_cmd - w_meas) + yaw_i_rad / YAW_TI_S);
   return w * g.track_mm * 0.5f;  // mm/s
 }
 
 Output BalanceController::step(const Gains& g, const Input& in, float dt) {
   Output o;
   if (!(dt > 0.0f)) dt = 0.005f;
+  if (g.direct) return step_direct(g, in, dt);
   const float max_tilt = fabsf(g.max_tilt_deg);
   const float vmax = fabsf(g.max_speed_mm_s);
 
@@ -64,8 +135,24 @@ Output BalanceController::step(const Gains& g, const Input& in, float dt) {
   v_wheel_ = clampf(v_wheel_, -vmax, vmax);
   o.v_wheel_mm_s = v_wheel_;
 
-  // 5. Yaw split.
-  o.dv_mm_s = yaw_differential(g, in.cmd_w_mrad_s, in.yaw_rate_dps);
+  // 5. Yaw split: feedforward + PI on the gyro turn rate.
+  const float yaw_err = in.cmd_w_mrad_s * 0.001f - in.yaw_rate_dps * DEG2RAD;
+  float yaw_i = 0;
+  if (g.kp_yaw > 0.0f) {
+    const float i_lim = YAW_I_MAX_RAD_S * YAW_TI_S / g.kp_yaw;
+    yaw_i = clampf(yaw_i_ + yaw_err * dt, -i_lim, i_lim);
+  }
+  o.dv_mm_s = yaw_differential(g, in.cmd_w_mrad_s, in.yaw_rate_dps, yaw_i);
+  // 6. Balance comes first: the differential only gets the wheel speed the common speed leaves free, so a fast
+  //    drive with a fast turn never clips one wheel (that would change the mean speed under the pitch loop).
+  //    While it is limited the integral may only unwind.
+  const float room = vmax > fabsf(v_wheel_) ? vmax - fabsf(v_wheel_) : 0.0f;
+  if (fabsf(o.dv_mm_s) > room) {
+    o.dv_mm_s = clampf(o.dv_mm_s, -room, room);
+    if (yaw_i * yaw_err < 0.0f || fabsf(yaw_i) < fabsf(yaw_i_)) yaw_i_ = yaw_i;
+  } else {
+    yaw_i_ = yaw_i;
+  }
   o.v_left_mm_s = clampf(v_wheel_ - o.dv_mm_s, -vmax, vmax);
   o.v_right_mm_s = clampf(v_wheel_ + o.dv_mm_s, -vmax, vmax);
   return o;

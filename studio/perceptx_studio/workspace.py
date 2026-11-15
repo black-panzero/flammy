@@ -257,6 +257,14 @@ class Workspace:
     def last_addr(self) -> Optional[str]:
         return self.link_settings().get("last_addr")
 
+    def save_wifi(self, ip: Optional[str], ssid: Optional[str]) -> None:
+        """The network the robot joined (from its "Wi-Fi status" log); ip None = it forgot it."""
+        d = self.link_settings()
+        if (d.get("wifi_addr"), d.get("wifi_ssid")) == (ip, ssid):
+            return
+        d.update({"wifi_addr": ip, "wifi_ssid": ssid, "updated": iso()})
+        write_json(self.path("link.json"), d)
+
     def session(self) -> Dict[str, Any]:
         d = read_json(self.path("session.json"), {})
         return d if isinstance(d, dict) else {}
@@ -479,7 +487,7 @@ class Workspace:
             "missions": {"skills": list(missions.get("skills") or []), "history": self.mission_history()},
             "hardware": {"renders": self.renders(), "docs": self.docs(), "bom": m.get("components") or {}, "cad": self.cad(),
                          "urdf_url": self.urdf_url()},
-            "link": {"last_addr": self.last_addr()},
+            "link": {k: self.link_settings().get(k) for k in ("last_addr", "wifi_addr", "wifi_ssid")},
             "data_dir": str(self.data_dir),
         }
 

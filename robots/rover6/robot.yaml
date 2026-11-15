@@ -47,27 +47,27 @@ physical:                       # mm / g, from CAD (robots/rover6/cad/build_rove
   joint_limits_deg: {hip: 35, bogie: 35, steer: 70}
   phone_mount: {type: "iPhone 13 head on a Curiosity-style mast", orientation: landscape, camera: rear camera faces forward, screen faces back toward the user, tilt_deg: 8}
   motor_model: {stall_torque_nm: 0.19, no_load_rad_s: 9.42, rated_v: 6, mjcf_kv: 0.02016}
-  servo_model: {type: STS3215, stall_torque_nm: 1.9, speed_rad_s: 4.7, mjcf_kp: 20, mjcf_kv: 0.25}
+  servo_model: {type: "Feetech STS3215 7.4 V 19.5 kg cm", variant: "7.4V", rated_v: 7.4, stall_torque_nm: 1.91, speed_rad_s: 5.45, stall_a: 2.5, mjcf_kp: 20, mjcf_kv: 0.25}
 
 mass_properties:                # SI, generated from CAD by robots/rover6/cad/export_models.py
   source: robots/rover6/cad/mass_properties.json (cad)
-  total_mass_kg: 2.1311
-  com_m: [0.0061, 0.0001, -0.0088]          # base_link frame
-  com_height_above_ground_m: 0.1162
-  body:   {mass_kg: 0.9528, com_m: [0.0095, 0.0003, 0.0462]}
-  rocker: {mass_kg: 0.1159, count: 2, note: arm + front steering servo}
-  bogie:  {mass_kg: 0.1236, count: 2, note: arm + steering servo + middle wheel TT motor}
-  steer:  {mass_kg: 0.0483, count: 4, note: corner bracket + TT motor}
+  total_mass_kg: 2.2147
+  com_m: [0.0057, 0.0001, -0.0085]          # base_link frame
+  com_height_above_ground_m: 0.1165
+  body:   {mass_kg: 1.0024, com_m: [0.0086, 0.0003, 0.0440]}
+  rocker: {mass_kg: 0.1214, count: 2, note: arm + front steering servo}
+  bogie:  {mass_kg: 0.1347, count: 2, note: arm + steering servo + middle wheel TT motor}
+  steer:  {mass_kg: 0.0485, count: 4, note: corner bracket + TT motor}
   wheel:  {mass_kg: 0.0844, count: 6, rotor_reflected_kg_m2: 0.00086}
   measured: null
 
 components:
   drive_motors: {type: "TT gear motor 1:120, dual shaft, 3-6 V (yellow)", count: 6, mass: 30.6, model: "robots/parts/tt_motor", note: "upright beside each wheel; ~90 rpm = 0.38 m/s on the 80 mm wheels at 6 V; the 1:48 version stalls on the 80 mm step"}
   wheel_encoders: {type: "20-slot disc + slotted opto sensor", count: 6, edges_per_rev: 40, note: "on each motor's inner shaft stub; direction from the command"}
-  servos:       {type: "Feetech STS3215 serial bus servo (7.4 V, 19.5 kg cm)", count: 6, mass: 55, note: "2 hips (rockers) + 4 steering corners, one half-duplex bus"}
+  servos:       {type: "Feetech STS3215 serial bus servo, 7.4 V 19.5 kg cm variant", count: 6, mass: 55, model: "robots/parts/sts3215", note: "2 hips (rockers) + 4 steering corners, one half-duplex bus; 1.91 N m stall, 2.5 A stall at 7.4 V; no mounting ears: ST2.0 self-tapping screws into the case faces"}
   drivers:      {type: "TB6612FNG dual H-bridge", count: 3, note: "6 channels, one per wheel (Ackermann needs a speed per wheel)"}
   bus_adapter:  {type: "Feetech URT-1 / 74HC126 half-duplex buffer", count: 1}
-  suspension_hw: {type: "per hip: STS3215 + 6806 (30x42x7) thin bearing in the body side, M3 horn screws; per bogie: 2x F688ZZ on an M8 shoulder bolt"}
+  suspension_hw: {type: "per hip: STS3215 in a printed cradle bolted to the tub wall, printed 30 mm sleeve on its horn running in a 6806 (30x42x7) thin bearing; per steering corner: printed saddle on the servo's idler face; per bogie: 2x F688ZZ on an M8 shoulder bolt"}
   mcu:          {type: "ESP32-S3-DevKitC-1 N16R8"}
   imu:          {type: MPU-6050}
   battery:      {type: "2S Li-ion 18650 7.4V 3000mAh", mass: 95}

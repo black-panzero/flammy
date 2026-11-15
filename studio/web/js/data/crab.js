@@ -9,7 +9,7 @@ export const CRAB = {
   layout: { legs: 6, arrangement: 'radial', leg_angles_deg: [30, 90, 150, 210, 270, 330], dof_per_leg: 3, gaits: ['tripod', 'ripple', 'wave'] },
   physical: { body_diameter: 170, body_height: 55, coxa_length: 45, femur_length: 80, tibia_length: 120, stretched_diameter: 660, standing_height: 110 },
   components: {
-    servos: { type: 'Feetech STS3215 serial bus servo 12V 19 kg·cm', count: 18, mass: 55 },
+    servos: { type: 'Feetech STS3215 serial bus servo, 12 V 30 kg cm variant (ST-3215-C018)', count: 18, mass: 55 },
     bus: { type: 'Waveshare/Feetech bus servo adapter (half-duplex UART)', count: 1 },
     mcu: { type: 'ESP32-S3-DevKitC-1 N16R8' },
     imu: { type: 'MPU-6050' },

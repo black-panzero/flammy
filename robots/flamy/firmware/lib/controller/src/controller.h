@@ -6,9 +6,22 @@
 //  3. Pitch loop, PD (+ optional ki_pitch, default 0):
 //       a_cmd = kp_pitch*(pitch - target_pitch) + kd_pitch*pitch_rate      [m/s²]
 //  4. v_wheel += a_cmd * dt                                                  [mm/s]
-//  5. dv = (k_yaw*cmd_w + kp_yaw*(cmd_w - yaw_rate)) * track/2
+//  5. dv = (k_yaw*cmd_w + kp_yaw*(e + I_yaw/YAW_TI_S)) * track/2,  e = cmd_w - yaw_rate (gyro), I_yaw = ∫e dt
+//       (PI on the turn rate: the integral makes wheels that are not speed-servoed, DC motors without
+//       encoders, and scrubbing tyres reach the commanded rate; its term is limited to ±YAW_I_MAX_RAD_S)
 //       left = v_wheel - dv, right = v_wheel + dv
-//  6. Clamp to ±max_speed.
+//  6. Clamp to ±max_speed. Balance comes first: |dv| <= max_speed - |v_wheel|, so the turn never clips one
+//     wheel; at speed the reachable turn rate is (max_speed - |v|) / (track/2). The integral holds meanwhile.
+//
+// DIRECT law (Gains.direct, param bal_mode = 1): for DC gear motors WITHOUT encoders (TT motors), where the
+// law above has no speed measurement and runs away (robots/flamy_shell/docs/DIRECT_BALANCE_PLAN.md):
+//       v_err  = v_est - cmd_v,  v_est = low-passed duty * v_full (no encoders)
+//       target = pitch_trim - clamp(kp_speed*v_est - DIRECT_CMD_LEAN*cmd_v + ki_speed*∫v_err, ±DIRECT_MAX_LEAN_DEG)
+//       duty   = bal_kp*(pitch - target) + bal_ki*∫(pitch - target) + bal_kd*pitch_rate   (clamped to ±1)
+//   The integral is what balances (a geared DC motor is a speed source; see controller.cpp): bal_ki must exceed
+//   g / v_full per rad·s, about 0.13 duty/(deg·s) here. Held off its upright point (bench, hand) the integral
+//   winds the wheels up: that is inherent. The outputs are still "wheel speeds":
+//   v = duty * v_full with a_cmd = 0, which the DC backend turns back into exactly that duty (+ deadband).
 //
 // Units: pitch deg, rates deg/s, speeds mm/s, cmd_w mrad/s, a_cmd m/s².
 // Sign conventions: + pitch = leaning forward -> + a_cmd -> wheels forward;
@@ -22,6 +35,12 @@ namespace control {
 
 constexpr int SPEED_LOOP_DECIMATION = 4;  // 200 Hz / 4 = 50 Hz
 constexpr float DEG2RAD = 0.017453292519943295f;
+constexpr float YAW_TI_S = 0.1f;          // integral time of the turn-rate loop (integral gain = kp_yaw / YAW_TI_S)
+constexpr float YAW_I_MAX_RAD_S = 3.0f;   // the integral term may add at most this much turn rate
+constexpr float DIRECT_MAX_LEAN_DEG = 5.0f;      // authority of the speed regulation over the target
+constexpr float DIRECT_CMD_LEAN_DEG_PER_MM_S = 0.015f;  // target lean per mm/s of drive command
+constexpr float DIRECT_RATE_TAU_S = 0.025f;      // low-pass of the gyro rate in the D term (about 6 Hz)
+constexpr float DIRECT_V_EST_TAU_S = 0.3f;       // low-pass of the duty -> speed estimate
 
 struct Gains {
   float kp_pitch = 1.4066f;
@@ -35,6 +54,12 @@ struct Gains {
   float max_tilt_deg = 8.0f;
   float max_speed_mm_s = 900.0f;
   float track_mm = 176.0f;
+  // direct law (see the header comment)
+  bool direct = false;
+  float bal_kp = 0.08f;     // duty per deg
+  float bal_ki = 0.5f;      // duty per deg·s: the balancing term, must be > ~0.13
+  float bal_kd = 0.0025f;   // duty per deg/s
+  float v_full_mm_s = 1291.0f;  // wheel speed at 100 % duty
 };
 
 struct Input {
@@ -66,6 +91,7 @@ class BalanceController {
   float pitch_integral() const { return pitch_i_; }
   float target_pitch() const { return target_pitch_; }
   float v_wheel() const { return v_wheel_; }
+  float yaw_integral() const { return yaw_i_; }
 
  private:
   float v_wheel_ = 0;
@@ -73,11 +99,16 @@ class BalanceController {
   float pitch_i_ = 0;      // ∫(pitch - target) dt   [deg·s]
   float target_pitch_ = 0; // held between speed-loop updates
   float speed_dt_acc_ = 0;
+  float yaw_i_ = 0;        // ∫(cmd_w - yaw_rate) dt [rad]
   int tick_ = 0;
+  float duty_lp_ = 0;      // direct law: low-passed duty (speed estimate / v_full)
+  float rate_lp_ = 0;      // direct law: low-passed pitch rate for the D term
+  Output step_direct(const Gains& g, const Input& in, float dt);
 };
 
 // Yaw differential (step 5), exposed for WHEELS_TEST and tests. Returns dv in mm/s.
-float yaw_differential(const Gains& g, float cmd_w_mrad_s, float yaw_rate_dps);
+// yaw_i_rad = ∫(cmd_w - yaw_rate) dt, kept by BalanceController (0 = feedforward + proportional only).
+float yaw_differential(const Gains& g, float cmd_w_mrad_s, float yaw_rate_dps, float yaw_i_rad = 0.0f);
 
 inline float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
 

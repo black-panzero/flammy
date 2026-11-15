@@ -62,7 +62,7 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 0x20 | PARAM_SET | `u8 id`, `f32 value` → robot replies PARAM (the clamped, applied value) |
 | 0x21 | PARAM_GET | `u8 id` (`0xFF` = all) |
 | 0x22 | PARAM_SAVE | — persist all params to NVS → ACK |
-| 0x23 | WIFI_SET | `u8 ssid_len`, `ssid bytes`, `u8 pass_len`, `pass bytes` → ACK |
+| 0x23 | WIFI_SET | `u8 ssid_len`, `ssid bytes`, `u8 pass_len`, `pass bytes` → ACK. Any link (BLE, UDP, USB serial). `ssid_len` 0 (and `pass_len` 0) = forget the stored network → soft-AP. The robot logs `Wi-Fi status: STA <ip> '<ssid>'` \| `AP <ip> '<name>'` \| `JOINING '<ssid>'` on every change and every HELLO |
 | 0x24 | EMOTE_LED | `u8 r, u8 g, u8 b, u8 pattern` (0 solid, 1 breathe, 2 blink) — optional status LED |
 
 ### Robot → client
@@ -113,7 +113,7 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 4 | kp_speed | 0.0183 | 0 | 1 | deg per (mm/s) error → target pitch |
 | 5 | ki_speed | 0.0014 | 0 | 1 | |
 | 6 | k_yaw | 1.0 | 0 | 5 | yaw-rate feedforward gain |
-| 7 | kp_yaw | 0.19 | 0 | 1 | yaw-rate feedback |
+| 7 | kp_yaw | 0.19 | 0 | 1 | yaw-rate feedback (proportional; the integral gain is kp_yaw / 0.1 s) |
 | 8 | pitch_trim_deg | 0.0 | -10 | 10 | balance point offset |
 | 9 | max_tilt_deg | 8.0 | 1 | 20 | clamp of speed-loop target pitch |
 | 10 | fall_angle_deg | 40.0 | 15 | 70 | |
@@ -144,6 +144,11 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 35 | neck_pan_deg | 0 | -90 | 90 | phone head pan target, + = look left. **Command, not a tuning**: `PARAM_SET` moves the head (MG90S on `PIN_NECK_PAN`; ignored without the servo). The head centres itself while the robot is fallen, getting up or lowering |
 | 36 | neck_tilt_deg | 0 | -30 | 60 | phone head tilt target, + = look up (`PIN_NECK_TILT`) |
 | 37 | neck_speed_dps | 180 | 10 | 600 | slew rate of both neck servos |
+| 38 | bal_mode | 0 (1 on the TT DC Flamys) | 0 | 1 | balance law: 0 = acceleration law above, 1 = direct (PID on tilt → motor duty) for DC motors without encoders; see robots/flamy_shell/docs/DIRECT_BALANCE_PLAN.md |
+| 39 | bal_kp | 0.08 | 0 | 1 | direct law: duty per degree of tilt |
+| 40 | bal_ki | 0.5 | 0 | 5 | direct law: duty per degree·second. The term that balances (a geared DC motor is a speed source): must exceed about 0.13 |
+| 41 | bal_kd | 0.0025 | 0 | 0.1 | direct law: duty per degree/second |
+| 42 | imu_cal | 0 | 0 | 2 | command, disarmed and still: 1 = this pose is upright (the firmware learns the IMU mounting from gravity, any orientation; pitch reads 0 here and `pitch_trim_deg` becomes 0), 2 = it now leans forward ≥ 8° (fixes which way is forward). Stored in NVS; reads back 0 |
 
 ## Control law (firmware and sim-robot must match)
 
@@ -154,7 +159,7 @@ At 200 Hz (stepper, DC):
    Sign: to accelerate forward the body must lean forward, so `target_pitch` grows with positive speed error.
 3. Pitch loop (PD): `a_cmd = kp_pitch·(pitch − target_pitch) + kd_pitch·pitch_rate` (m/s², wheel accel). Positive pitch (leaning forward) → drive wheels forward.
 4. Integrate `a_cmd` into the common wheel speed `v_wheel` (stepper: `FastAccelStepper::moveByAcceleration`-style; DC: duty = kp_motor_dc·a_cmd + feedforward + deadband).
-5. Yaw: `dv = (k_yaw·cmd_w + kp_yaw·(cmd_w − yaw_rate)) · track/2`; left = v_wheel − dv, right = v_wheel + dv.
+5. Yaw: `dv = (k_yaw·cmd_w + kp_yaw·(e + I/0.1 s)) · track/2` with `e = cmd_w − yaw_rate` (gyro) and `I = ∫e dt` (its term limited to ±3 rad/s, cleared when the controller resets); left = v_wheel − dv, right = v_wheel + dv. The integral makes the robot reach the commanded turn rate when the wheels are not speed-servoed (DC motors without encoders) or the tyres scrub. Balance comes first: `|dv| ≤ max_speed − |v_wheel|`, so a fast drive with a fast turn never clips one wheel; at speed the reachable turn rate is `(max_speed − |v|) / (track/2)`.
 6. Clamp to `max_speed_mm_s`.
 
 ## Kickstand, get-up and skills (Flamy)

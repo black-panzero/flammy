@@ -141,7 +141,33 @@ async def _async(fn, *a):
     return fn(*a)
 
 
+def ensure_serial_group(argv) -> None:
+    """Serial ports (/dev/ttyUSB*, the ESP32) belong to the `dialout` group. A user added to it with
+    `usermod -aG dialout` only gets the group at the next login, and a `chmod` on the port is lost at every
+    replug. If the account is in the group but this process is not, start again under `sg dialout`, so the USB
+    link, the serial monitor and uploads work without logging out."""
+    if os.environ.get("PERCEPTX_SG") or not sys.platform.startswith("linux"):
+        return
+    if "--sim" in (sys.argv[1:] if argv is None else argv):
+        return      # sim only: no serial port needed (and `sg` in between would swallow a SIGTERM to this process)
+    try:
+        import grp
+        import pwd
+        import shlex
+        import shutil
+        g = grp.getgrnam("dialout")
+        user = pwd.getpwuid(os.getuid()).pw_name
+        if g.gr_gid in os.getgroups() or user not in g.gr_mem or not shutil.which("sg"):
+            return
+        cmd = shlex.join([sys.executable, "-m", "perceptx_studio", *(sys.argv[1:] if argv is None else argv)])
+        os.environ["PERCEPTX_SG"] = "1"
+        os.execvp("sg", ["sg", "dialout", "-c", cmd])
+    except Exception:  # never block startup over this
+        os.environ.pop("PERCEPTX_SG", None)
+
+
 def main(argv=None) -> int:
+    ensure_serial_group(argv)
     args = parse_args(argv)
     logbuf = LogBuffer(2000)
     root = logging.getLogger("studio")

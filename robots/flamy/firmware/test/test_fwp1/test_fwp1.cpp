@@ -426,6 +426,19 @@ static void test_python_rounding_semantics(void) {
   TEST_ASSERT_EQUAL_INT(2, get_i16(jp + 1));
 }
 
+// WIFI_SET with an empty SSID (and empty password) = forget the stored network.
+static void test_wifi_set_forget(void) {
+  uint8_t p[8];
+  char ssid[33], pass[65];
+  const size_t n = build_wifi_set(p, "", "");
+  TEST_ASSERT_EQUAL_INT(2, (int)n);
+  TEST_ASSERT_TRUE(parse_wifi_set(p, n, ssid, pass));
+  TEST_ASSERT_EQUAL_STRING("", ssid);
+  TEST_ASSERT_EQUAL_STRING("", pass);
+  const uint8_t bad[] = {0, 1, 'x'};  // empty SSID with a password: malformed
+  TEST_ASSERT_FALSE(parse_wifi_set(bad, sizeof bad, ssid, pass));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_vectors_file_loads);
@@ -436,5 +449,6 @@ int main(int, char**) {
   RUN_TEST(test_every_vector_decodes);
   RUN_TEST(test_decode_rejects_corruption);
   RUN_TEST(test_python_rounding_semantics);
+  RUN_TEST(test_wifi_set_forget);
   return UNITY_END();
 }

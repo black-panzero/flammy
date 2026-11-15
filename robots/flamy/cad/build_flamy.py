@@ -97,6 +97,7 @@ P = dict(
     drive=DRIVE,
     wheel_d=90.0, wheel_w=22.0, track=176.0,
     tire_t=7.0,                          # TPU tire radial thickness
+    tire_fillet=5.0,                     # tyre shoulder radius; the flat tread between the shoulders is what rolls on the floor
     plate_y=63.0, plate_t=4.0,           # side (motor) plate outer face |y|, thickness
     body_x=38.0,                         # half depth of decks (76 mm deep)
     chassis_x=38.0,                      # half depth of the U-chassis (bottom deck + side plates)
@@ -668,29 +669,38 @@ add("pan_servo", "base_link", pan_body, C["servo_blue"], mass=P["neck_servo_mass
 add("pan_servo_spline", "base_link", pan_spl, C["brass"], mass=0.8, material="brass", explode=(0, 0, 100), sub="neck_base")
 
 # --- pan link (frame PN): turntable + mast + fork, tilt servo, idler screw
+# The mast's two screws sit in the flat middle of its foot (|y| <= 8, full 8 mm depth: 2.7 mm of wall in front and
+# behind).  At |y| = 11 they stood in the chamfered rear corners with 0.6 mm of wall behind them.
+MAST_SCREW_Y = 5.0
+MAST_FOOT_H = 16.0        # solid foot = the height of the front gusset; the lead window starts where the gusset ends
 disc = cyl(29.0, 2.5, (0, 0, -9.0), (0, 0, 1)).fuse(cyl(25.0, 6.5, (0, 0, -6.5), (0, 0, 1)))
 tongue = box(MFX - MAST_D, -15.0, -18, 18, -3.3, 0.0)
 disc = fuse([disc, tongue])
 disc = cut(disc, [cyl(6.6, 2.5, (0, 0, -9.1), (0, 0, 1)),                                           # servo boss
                   cyl(4.1, 6.6, (0, 0, -9.1), (0, 0, 1)), box(-3.0, 17.5, -3.0, 3.0, -9.1, -2.5),       # horn pocket (open below)
                   cyl(2.9, 4.0, (0, 0, -3.0), (0, 0, 1))] +                                            # horn screw access
-           [cyl(1.7, 6, (MFX - MAST_D / 2, sy * 11.0, -4.0), (0, 0, 1)) for sy in (-1, 1)])                    # mast screws
+           [cyl(1.7, 6, (MFX - MAST_D / 2, sy * MAST_SCREW_Y, -4.0), (0, 0, 1)) for sy in (-1, 1)])            # mast screws
 hadd("pan_turntable", "neck_pan", disc, C["body2"], material="PETG", print_=(1.2, 0.5), explode=(0, 0, 120),
      note="PETG turntable; servo horn in the pocket underneath, horn screw from the top, 2 x M3 countersunk up into the mast")
 # rear corners chamfered: the mast must stay within 31 mm of the pan axis to pass the stowed stand foot at any pan angle
 mast = prism_xy([(MFX, -18), (MFX, 18), (MFX - 2.0, 18), (MFX - MAST_D, 8), (MFX - MAST_D, -8), (MFX - 2.0, -18)], 0.0, MAST_H + 9.0)
-mast = mast.cut(box(MFX - MAST_D - 1.0, MFX + 1.0, -10, 10, 14.0, MAST_H - 24.0))
-gusset = prism_xz([(MFX, 0.0), (MFX + 8.0, 0.0), (MFX, 16.0)], -18.0, 18.0)
-arm_p = prism_xz([(MFX, MAST_H - 9), (4.0, MAST_H - 9), (11.5, MAST_H - 3.5), (11.5, MAST_H + 3.5), (4.0, MAST_H + 9),
+# lead window.  It starts at the top of the gusset: lower (it was 14) the gusset closed it with a feather-edged skin,
+# 1 mm tapering to nothing.
+mast = mast.cut(box(MFX - MAST_D - 1.0, MFX + 1.0, -10, 10, MAST_FOOT_H, MAST_H - 24.0))
+gusset = prism_xz([(MFX, 0.0), (MFX + 8.0, 0.0), (MFX, MAST_FOOT_H)], -18.0, 18.0)
+# the mast prints standing on its foot: the underside of the +y arm's nose is a 45 deg chamfer (it was 36 deg)
+arm_p = prism_xz([(MFX, MAST_H - 9), (6.0, MAST_H - 9), (11.5, MAST_H - 3.5), (11.5, MAST_H + 3.5), (4.0, MAST_H + 9),
                   (MFX, MAST_H + 9)], 14.0, 18.0)
 arm_p = cut(arm_p, [box(-17.1, 6.1, 13, 19, MAST_H - 6.3, MAST_H + 6.3)] +
             [cyl(0.9, 6, (-5.5 + sx * 13.9, 13, MAST_H), (0, 1, 0)) for sx in (-1, 1)])
 arm_m = box(MFX, 0.0, -18, -14, MAST_H - 9, MAST_H + 9).fuse(cyl(9.0, 4.0, (0, -18, MAST_H), (0, 1, 0)))
-arm_m = arm_m.cut(cyl(3.15, 6, (0, -19, MAST_H), (0, 1, 0)))
+# idler bore with a 45 deg roof (teardrop), so its top prints without support; the screw bears on the round part
+arm_m = arm_m.cut(cyl(3.15, 6, (0, -19, MAST_H), (0, 1, 0)).fuse(
+    prism_xz([(-3.15 * 0.7071, MAST_H + 3.15 * 0.7071), (3.15 * 0.7071, MAST_H + 3.15 * 0.7071), (0.0, MAST_H + 3.15 * 1.4142)], -19.0, -13.0)))
 mastf = fuse([mast, gusset, arm_p, arm_m])
-mastf = cut(mastf, [cyl(1.3, 12, (MFX - MAST_D / 2, sy * 11.0, -1.0), (0, 0, 1)) for sy in (-1, 1)])
+mastf = cut(mastf, [cyl(1.3, 12, (MFX - MAST_D / 2, sy * MAST_SCREW_Y, -1.0), (0, 0, 1)) for sy in (-1, 1)])
 hadd("neck_mast", "neck_pan", mastf, C["body2"], material="PETG", print_=(1.2, 0.35), explode=(-30, 0, 135),
-     note="PETG mast + fork, print lying on its back; tilt servo in the +y arm, idler screw in the -y arm")
+     note="PETG mast + fork, print standing on its foot; tilt servo in the +y arm, idler screw in the -y arm")
 tb, ts = mg90s()
 for shp in (tb, ts):                                   # spline toward -y, case outboard of the +y arm
     shp.rotate(V(0, 0, 0), V(1, 0, 0), 90.0)
@@ -1101,7 +1111,7 @@ R = P["wheel_d"] / 2.0; W = P["wheel_w"]
 r_hub = R - P["tire_t"]
 tire = cyl(R, W, (0, -W / 2, 0), (0, 1, 0)).cut(cyl(r_hub - 0.01, W + 2, (0, -W / 2 - 1, 0), (0, 1, 0)))
 try:
-    tire = tire.makeFillet(5.0, [e for e in tire.Edges if e.Curve.TypeId == "Part::GeomCircle" and abs(e.Curve.Radius - R) < 1e-3])
+    tire = tire.makeFillet(P["tire_fillet"], [e for e in tire.Edges if e.Curve.TypeId == "Part::GeomCircle" and abs(e.Curve.Radius - R) < 1e-3])
 except Exception:
     pass
 # tread grooves

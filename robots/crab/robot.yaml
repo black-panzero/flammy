@@ -41,7 +41,7 @@ mass_properties:                # SI, generated from CAD by robots/crab/cad/expo
   measured: null                # fill in after weighing the built robot
 
 components:
-  servos:   {type: "Feetech STS3215 serial bus servo 12V 19 kg·cm", count: 18, mass: 55}
+  servos:   {type: "Feetech STS3215 serial bus servo, 12 V 30 kg cm variant (ST-3215-C018)", count: 18, mass: 55, model: "robots/parts/sts3215", note: "2.94 N m stall, 2.7 A stall at 12 V; no mounting ears: ST2.0 self-tapping screws into the case faces, forks on horn + rear horn"}
   bus:      {type: "Waveshare/Feetech bus servo adapter (half-duplex UART)", count: 1}
   mcu:      {type: "ESP32-S3-DevKitC-1 N16R8"}
   imu:      {type: MPU-6050}

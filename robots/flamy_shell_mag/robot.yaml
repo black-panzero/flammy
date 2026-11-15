@@ -109,10 +109,11 @@ workspace:
     - {id: tail,      title: Fit the tail leg on the servo and set its trim, doc: docs/BUILD.md}
     - {id: balance,   title: First balance held by hand, then park on the tail and stand up, doc: docs/BUILD.md}
     - {id: phone,     title: Place the phone on the MagSafe puck, resting on the ledge, doc: docs/BUILD.md}
-  firmware: {project: firmware, envs: [flamy_shell_mag_esp32s3, flamy_shell_mag_esp32dev], default_env: flamy_shell_mag_esp32s3, monitor_baud: 115200}
+  firmware: {project: firmware, envs: [flamy_shell_mag_esp32s3, flamy_shell_mag_esp32dev], default_env: flamy_shell_mag_esp32s3, monitor_baud: 921600}
   training: {module: training/jobs.py}
   tune:
     groups:
+      - {title: Balance (direct), params: [bal_mode, bal_kp, bal_ki, bal_kd, pitch_trim_deg, deadband_dc]}   # the law these TT builds run (docs/DIRECT_BALANCE_PLAN.md)
       - {title: Balance,    params: [kp_pitch, ki_pitch, kd_pitch, pitch_trim_deg]}
       - {title: Speed loop, params: [kp_speed, ki_speed, max_tilt_deg]}
       - {title: Turning,    params: [k_yaw, kp_yaw, max_turn_mrad_s]}
