@@ -489,6 +489,18 @@ static void test_direct_drive_command_leans_the_target(void) {
   in.cmd_v_mm_s = 100.0f;
   const control::Output o = c.step(g, in, 0.005f);
   TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);  // lean forward to go: 0.015 deg per mm/s
+  // the command also drives the wheels directly: at the upright point with no error, a back command gives
+  // backward duty at once (and forward a forward one), before any lean builds up
+  {
+    control::BalanceController d;
+    d.reset();
+    control::Gains gd = direct_gains();
+    control::Input id;
+    id.pitch_deg = gd.pitch_trim_deg + control::DIRECT_CMD_LEAN_DEG_PER_MM_S * -200.0f;  // already at the target lean
+    id.cmd_v_mm_s = -200.0f;
+    const control::Output od = d.step(gd, id, 0.005f);
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, -200.0f, od.v_wheel_mm_s);
+  }
   TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, o.a_cmd);
   in.cmd_w_mrad_s = 1000.0f;                                  // turning: right wheel faster
   const control::Output t2 = c.step(g, in, 0.005f);

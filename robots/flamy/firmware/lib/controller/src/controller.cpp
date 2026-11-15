@@ -50,16 +50,20 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
   // D term fed it straight back to the motors (recording 20261115-043744: 12 duty reversals a second).
   rate_lp_ += (in.pitch_rate_dps - rate_lp_) * clampf(dt / DIRECT_RATE_TAU_S, 0.0f, 1.0f);
   const float pd = g.bal_kp * e + g.bal_kd * rate_lp_;
+  // Drive command straight onto the wheels, like the turn: the duty that runs them at the commanded speed. Lean
+  // alone did not move this robot (recording 20261115-052816: 4 deg of lean held for 6 s, mean duty under 10 %):
+  // its weight sits low, so a lean gives less torque than the gearbox friction holds.
+  const float ff = DIRECT_CMD_FF * in.cmd_v_mm_s / v_full;
   if (g.bal_ki > 0.0f) {
     // anti-windup: the integral may use the full duty range, and stops growing while the output is saturated
-    const float raw = pd + g.bal_ki * pitch_i_;
+    const float raw = pd + g.bal_ki * pitch_i_ + ff;
     if (!((raw >= 1.0f && e > 0.0f) || (raw <= -1.0f && e < 0.0f))) pitch_i_ += e * dt;
     const float i_lim = 1.0f / g.bal_ki;
     pitch_i_ = clampf(pitch_i_, -i_lim, i_lim);
   } else {
     pitch_i_ = 0;
   }
-  const float duty = clampf(pd + g.bal_ki * pitch_i_, -1.0f, 1.0f);
+  const float duty = clampf(pd + g.bal_ki * pitch_i_ + ff, -1.0f, 1.0f);
   duty_lp_ += (duty - duty_lp_) * clampf(dt / DIRECT_V_EST_TAU_S, 0.0f, 1.0f);
   v_wheel_ = duty * v_full;
   o.a_cmd = 0.0f;

@@ -172,6 +172,22 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
 - Change: `deadband_dc` 0.15 -> 0.28, saved on the robot. No firmware change. Not yet run on the floor.
 - To do: measure the real start-up duty of each motor instead of fitting it.
 
+## 2026-11-15: forward / back: lean alone does not move this robot
+
+- Recording 20261115-052816: back held at 350 mm/s for 6 s, twice. The body leaned as commanded (mean tilt
+  -4.0 deg back, +3.1 deg forward, +1.2 deg standing) but the mean duty stayed under 10 % and the robot did not
+  travel.
+- Fit of the tilt dynamics from two runs (18 000 samples): tilt acceleration follows the motor duty (about
+  -790 deg/s2 per unit duty, the motors' reaction on the body); the gravity term is about 5 /s2 where a body with
+  its weight 10 cm above the axle would give about 100. Closed-loop data, so the numbers are rough.
+- First reading (weight at or below the axle) was wrong: held by the wheels and released, the body falls over.
+  Revised: the weight is only slightly above the axle. It falls, but a lean of a few degrees gives less torque
+  than the gearbox friction holds, so "lean to go" has no authority. With the battery at the front, gravity
+  pulled constantly and the robot drove forward well.
+- Fix: the drive command is added straight to the wheel duty (cmd_v / no-load speed), as the turn already is. The
+  lean per command stays. Unit test added; the pendulum drive test still holds 300 mm/s.
+- Not yet run on the floor with this firmware.
+
 ## Open
 
 - First floor run with the integral law (bal_ki 0.5); then tune.
