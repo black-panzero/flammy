@@ -206,13 +206,20 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
   - to set on the robot: `fall_angle_deg` 70, `stand_auto` 0, `getup_enable` 0 (no tail servo on this build).
 - Hardware to do: feed the ESP32 from a 5 V buck converter (or at least a 470-1000 uF capacitor across VIN/GND).
 
+## 2026-11-16: flashed over Wi-Fi; settings for free standing
+
+- First firmware upload over Wi-Fi (ArduinoOTA, from Studio's Firmware job to 192.168.0.102): worked, 184 s
+  including the build. The robot came back on the network by itself.
+- The robot now runs commit `2842f2b` (12 deg regulation limit, command lean outside it, self-trim).
+- Saved on the robot: `fall_angle_deg` 70, `stand_auto` 0, `getup_enable` 0.
+- Next: floor run, then read the recording.
+
 ## Open
 
-- First floor run with the integral law (bal_ki 0.5); then tune.
-- Wi-Fi upload: test once the robot is on `Code_Zer.0`.
+- Floor run on the new firmware: standing, forward / back, pushes; then tune.
 - IMU mounting: press Set forward once with the robot leaned forward; then the Tilt test.
 - The parking-tail angles assume pitch 0 = body vertical; with pitch 0 = balance point they are off by the old trim (about 3.5 deg). Check the park / stand-up on the real robot.
-- Wi-Fi: save `Code_Zer.0` on the robot.
+- Power: feed the ESP32 from a 5 V buck converter (brownout reset on 2026-11-15).
 - Battery sense: the robot reads 0.6 V; the divider on GPIO 34 is not wired, so low-battery protection is off.
 - Slow control ticks while a servo moves: move the servos off LEDC (MCPWM or RMT) so they cannot block the motor PWM.
 - `deadband_dc` 0.15 is a starting value from the literature; measure the real start-up duty of each motor.
