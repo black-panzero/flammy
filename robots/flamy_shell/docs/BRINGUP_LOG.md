@@ -233,9 +233,37 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
 - Limits that stay physical: a motor at full duty cannot accelerate any more, so the tilt this robot can recover
   from is set by motor torque and top speed (L298N drops about 2 V of the 7.5 V), not by a software limit.
 
+## 2026-11-16 (afternoon): v0.9.1. Both wheels drive; resets, chatter and the drive behaviour
+
+- The right wheel drives again (fit over 20261116-141636: left -187, right +222; before the fix -106 / -7).
+  Both wheels now turn the robot 3 to 5 times harder than in the 15 Nov runs.
+- Read: recordings 20261116-141004, -141034, -141456, -141636, -141726, -141811.
+- "Falls on its own after a few seconds": every one is the ESP32 resetting by BROWNOUT in the middle of
+  balancing (4 times in 3 runs: t_ms restarts, fault `brownout`, the motors go off and it drops). The supply dips
+  when both motors reverse hard.
+- The shaking: duty swinging +-0.9 with 11 sign changes a second (5-6 Hz), the body rocking +-4.5 deg at
+  160 deg/s. The deadband offset (0.28, fitted while the wheels were slipping) is added almost as a step at
+  every sign change, and the gains were tuned on a drivetrain 3 to 5 times weaker. The chatter is also what
+  pulls the supply down.
+- The upright point is about 3 deg off: standing mean pitch +2.5 to +5 in every run. The self-trim never ran
+  because it waits for 3 calm seconds.
+- Tilt: the duty does go to 100 % at large tilt and stays there to 90 deg and beyond (20261116-141034, 37-39 s).
+  What is left is the motors' own limit.
+- Driving works (20261116-141811, 350 mm/s commanded: mean pitch +5 to +9, mean duty 0.3-0.5), with the same
+  chatter on top.
+- Firmware changes (built, native tests pass, NOT flashed: the robot went off the network during the upload):
+  - brownout detector off on the `flamy_shell_esp32dev` build (`FLAMY_BROWNOUT_DET_OFF`);
+  - deadband offset fades in over the first 15 % of command instead of 4 %;
+  - driving: the regulation works on the difference to the commanded speed and may never lean the body against
+    the travel; leaning back only happens once the command ramps to zero (stopping);
+  - self-trim accepts 4 deg of error instead of 2.
+- Settings to put on the robot with it: `bal_kp` 0.06, `bal_ki` 0.3, `bal_kd` 0.002, `deadband_dc` 0.20,
+  `pitch_trim_deg` 3.0. They are reasoned from the recordings, not yet tried.
+- Hardware, still the real cure for the resets: 5 V buck converter for the ESP32, or 470-1000 uF across VIN/GND.
+
 ## Open
 
-- Right wheel drive: run Live > Wheel check, fix what it shows, then check the fit is symmetric again.
+- Flash the v0.9.1 firmware and set the five values above; then a floor run.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.
 - IMU mounting: press Set forward once with the robot leaned forward; then the Tilt test.
 - The parking-tail angles assume pitch 0 = body vertical; with pitch 0 = balance point they are off by the old trim (about 3.5 deg). Check the park / stand-up on the real robot.

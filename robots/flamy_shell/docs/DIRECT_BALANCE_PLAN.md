@@ -44,7 +44,10 @@ left / right = duty -+ yaw differential (unchanged PI on the gyro turn rate)
   pendulum model with a 1 to 3 deg wrong upright point it stops within 0.2-0.5 m; without it, it runs away.
   Values on the robot: `kp_speed` 0.0258 (profile default), `ki_speed` 0.008 (set by hand; the profile default
   0.0011 is stable but slow).
-- **Driving.** DRIVE is the speed the regulation holds, so the robot keeps balancing while it moves.
+- **Driving.** A DRIVE command puts the commanded speed straight onto both wheels and leans the target into the
+  travel (0.015 deg per mm/s, up to 6 deg). The regulation then only corrects the difference to the commanded
+  speed, and the target may never lean against the travel. Standing behaviour (lean back against motion) returns
+  when the command has ramped to zero, which is how it stops.
 - **Fall cut-off, arming, parking tail, skills:** unchanged (the supervisor is untouched).
 
 ## Parameters (new, ids 38-41)

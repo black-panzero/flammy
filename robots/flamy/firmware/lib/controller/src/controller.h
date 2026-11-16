@@ -44,6 +44,7 @@ constexpr float DIRECT_CMD_LEAN_DEG_PER_MM_S = 0.015f;  // target lean per mm/s 
 constexpr float DIRECT_CMD_FF = 1.0f;            // share of the commanded speed added straight to the duty
 constexpr float DIRECT_RATE_TAU_S = 0.025f;      // low-pass of the gyro rate in the D term (about 6 Hz)
 constexpr float DIRECT_V_EST_TAU_S = 0.3f;       // low-pass of the duty -> speed estimate
+constexpr float DIRECT_DRIVE_MIN_MM_S = 20.0f;    // a drive command above this switches to the driving behaviour
 constexpr float DIRECT_YAW_I_LEAK_S = 1.0f;      // the turn integral drains at this rate with no turn command
 
 struct Gains {

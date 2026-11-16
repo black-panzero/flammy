@@ -468,7 +468,7 @@ void control_task(void*) {
         static uint32_t calm_ms = 0;
         const bool calm = g.direct && state == fwp1::ST_BALANCING && !have_act && fabsf(in.cmd_v_mm_s) < 1.0f &&
                           fabsf(in.cmd_w_mrad_s) < 1.0f && fabsf(g_ctrl.duty_estimate()) < 0.10f &&
-                          fabsf(pitch - o.target_pitch_deg) < 2.0f;
+                          fabsf(pitch - o.target_pitch_deg) < 4.0f;
         if (!calm) calm_ms = now_ms;
         else if ((int32_t)(now_ms - calm_ms) > 3000) {
           calm_ms = now_ms;

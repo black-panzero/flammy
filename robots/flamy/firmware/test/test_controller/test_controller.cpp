@@ -488,7 +488,29 @@ static void test_direct_drive_command_leans_the_target(void) {
   control::Input in;
   in.cmd_v_mm_s = 100.0f;
   const control::Output o = c.step(g, in, 0.005f);
-  TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);  // lean forward to go: 0.015 deg per mm/s
+  // lean forward to go: 0.015 deg per mm/s, plus the regulation asking for the speed it does not have yet
+  TEST_ASSERT_FLOAT_WITHIN(0.02, 1.5f + g.kp_speed * 100.0f, o.target_pitch_deg);
+  {  // driving never leans the body against the travel, even when it runs faster than commanded
+    control::BalanceController d;
+    d.reset();
+    control::Input id;
+    id.cmd_v_mm_s = 100.0f;
+    id.pitch_deg = 20.0f;                                     // held forward: the duty (speed estimate) saturates
+    float lowest = 99.0f;
+    for (int k = 0; k < 2000; ++k) {
+      const float t = d.step(g, id, 0.005f).target_pitch_deg;
+      if (t < lowest) lowest = t;
+    }
+    TEST_ASSERT_TRUE(lowest >= g.pitch_trim_deg - 1e-4f);
+    id.cmd_v_mm_s = -100.0f;
+    id.pitch_deg = -20.0f;
+    float highest = -99.0f;
+    for (int k = 0; k < 2000; ++k) {
+      const float t = d.step(g, id, 0.005f).target_pitch_deg;
+      if (t > highest) highest = t;
+    }
+    TEST_ASSERT_TRUE(highest <= g.pitch_trim_deg + 1e-4f);
+  }
   {  // the commanded lean still applies when the speed regulation is at its limit
     control::BalanceController s2;
     s2.reset();
@@ -498,7 +520,9 @@ static void test_direct_drive_command_leans_the_target(void) {
     for (int k = 0; k < 4000; ++k) s2.step(g2, i2, 0.005f);
     const float base = s2.step(g2, i2, 0.005f).target_pitch_deg;
     i2.cmd_v_mm_s = 200.0f;
-    TEST_ASSERT_FLOAT_WITHIN(0.3f, base + 3.0f, s2.step(g2, i2, 0.005f).target_pitch_deg);
+    // (the regulation alone holds the target 12 deg back; a forward command brings it at least to upright)
+    TEST_ASSERT_TRUE(base < -11.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, g2.pitch_trim_deg, s2.step(g2, i2, 0.005f).target_pitch_deg);
   }
   {  // take_speed_trim moves the learned angle into the upright point without changing the target
     control::BalanceController s3;
@@ -521,7 +545,8 @@ static void test_direct_drive_command_leans_the_target(void) {
     d.reset();
     control::Gains gd = direct_gains();
     control::Input id;
-    id.pitch_deg = gd.pitch_trim_deg + control::DIRECT_CMD_LEAN_DEG_PER_MM_S * -200.0f;  // already at the target lean
+    // already at the target lean (the commanded lean plus the regulation's share for the speed still missing)
+    id.pitch_deg = gd.pitch_trim_deg + (control::DIRECT_CMD_LEAN_DEG_PER_MM_S + gd.kp_speed + gd.ki_speed * 0.005f) * -200.0f;
     id.cmd_v_mm_s = -200.0f;
     const control::Output od = d.step(gd, id, 0.005f);
     TEST_ASSERT_FLOAT_WITHIN(2.0f, -200.0f, od.v_wheel_mm_s);

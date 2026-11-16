@@ -1,0 +1,16 @@
+Run 20261116-141811.jsonl
+robot flamy_shell  ·  1457 samples  ·  40.1 s  ·  upright point +0.00°
+
+States: 0.0s armed_wait  0.5s balancing  38.1s idle
+
+pitch_err: {'mean': 5.5, 'min': -5.11, 'max': 15.51, 'std': 4.0}
+wheel_v: {'max_abs': 1291.0}
+at_max_speed_pct: 23.1
+duty_saturated_pct: 23.1
+dir_corr: 0.55
+balancing_s: 37.58
+
+Findings:
+  - Nothing unusual found.
+
+Commands: 544 (first: 3.9s drive, 3.9s drive, 3.9s drive, 4.0s drive, 4.0s drive, 4.1s drive)

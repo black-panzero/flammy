@@ -1,6 +1,10 @@
 // Flamy firmware entry point.
 //   core 1: control_task  (200 Hz, priority 20)  -- core 0 on single-core C3/S2
 //   core 0: comms_task    (BLE/UDP/serial, telemetry, logs, battery, LED)
+#if defined(FLAMY_BROWNOUT_DET_OFF)
+#include "soc/rtc_cntl_reg.h"
+#include "soc/soc.h"
+#endif
 #include <Arduino.h>
 #include <esp_mac.h>
 #include <esp_system.h>
@@ -41,6 +45,9 @@ Telemetry telemetry_read() {
 
 // ------------------------------------------------------------ setup
 void setup() {
+#if defined(FLAMY_BROWNOUT_DET_OFF)
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);  // see the flamy_shell_esp32dev build: supply dips reset the board
+#endif
   // Drivers off before anything else (EN floats until configured; the
   // driver boards' own pull-ups/pull-downs keep them off meanwhile).
   pinMode(PIN_EN, OUTPUT);
