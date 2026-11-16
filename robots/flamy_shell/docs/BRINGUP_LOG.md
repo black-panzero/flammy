@@ -261,9 +261,19 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
   `pitch_trim_deg` 3.0. They are reasoned from the recordings, not yet tried.
 - Hardware, still the real cure for the resets: 5 V buck converter for the ESP32, or 470-1000 uF across VIN/GND.
 
+## 2026-11-16 (15:00): v0.9.1 firmware on the robot
+
+- Three Wi-Fi uploads failed first ("No response from the ESP"): the robot answered ping but restarted or stopped
+  answering when the upload began. The fourth, sent straight with espota.py, went through. Not explained yet;
+  the supply is the suspect. A USB flash avoids it.
+- Saved on the robot: `bal_kp` 0.06, `bal_ki` 0.3, `bal_kd` 0.002, `deadband_dc` 0.20, `pitch_trim_deg` 3.0
+  (`fall_angle_deg` 180, `stand_auto` 0, `getup_enable` 0 unchanged).
+- Next: floor run (stand 10 s, forward, stop, back), then read the recording.
+
 ## Open
 
-- Flash the v0.9.1 firmware and set the five values above; then a floor run.
+- Floor run on v0.9.1 with the new values; tune from the recording.
+- Wi-Fi upload fails when the robot restarts during it: find out why it restarts while idle.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.
 - IMU mounting: press Set forward once with the robot leaned forward; then the Tilt test.
 - The parking-tail angles assume pitch 0 = body vertical; with pitch 0 = balance point they are off by the old trim (about 3.5 deg). Check the park / stand-up on the real robot.
