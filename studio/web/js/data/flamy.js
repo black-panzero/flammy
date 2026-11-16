@@ -13,7 +13,7 @@ export const PARAMS = [
   [6, 'k_yaw', 1.0, 0, 5, '', 'yaw', 'Yaw feed-forward', 0.01],
   [7, 'kp_yaw', 0.19, 0, 1, '', 'yaw', 'Yaw-rate Kp', 0.01],
   [23, 'max_turn_mrad_s', 3000, 100, 10000, 'mrad/s', 'yaw', 'Max turn rate', 10],
-  [10, 'fall_angle_deg', 40.0, 15, 70, '°', 'limits', 'Fall angle', 0.5],
+  [10, 'fall_angle_deg', 40.0, 15, 180, '°', 'limits', 'Fall angle', 0.5],
   [11, 'max_speed_mm_s', 900, 50, 2000, 'mm/s', 'limits', 'Max speed', 10],
   [12, 'max_accel_mm_s2', 1500, 100, 10000, 'mm/s²', 'limits', 'Max accel', 10],
   [13, 'cmd_timeout_ms', 500, 100, 5000, 'ms', 'limits', 'Command timeout', 10],

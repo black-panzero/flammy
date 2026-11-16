@@ -66,7 +66,7 @@ PARAMS: Dict[int, Tuple[str, float, float, float]] = {
     7: ("kp_yaw", 0.19, 0, 1),
     8: ("pitch_trim_deg", 0.0, -10, 10),
     9: ("max_tilt_deg", 8.0, 1, 20),
-    10: ("fall_angle_deg", 40.0, 15, 70),
+    10: ("fall_angle_deg", 40.0, 15, 180),
     11: ("max_speed_mm_s", 900, 50, 2000),
     12: ("max_accel_mm_s2", 1500, 100, 10000),
     13: ("cmd_timeout_ms", 500, 100, 5000),

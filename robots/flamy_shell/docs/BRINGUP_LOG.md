@@ -214,8 +214,28 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
 - Saved on the robot: `fall_angle_deg` 70, `stand_auto` 0, `getup_enable` 0.
 - Next: floor run, then read the recording.
 
+## 2026-11-16: the right wheel is not driving the robot
+
+- Recording 20261116-135015 (75 s balancing, then a fall with no push).
+- Fit of the turn rate against each wheel's command over the run: `yaw = -106 * left - 7 * right` (deg/s per
+  full command). A working pair gives equal and opposite numbers (recording 20261115-052816: -35 / +37). The
+  right wheel had already weakened in 20261115-182034 (-46 / +13). The robot has been balancing on the left
+  wheel alone.
+- What that explains: turn and spin commands did almost nothing; a forward / back command turned the robot
+  instead of moving it; the fall at 74 s (the duty ran to full reverse, only the left wheel moved, the robot spun
+  at 200 deg/s and the body went over); the small tilt it can recover from (half the torque).
+- Cause is on the hardware side, not found yet: wheel loose on the right shaft, right motor wire or IN3/IN4
+  (GPIO 32/33) wire, L298N channel B, or a stripped gearbox.
+- Added: Live > Wheel check (wheels in the air): left wheel forward and back, then the right wheel, 2.5 s each.
+- Firmware (flashed over Wi-Fi):
+  - `fall_angle_deg` range up to 180 (180 = the motors are never cut for tilt); set to 180 and saved;
+  - the turn integral drains in about 1 s when no turn is commanded (it sat at a 430 mm/s differential for 16 s).
+- Limits that stay physical: a motor at full duty cannot accelerate any more, so the tilt this robot can recover
+  from is set by motor torque and top speed (L298N drops about 2 V of the 7.5 V), not by a software limit.
+
 ## Open
 
+- Right wheel drive: run Live > Wheel check, fix what it shows, then check the fit is symmetric again.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.
 - IMU mounting: press Set forward once with the robot leaned forward; then the Tilt test.
 - The parking-tail angles assume pitch 0 = body vertical; with pitch 0 = balance point they are off by the old trim (about 3.5 deg). Check the park / stand-up on the real robot.

@@ -116,7 +116,7 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 7 | kp_yaw | 0.19 | 0 | 1 | yaw-rate feedback (proportional; the integral gain is kp_yaw / 0.1 s) |
 | 8 | pitch_trim_deg | 0.0 | -10 | 10 | balance point offset |
 | 9 | max_tilt_deg | 8.0 | 1 | 20 | clamp of speed-loop target pitch |
-| 10 | fall_angle_deg | 40.0 | 15 | 70 | |
+| 10 | fall_angle_deg | 40.0 | 15 | 180 | 180 = the motors are never cut for tilt |
 | 11 | max_speed_mm_s | 900 | 50 | 2000 | |
 | 12 | max_accel_mm_s2 | 1500 | 100 | 10000 | setpoint ramp |
 | 13 | cmd_timeout_ms | 500 | 100 | 5000 | |

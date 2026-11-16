@@ -78,6 +78,10 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
     const float i_lim = YAW_I_MAX_RAD_S * YAW_TI_S / g.kp_yaw;
     yaw_i = clampf(yaw_i_ + yaw_err * dt, -i_lim, i_lim);
   }
+  // With no turn command the integral drains (about 1 s): a wheel held by friction or a weak motor left it wound,
+  // and the two wheels then pushed against each other for the rest of the run (recording 20261116-135015: a
+  // 430 mm/s differential for 16 s with no turn asked and none happening).
+  if (in.cmd_w_mrad_s == 0.0f) yaw_i *= 1.0f - clampf(dt / DIRECT_YAW_I_LEAK_S, 0.0f, 1.0f);
   o.dv_mm_s = yaw_differential(g, in.cmd_w_mrad_s, in.yaw_rate_dps, yaw_i);
   const float room = v_full > fabsf(v_wheel_) ? v_full - fabsf(v_wheel_) : 0.0f;
   if (fabsf(o.dv_mm_s) > room) {

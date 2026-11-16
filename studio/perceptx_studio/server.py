@@ -1393,6 +1393,8 @@ class Studio:
             await self._wifi(msg, ws)
         elif t == "tilt_test":     # bench check: wheels follow the tilt (no balancing), see _tilt_loop
             await self._tilt_test(bool(msg.get("on")))
+        elif t == "wheel_check":   # bench check: each wheel alone, forward then back, see _wheel_loop
+            await self._tilt_test(True, wheels=True)
         elif t == "trim_here":     # "this is upright" (step 1) / "this is leaning forward" (step 2): IMU mounting
             await self._trim_here(ws, 2 if msg.get("forward") else 1)
         elif t == "robot_reset":   # reboot the board over the USB cable (clears latched faults)
@@ -1853,7 +1855,7 @@ class Studio:
         except Exception as e:  # a report must never break Studio
             log.warning("run report for %s failed: %s", path, e)
 
-    async def _tilt_test(self, on: bool) -> None:
+    async def _tilt_test(self, on: bool, wheels: bool = False) -> None:
         """Tilt test (bench, wheels in the air): the wheels turn at a speed proportional to the lean from the
         upright point, nothing integrates, so they stop when you hold it upright. It checks the signs the
         balance loop relies on: lean forward -> both wheels forward. Runs in the wheels-test mode; ARM is
@@ -1892,9 +1894,45 @@ class Studio:
                             "studio")
             self.broadcast({"type": "tilt_test", "on": False})
             return
-        self._tilt_task = asyncio.create_task(self._tilt_loop())
+        self._tilt_task = asyncio.create_task(self._wheel_loop() if wheels else self._tilt_loop())
         self.broadcast({"type": "tilt_test", "on": True})
-        self.logbuf.add("info", "tilt test: lean the robot forward and back; the wheels follow the lean", "studio")
+        if not wheels:
+            self.logbuf.add("info", "tilt test: lean the robot forward and back; the wheels follow the lean", "studio")
+
+    async def _wheel_loop(self) -> None:
+        """Wheel check (wheels in the air): each wheel alone, forward then back, so a motor that does not drive
+        shows at once. One wheel is held at zero by a DRIVE whose turn part cancels its speed."""
+        V, HOLD_S, PAUSE_S = 130.0, 2.5, 0.8     # the driven wheel runs at 2 V mm/s
+        track = float(self.link.params.get(registry.resolve_param("track_mm", self.schema), 150.0)) or 150.0
+        w = V / (track * 0.5) * 1000.0           # mrad/s that gives a differential of V
+        steps = [("Left wheel forward", V, -w), ("Left wheel back", -V, w),
+                 ("Right wheel forward", V, w), ("Right wheel back", -V, -w)]
+        async def hold(v: float, wz: float, sec: float) -> bool:
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < sec:
+                if (self.last_state or {}).get("state_name") != "wheels_test":
+                    return False
+                self.link.drive(v, wz)
+                await asyncio.sleep(0.04)
+            return True
+        try:
+            for i, (name, v, wz) in enumerate(steps):
+                self.logbuf.add("info", f"wheel check {i + 1}/4: {name}", "studio")
+                self.broadcast({"type": "wheel_check", "step": i + 1, "of": len(steps), "name": name})
+                if not (await hold(v, wz, HOLD_S) and await hold(0.0, 0.0, PAUSE_S)):
+                    self.logbuf.add("warn", "wheel check stopped: the robot left the wheels test", "studio")
+                    break
+            else:
+                self.logbuf.add("info", "wheel check done: all four moves should look the same strength", "studio")
+        except asyncio.CancelledError:           # stopped from the UI: _tilt_test(False) disarms
+            self.link.stop_drive()
+            raise
+        self.link.stop_drive()
+        self._tilt_task = None
+        self.robot_arm(False)
+        self.robot_mode("balance")
+        self.broadcast({"type": "tilt_test", "on": False})
+        self.broadcast({"type": "wheel_check", "step": 0, "of": len(steps), "name": "done"})
 
     async def _tilt_loop(self) -> None:
         K_MM_S_PER_DEG, DEADBAND_DEG, V_MAX = 40.0, 1.0, 400.0

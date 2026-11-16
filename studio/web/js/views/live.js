@@ -170,8 +170,12 @@ export function liveView(ws) {
   const tiltBtn = h('button.btn.btn-sm', { type: 'button', 'aria-pressed': 'false', title: 'Wheels in the air: lean the robot and the wheels follow the lean. Checks motor and IMU directions before balancing.',
     onclick: () => send({ type: 'tilt_test', on: tiltBtn.getAttribute('aria-pressed') !== 'true' }) }, icon('scale'), 'Tilt test');
   bus.on('tilt_test', (m) => { tiltBtn.setAttribute('aria-pressed', String(!!m.on)); setText(tiltBtn.lastChild, m.on ? 'Stop tilt test' : 'Tilt test'); });
+  // bench check: each wheel alone, forward then back (a motor, wire or loose wheel that does not drive shows at once)
+  const wheelBtn = h('button.btn.btn-sm', { type: 'button', title: 'Wheels in the air: runs the left wheel forward and back, then the right wheel. All four moves should be equally strong.',
+    onclick: () => send({ type: 'wheel_check' }) }, icon('orbit'), 'Wheel check');
+  bus.on('wheel_check', (m) => toast(m.step ? `Wheel check ${m.step}/${m.of}: ${m.name}` : 'Wheel check done', { tone: 'ok', ms: 2600 }));
   const uprightRow = h('div.field-row.upright-row', { hidden: !controls.has('mode') },
-    h('div.row-label', h('span', 'Upright'), uprightOut), h('span.upright-btns', tiltBtn, uprightBtn, forwardBtn));
+    h('div.row-label', h('span', 'Upright'), uprightOut), h('span.upright-btns', tiltBtn, wheelBtn, uprightBtn, forwardBtn));
   // every armed run is recorded; its report lands here when the run ends
   bus.on('run_report', (m) => toast(`Run recorded: ${m.summary_line}`, { tone: (m.findings || []).some(f => /^(RUNAWAY|DIRECTION|SATURATION)/.test(f)) ? 'warn' : 'ok', ms: 6000 }));
   let trim = null;

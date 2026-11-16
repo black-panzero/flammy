@@ -1,0 +1,16 @@
+Run 20261116-135015.jsonl
+robot flamy_shell  ·  2938 samples  ·  77.0 s  ·  upright point +0.00°
+
+States: 0.0s armed_wait  0.5s balancing  75.1s fallen
+
+pitch_err: {'mean': -0.65, 'min': -68.1, 'max': 10.87, 'std': 4.13}
+wheel_v: {'max_abs': 1291.0}
+at_max_speed_pct: 7.6
+duty_saturated_pct: 7.6
+dir_corr: 0.32
+balancing_s: 74.54
+
+Findings:
+  - ROBOT @ 75.1s: fallen: motors off
+
+Commands: 280 (first: 37.4s drive, 37.5s drive, 37.5s drive, 37.6s drive, 37.6s drive, 37.7s drive)

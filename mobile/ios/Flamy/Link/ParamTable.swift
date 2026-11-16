@@ -45,7 +45,7 @@ struct ParamSpec: Sendable, Identifiable, Hashable {
         .init(id: 7, name: "kp_yaw", defaultValue: 0.19, min: 0, max: 1, unit: "", group: .turning),
         .init(id: 8, name: "pitch_trim_deg", defaultValue: 0.0, min: -10, max: 10, unit: "°", group: .balance),
         .init(id: 9, name: "max_tilt_deg", defaultValue: 8.0, min: 1, max: 20, unit: "°", group: .limits),
-        .init(id: 10, name: "fall_angle_deg", defaultValue: 40.0, min: 15, max: 70, unit: "°", group: .limits),
+        .init(id: 10, name: "fall_angle_deg", defaultValue: 40.0, min: 15, max: 180, unit: "°", group: .limits),
         .init(id: 11, name: "max_speed_mm_s", defaultValue: 900, min: 50, max: 2000, unit: "mm/s", group: .limits),
         .init(id: 12, name: "max_accel_mm_s2", defaultValue: 1500, min: 100, max: 10000, unit: "mm/s²", group: .limits),
         .init(id: 13, name: "cmd_timeout_ms", defaultValue: 500, min: 100, max: 5000, unit: "ms", group: .limits),
