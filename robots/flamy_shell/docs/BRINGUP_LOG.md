@@ -283,11 +283,12 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
 - The right wheel again has no effect on turning in the three parts of this run with a turn command
   (yaw fit left -28 / right 0, -52 / 3, -104 / 5; on 2026-11-16 afternoon it was -187 / +222). It comes and
   goes: loose wire or a wheel slipping on its shaft. Turn commands gave under 20 deg/s.
-- Not flashed yet: the robot was armed and balancing when the build was ready.
+- Flashed over Wi-Fi at 15:58 with the robot disarmed. No settings changed. Standing law untouched by this fix
+  (it only acts while a drive command is active).
 
 ## Open
 
-- Flash the drive fix (robot disarmed), then try the arrows.
+- Try the arrows on the drive fix; check standing and pushes are as before.
 - Right wheel drive is intermittent: Live > Wheel check, then the right motor wires and the wheel on its shaft.
 - Wi-Fi upload fails when the robot restarts during it: find out why it restarts while idle.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.
