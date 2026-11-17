@@ -30,30 +30,34 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
   // balances, and the tilt integral turns that fraction of a degree into full throttle. The integral part
   // trims the upright point by itself; the drive command is simply the speed it regulates to.
   const float v_err = duty_lp_ * v_full - in.cmd_v_mm_s;
-  speed_i_ += v_err * dt;
+  const bool driving = fabsf(in.cmd_v_mm_s) > DIRECT_DRIVE_MIN_MM_S;
+  // Standing: the regulation leans the body against any motion, and its integral learns the balance point.
+  // Driving: the common wheel speed comes from the command (the feedforward below) and the body leans into the
+  // travel by a fixed amount. The regulation is held: its integral keeps what it learned standing, and only
+  // running faster than commanded takes lean away, never past upright. Asking for more lean while under speed
+  // was tried and stalled the drive: more lean is made by slowing the wheels, so the target ran ahead of the
+  // body and the duty fell to a third of the command (recording 20261117-152812, 350 mm/s asked, 0.12 duty).
+  float v_reg = v_err;
+  if (driving) {
+    const bool over = in.cmd_v_mm_s > 0.0f ? v_err > 0.0f : v_err < 0.0f;
+    v_reg = over ? v_err : 0.0f;
+  } else {
+    speed_i_ += v_err * dt;
+  }
   if (g.ki_speed > 0.0f) {
     const float i_lim = DIRECT_MAX_LEAN_DEG / g.ki_speed;
     speed_i_ = clampf(speed_i_, -i_lim, i_lim);
   } else {
     speed_i_ = 0;
   }
-  // The drive command leans the target with its own gain: kp_speed is kept small for smooth standing, and a
-  // command through it alone (1 deg at 120 mm/s) was lost in the motor deadband.
-  // The commanded lean is added outside the regulation's limit: with the regulation at its limit (upright point
-  // set a few degrees off) a forward command used to add nothing (recording 20261115-182034).
-  // Standing: the regulation leans the body against any motion (v_err is the whole speed).
-  // Driving: one common wheel speed comes from the command (the feedforward below) and the body leans into the
-  // travel; the regulation only corrects the difference to the commanded speed, and it may never lean the body
-  // against the travel. Leaning back is for stopping: the command ramps to zero and the standing law takes over.
-  const float reg = clampf(g.kp_speed * v_err + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
-  float lean = clampf(DIRECT_CMD_LEAN_DEG_PER_MM_S * in.cmd_v_mm_s, -DIRECT_CMD_LEAN_MAX_DEG, DIRECT_CMD_LEAN_MAX_DEG) - reg;
-  if (fabsf(in.cmd_v_mm_s) > DIRECT_DRIVE_MIN_MM_S) {
-    const bool against = in.cmd_v_mm_s > 0.0f ? lean < 0.0f : lean > 0.0f;
-    if (against) {
-      lean = 0.0f;
-      speed_i_ -= v_err * dt;  // do not store up a lean against the travel while it is held off
-    }
-  }
+  const float reg = clampf(g.kp_speed * v_reg + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
+  // The commanded lean is what accelerates the body, so it fades out as the wheels reach the commanded speed
+  // (kept in full it holds a steady acceleration: 450 mm/s for 300 asked on the pendulum model).
+  const float to_go = driving ? clampf(1.0f - duty_lp_ * v_full / in.cmd_v_mm_s, 0.0f, 1.0f) : 0.0f;
+  float lean = to_go * clampf(DIRECT_CMD_LEAN_DEG_PER_MM_S * in.cmd_v_mm_s, -DIRECT_CMD_LEAN_MAX_DEG,
+                              DIRECT_CMD_LEAN_MAX_DEG) - reg;
+  // no leaning back against the travel: that is for stopping, when the command has ramped to zero
+  if (driving && (in.cmd_v_mm_s > 0.0f ? lean < 0.0f : lean > 0.0f)) lean = 0.0f;
   target_pitch_ = g.pitch_trim_deg + lean;
   o.target_pitch_deg = target_pitch_;
 

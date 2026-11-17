@@ -478,7 +478,8 @@ static void test_direct_holds_position_with_a_wrong_upright_point(void) {
 static void test_direct_drive_command_sets_the_speed(void) {
   const control::Gains g = direct_gains();
   TEST_ASSERT_TRUE(direct_pendulum(g, 0.0f, 15.0f, 0.5f, 300.0f) < 10.0f);
-  TEST_ASSERT_FLOAT_WITHIN(0.03, 0.30f, g_pend_speed_m_s);    // 300 mm/s commanded: it drives at that, balanced
+  // 300 mm/s commanded: it drives near that, balanced (the speed is set by the feedforward, not regulated)
+  TEST_ASSERT_FLOAT_WITHIN(0.05, 0.30f, g_pend_speed_m_s);
 }
 
 static void test_direct_drive_command_leans_the_target(void) {
@@ -488,8 +489,19 @@ static void test_direct_drive_command_leans_the_target(void) {
   control::Input in;
   in.cmd_v_mm_s = 100.0f;
   const control::Output o = c.step(g, in, 0.005f);
-  // lean forward to go: 0.015 deg per mm/s, plus the regulation asking for the speed it does not have yet
-  TEST_ASSERT_FLOAT_WITHIN(0.02, 1.5f + g.kp_speed * 100.0f, o.target_pitch_deg);
+  // lean forward to go: 0.015 deg per mm/s, and no more while it is still under the commanded speed
+  TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);
+  {  // held upright with the wheels not coming up to speed: the target stays put, it does not run ahead
+    control::BalanceController h;
+    h.reset();
+    control::Input ih;
+    ih.cmd_v_mm_s = 100.0f;
+    ih.pitch_deg = 1.5f;
+    for (int k = 0; k < 400; ++k) {
+      const float t = h.step(g, ih, 0.005f).target_pitch_deg;
+      TEST_ASSERT_TRUE(t <= 1.51f && t >= -0.01f);
+    }
+  }
   {  // driving never leans the body against the travel, even when it runs faster than commanded
     control::BalanceController d;
     d.reset();
@@ -545,8 +557,7 @@ static void test_direct_drive_command_leans_the_target(void) {
     d.reset();
     control::Gains gd = direct_gains();
     control::Input id;
-    // already at the target lean (the commanded lean plus the regulation's share for the speed still missing)
-    id.pitch_deg = gd.pitch_trim_deg + (control::DIRECT_CMD_LEAN_DEG_PER_MM_S + gd.kp_speed + gd.ki_speed * 0.005f) * -200.0f;
+    id.pitch_deg = gd.pitch_trim_deg + control::DIRECT_CMD_LEAN_DEG_PER_MM_S * -200.0f;  // already at the target lean
     id.cmd_v_mm_s = -200.0f;
     const control::Output od = d.step(gd, id, 0.005f);
     TEST_ASSERT_FLOAT_WITHIN(2.0f, -200.0f, od.v_wheel_mm_s);

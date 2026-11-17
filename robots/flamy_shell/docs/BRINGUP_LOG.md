@@ -270,9 +270,25 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
   (`fall_angle_deg` 180, `stand_auto` 0, `getup_enable` 0 unchanged).
 - Next: floor run (stand 10 s, forward, stop, back), then read the recording.
 
+## 2026-11-17: standing and pushes work; the arrows did not drive
+
+- Recording 20261117-152812 (434 s, no reset). Standing and push recovery work with the v0.9.1 values:
+  duty within +-0.5, 2 to 5 sign changes a second (was +-0.9 and 11).
+- Forward / back arrows did nothing. At 350 mm/s commanded the mean duty was 0.12 (the command alone is 0.27)
+  with the body leaning 12 deg. Cause: the v0.9.1 drive law let the regulation ask for more lean while under
+  speed (0.8 deg/s more from the integral). More lean is made by slowing the wheels, so the target ran ahead of
+  the body and the duty was cut.
+- Fix (built, native tests pass): while driving the regulation is held. The commanded lean fades out as the
+  wheels reach the commanded speed, only overspeed takes lean away, never past upright.
+- The right wheel again has no effect on turning in the three parts of this run with a turn command
+  (yaw fit left -28 / right 0, -52 / 3, -104 / 5; on 2026-11-16 afternoon it was -187 / +222). It comes and
+  goes: loose wire or a wheel slipping on its shaft. Turn commands gave under 20 deg/s.
+- Not flashed yet: the robot was armed and balancing when the build was ready.
+
 ## Open
 
-- Floor run on v0.9.1 with the new values; tune from the recording.
+- Flash the drive fix (robot disarmed), then try the arrows.
+- Right wheel drive is intermittent: Live > Wheel check, then the right motor wires and the wheel on its shaft.
 - Wi-Fi upload fails when the robot restarts during it: find out why it restarts while idle.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.
 - IMU mounting: press Set forward once with the robot leaned forward; then the Tilt test.
