@@ -303,11 +303,11 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
 - Change: the drive part of `step_direct` is back to the 16 Nov form (commit 2842f2b). Two things differ from
   it: a held drive command never leans the target back against the travel, and the turn integral drains.
   Standing code and all settings untouched.
-- Built, native tests pass. NOT flashed: the robot was armed.
+- Built, native tests pass. Flashed over Wi-Fi at 16:22 on 2026-11-17 with the robot disarmed; no settings changed.
 
 ## Open
 
-- Flash the restored drive law (robot disarmed), then try the arrows.
+- Try the arrows on the restored drive law; check standing and pushes are as before.
 - Right wheel drive is intermittent: Live > Wheel check, then the right motor wires and the wheel on its shaft.
 - Wi-Fi upload fails when the robot restarts during it: find out why it restarts while idle.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.
