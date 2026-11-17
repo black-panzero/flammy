@@ -489,19 +489,7 @@ static void test_direct_drive_command_leans_the_target(void) {
   control::Input in;
   in.cmd_v_mm_s = 100.0f;
   const control::Output o = c.step(g, in, 0.005f);
-  // lean forward to go: 0.015 deg per mm/s, and no more while it is still under the commanded speed
-  TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);
-  {  // held upright with the wheels not coming up to speed: the target stays put, it does not run ahead
-    control::BalanceController h;
-    h.reset();
-    control::Input ih;
-    ih.cmd_v_mm_s = 100.0f;
-    ih.pitch_deg = 1.5f;
-    for (int k = 0; k < 400; ++k) {
-      const float t = h.step(g, ih, 0.005f).target_pitch_deg;
-      TEST_ASSERT_TRUE(t <= 1.51f && t >= -0.01f);
-    }
-  }
+  TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);  // lean forward to go: 0.015 deg per mm/s
   {  // driving never leans the body against the travel, even when it runs faster than commanded
     control::BalanceController d;
     d.reset();

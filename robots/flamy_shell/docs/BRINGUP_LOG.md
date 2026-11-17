@@ -286,9 +286,28 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
 - Flashed over Wi-Fi at 15:58 with the robot disarmed. No settings changed. Standing law untouched by this fix
   (it only acts while a drive command is active).
 
+## 2026-11-17 (16:30): the drive fix was worse; the 16 Nov drive law is restored
+
+- Recordings 20261117-161147 and -161401 (the 15:58 firmware): standing and pushes as before; forward / back
+  still dead.
+- Mean duty while a forward command above 300 mm/s was held:
+  | firmware | mean duty | mean pitch |
+  |---|---|---|
+  | 16 Nov law (20261116-141811) | +0.32 | 6.1 |
+  | v0.9.1 (20261117-152812) | +0.11 | 12.1 |
+  | 15:58 fix (20261117-161147, -161401) | -0.08, +0.01 | 8.3, 10.7 |
+- Why the rewrites failed: the tilt integral cancels a feedforward on the duty. The wheels start, the body
+  pitches back, the integral takes the duty away again, and the gearbox friction lets the body sit still at a
+  lean. What moved the robot on 16 Nov was the speed integral growing the lean until the body tipped into the
+  travel.
+- Change: the drive part of `step_direct` is back to the 16 Nov form (commit 2842f2b). Two things differ from
+  it: a held drive command never leans the target back against the travel, and the turn integral drains.
+  Standing code and all settings untouched.
+- Built, native tests pass. NOT flashed: the robot was armed.
+
 ## Open
 
-- Try the arrows on the drive fix; check standing and pushes are as before.
+- Flash the restored drive law (robot disarmed), then try the arrows.
 - Right wheel drive is intermittent: Live > Wheel check, then the right motor wires and the wheel on its shaft.
 - Wi-Fi upload fails when the robot restarts during it: find out why it restarts while idle.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.
