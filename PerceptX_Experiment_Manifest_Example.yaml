@@ -1,0 +1,66 @@
+# Example configuration for a single reproducible research run.
+# Contract proposal; adapt exact names to existing repository APIs.
+schema_version: 1
+experiment:
+  id: exp-flamy-room01-onboard-vio-001
+  description: "Unknown-room supervised exploration; phone-only autonomy"
+  scenario_id: room01_unknown_v1
+  git_commit: "REPLACE_WITH_HASH"
+  seed: 240617
+  mode: physical # physical | mujoco | gazebo | isaac_sim | replay
+  input_profile: onboard_rgb_imu
+  reference_profile: overhead_apriltag_evaluation_only
+  prevent_reference_leakage: true
+robot:
+  robot_package: flamy_shell
+  firmware_version: "REPLACE"
+  calibration_id: flamy_cam_mount_v1
+  motion_limits_version: supervised_slow_v1
+sensors:
+  rgb:
+    provider: iphone_rear
+    requested_width: 1280
+    requested_height: 720
+    requested_fps: 30
+  imu:
+    provider: iphone_motion
+  lidar: null
+  overhead:
+    provider: ceiling_camera
+    role: evaluator_only # active_sensor | evaluator_only | unavailable
+localization:
+  engine: arkit_vio
+  record_tracking_quality: true
+mapping:
+  type: occupancy_2d
+  resolution_m: 0.05
+  initialize_unknown: true
+  record_provenance: true
+  store_map_deltas: true
+navigation:
+  planner: astar
+  local_planner: short_horizon_sampling
+  exploration: frontier
+  fail_safe_on_tracking_loss: true
+logging:
+  raw_sensor_recording: true
+  truth_isolation: true
+  compressed_video: true
+  record_command_age: true
+  stream_to_studio: optional
+metrics:
+  - trajectory_ate
+  - trajectory_rpe
+  - tracking_availability
+  - explored_area
+  - obstacle_false_free_rate
+  - route_success
+  - min_clearance
+  - interventions
+  - total_latency_ms
+  - memory_peak_mb
+  - energy_per_mission
+release_gate:
+  require_manual_safety_signoff: true
+  zero_collision_regression: true
+  stop_on_reference_data_used_as_input: true

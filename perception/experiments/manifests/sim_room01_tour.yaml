@@ -1,0 +1,32 @@
+# Scripted loop around the table in the MuJoCo room: localisation + mapping, no navigation.
+schema_version: 1
+experiment:
+  id: sim-room01-tour-imu
+  description: "Scripted loop around the table; phone camera + IMU; SLAM and mapping accuracy"
+  scenario_id: room01
+  seed: 1
+  mode: mujoco            # mujoco | replay
+  input_profile: onboard_rgb_imu
+  reference_profile: sim_truth_evaluation_only
+  prevent_reference_leakage: true
+robot:
+  robot_package: flamy_shell
+  radius_m: 0.12
+sensors:
+  rgb: {provider: sim_phone_rear, requested_width: 320, requested_height: 240, requested_fps: 15}
+  imu: {provider: sim_imu}
+  lidar: null
+  overhead: {provider: sim_truth, role: evaluator_only}
+localization:
+  engine: px_vslam_ground
+  loop_closure: true
+mapping:
+  type: occupancy_2d
+  resolution_m: 0.05
+navigation: {}
+run:
+  max_frames: 2400
+  gyro_bias: 0.004
+release_gate:
+  zero_collision_regression: false
+  stop_on_reference_data_used_as_input: true

@@ -1,0 +1,43 @@
+# Architecture sketch: logical message and persistence fields, not an executable schema.
+schema_version: 1
+units:
+  translation: meters
+  angles: radians
+  timestamps: monotonic_nanoseconds_with_clock_domain
+frames:
+  map: globally_corrected_spatial_frame
+  odom: locally_continuous_robot_motion_frame
+  base_link: robot_reference_body_frame
+  camera_link: calibrated_rigid_camera_frame
+pose_estimate:
+  required: [timestamp_ns, clock_domain, frame_id, child_frame_id, transform_se3, covariance_6x6, tracking_state, source_id, calibration_id]
+  tracking_states: [initializing, tracking, limited, lost, relocalizing]
+sensor_frame:
+  required: [id, timestamp_ns, clock_domain, sensor_id, sensor_type, intrinsics_id, extrinsics_id, payload_ref]
+  optional: [exposure, rolling_shutter, confidence, metadata]
+spatial_observation:
+  required: [id, timestamp_ns, sensor_frame_id, source_id, map_id, map_revision, observation_type, uncertainty]
+  observation_types: [sparse_landmarks, depth, lidar_scan, floor_region, object_mask, dynamic_obstacle]
+map_tile:
+  required: [world_id, tile_id, map_revision, origin_m, resolution_m, occupancy_log_odds, last_observed_ns]
+  states: [unknown, free, occupied]
+  provenance_required: true
+semantic_entity:
+  required: [entity_id, world_id, class_id, estimated_pose, confidence, last_seen_ns, evidence_ids]
+  optional: [geometry, velocity, persistence_mode, room_id, name]
+world_model:
+  required: [world_id, schema_version, revision, frame_graph_ref, pose_graph_ref, geometry_tiles_ref, occupancy_tiles_ref, semantic_index_ref, topological_graph_ref]
+  derived_views: [robot_specific_traversability, local_costmap, global_costmap]
+navigation_goal:
+  required: [goal_id, world_id, robot_id, goal_type, deadline_ns, constraints, goal_frame_id]
+  types: [navigate_to_pose, explore_frontier, navigate_to_place, follow_target, stop]
+robot_capabilities:
+  required: [robot_id, locomotion_type, footprint, speed_limits, accel_limits, stopping_envelope, supported_motion_commands]
+map_delta:
+  required: [world_id, previous_revision, next_revision, timestamp_ns, updated_tile_refs, updated_entity_refs, source_session_id]
+validation:
+  reject_stale_calibration: true
+  reject_invalid_frame_chain: true
+  reject_incompatible_map_revisions: true
+  preserve_unknown_not_as_free: true
+  require_source_provenance: true

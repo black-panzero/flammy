@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PerceptX Perception</title>
+<style>
+:root {
+  --bg: #F4F2EE; --surface: #FFFFFF; --surface-2: #ECE9E3; --line: rgba(20,18,15,.08);
+  --text: #16140F; --text-2: #6B665C; --ember: #FF5B1F; --ember-soft: #FFE6DA; --ok: #2F9E6B; --warn: #D9930D; --danger: #D93A2B;
+  --unknown: #E3DFD7; --free: #FBFAF7; --occ: #2A2722; --scene: #EDEAE4;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0C0C0D; --surface: #161618; --surface-2: #1F1F22; --line: rgba(255,255,255,.08);
+    --text: #F3F1EC; --text-2: #9A968D; --ember: #FF6A2B; --ember-soft: #3A1E12; --ok: #3DBE83; --warn: #F2B23A; --danger: #FF5547;
+    --unknown: #1B1B1E; --free: #34332F; --occ: #E9E5DC; --scene: #111113;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+  font: 13px/1.35 -apple-system, "SF Pro Text", Inter, system-ui, sans-serif; }
+.num { font-family: ui-monospace, "SF Mono", "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+.app { display: grid; grid-template-rows: 52px 1fr; height: 100%; }
+header { display: flex; align-items: center; gap: 14px; padding: 0 16px; border-bottom: 1px solid var(--line); min-width: 0; }
+header h1 { font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; }
+.seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 2px; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; }
+.seg button.on { background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 10px; background: var(--surface-2); font-weight: 500; white-space: nowrap; }
+.chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-2); }
+.chip.ok i { background: var(--ok); } .chip.warn i { background: var(--warn); } .chip.bad i { background: var(--danger); }
+.stats { display: flex; gap: 14px; color: var(--text-2); overflow: hidden; white-space: nowrap; min-width: 0; }
+.stats b { color: var(--text); font-weight: 500; }
+.spacer { flex: 1; }
+.ws { display: none; min-height: 0; }
+.ws.on { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; }
+aside { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-right: 1px solid var(--line); min-height: 0; overflow: hidden; }
+.card { background: var(--surface); border-radius: 16px; padding: 12px; border: 1px solid var(--line); }
+.card.grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cam { position: relative; aspect-ratio: 4 / 3; border-radius: 10px; overflow: hidden; background: #000; }
+.cam img, .cam canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.label { color: var(--text-2); font-size: 12px; margin: 0 0 8px; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+button { font: inherit; font-weight: 500; color: var(--text); background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 10px; cursor: pointer; }
+button:hover { border-color: var(--text-2); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--ember); border-color: transparent; color: #fff; }
+button.stop { background: var(--danger); border-color: transparent; color: #fff; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+dt { color: var(--text-2); } dd { margin: 0; text-align: right; }
+.stage { position: relative; min-width: 0; min-height: 0; }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#map { cursor: crosshair; }
+.float { position: absolute; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; color: var(--text-2); }
+.legend { left: 12px; bottom: 12px; display: flex; gap: 12px; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--c); }
+#events { position: absolute; right: 12px; bottom: 12px; max-width: 360px; color: var(--text-2); text-align: right; }
+#events div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin-top: 6px; }
+input, select { font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; width: 100%; }
+label.f { display: grid; gap: 4px; color: var(--text-2); font-size: 12px; }
+.bar { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; margin-top: 8px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--ember); transition: width .3s ease; }
+.list { overflow: auto; min-height: 0; flex: 1; margin: 0 -4px; }
+.item { padding: 8px; border-radius: 10px; cursor: pointer; display: grid; gap: 2px; margin: 0 4px; }
+.item:hover { background: var(--surface-2); }
+.item.on { background: var(--ember-soft); }
+.item small { color: var(--text-2); }
+.layers { top: 12px; left: 12px; display: flex; gap: 6px; padding: 4px; flex-wrap: wrap; max-width: calc(100% - 24px); }
+.layers button { padding: 6px 10px; }
+.layers button.on { background: var(--ember); color: #fff; border-color: transparent; }
+.scanstats { right: 12px; top: 12px; width: 300px; color: var(--text); }
+.scanstats table { width: 100%; border-collapse: collapse; }
+.scanstats td { padding: 3px 0; border-top: 1px solid var(--line); }
+.scanstats td:last-child { text-align: right; }
+#plan { right: 12px; bottom: 12px; padding: 6px; display: none; }
+#plan img { display: block; max-width: 260px; max-height: 200px; image-rendering: pixelated; border-radius: 6px; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-2); text-align: center; padding: 24px; pointer-events: none; }
+.hint { color: var(--text-2); font-size: 12px; margin: 8px 0 0; }
+@media (max-width: 760px) {
+  .ws.on { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 50vh; overflow: auto; }
+  .stats, .scanstats { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>PerceptX Perception</h1>
+    <div class="seg" role="tablist">
+      <button id="tab-robot" class="on">Robot</button>
+      <button id="tab-scan">Room scan</button>
+    </div>
+    <span class="chip" id="track"><i></i><span>connecting</span></span>
+    <span class="chip" id="nav"><i></i><span>idle</span></span>
+    <div class="stats num">
+      <span>odom <b id="s-odom">–</b></span>
+      <span>feat <b id="s-feat">–</b></span>
+      <span>inl <b id="s-inl">–</b></span>
+      <span>kf <b id="s-kf">–</b></span>
+      <span>loops <b id="s-loops">–</b></span>
+      <span><b id="s-fps">–</b> fps</span>
+      <span><b id="s-ms">–</b> ms</span>
+    </div>
+    <div class="spacer"></div>
+  </header>
+
+  <!-- Robot: live SLAM, world model and navigation -->
+  <section class="ws on" id="ws-robot">
+    <aside>
+      <div class="card">
+        <p class="label">Camera · green = floor features · dashed = expected horizon</p>
+        <div class="cam"><img id="cam" alt=""><canvas id="camov"></canvas></div>
+      </div>
+      <div class="card">
+        <dl class="num">
+          <dt>Pose</dt><dd id="d-pose">–</dd>
+          <dt>Nearest ahead</dt><dd id="d-near">–</dd>
+          <dt>Command</dt><dd id="d-cmd">–</dd>
+          <dt>Map</dt><dd id="d-map">–</dd>
+          <dt>Reason</dt><dd id="d-reason">–</dd>
+        </dl>
+      </div>
+      <div class="card grid2">
+        <button class="primary" id="b-explore">Explore</button>
+        <button class="stop" id="b-stop">Stop</button>
+        <button id="b-save">Save map</button>
+        <button id="b-load">Load map</button>
+        <input id="placename" placeholder="Place name">
+        <button id="b-place">Save place</button>
+        <button id="b-reset">Reset map</button>
+        <button id="b-fit">Fit view</button>
+      </div>
+    </aside>
+    <div class="stage">
+      <canvas id="map"></canvas>
+      <div class="float" style="right:12px; top:12px">Click the map to send a goal · drag to pan · scroll to zoom</div>
+      <div class="float legend">
+        <span style="--c: var(--free)">free</span>
+        <span style="--c: var(--occ)">occupied</span>
+        <span style="--c: var(--unknown)">unknown</span>
+        <span style="--c: var(--ember)">robot / path</span>
+      </div>
+      <div id="events"></div>
+    </div>
+  </section>
+
+  <!-- Room scan: 360-degree capture -> 3D reconstructions A, B, C -->
+  <section class="ws" id="ws-scan">
+    <aside>
+      <div class="card">
+        <h2>Scan this room</h2>
+        <div class="grid2">
+          <label class="f">Camera height (m)<input id="sc-height" type="number" step="0.05" value="1.2"></label>
+          <label class="f">Field of view (°)<input id="sc-hfov" type="number" step="1" placeholder="auto / 66"></label>
+        </div>
+        <p class="hint">Stand in the middle, hold the camera out in front at chest height, and turn slowly through a full circle (20–40 s). Turning about the camera itself gives no depth.</p>
+        <div class="grid2" style="margin-top:10px">
+          <button class="primary" id="sc-live">Start live scan</button>
+          <button id="sc-upload-btn">Upload video</button>
+        </div>
+        <input id="sc-file" type="file" accept="video/*" hidden>
+        <div class="bar"><i id="sc-bar"></i></div>
+        <p class="hint num" id="sc-status">Idle</p>
+      </div>
+      <div class="card grow">
+        <h2>Scans</h2>
+        <div class="list" id="sc-list"></div>
+      </div>
+    </aside>
+    <div class="stage" id="scan-stage">
+      <canvas id="three"></canvas>
+      <div class="empty" id="sc-empty">Choose a scan, or record one.<br>Reconstructions appear here in 3D.</div>
+      <div class="float layers" id="layers">
+        <button data-l="A" class="on" title="Points triangulated from feature tracks, bundle adjusted">A · Multi-view</button>
+        <button data-l="B" title="Depth Anything V2 per keyframe, scaled to metres with A">B · Depth model</button>
+        <button data-l="C" title="B fused over time in a TSDF volume, inconsistent views rejected">C · Fusion</button>
+        <button data-l="cams" class="on">Camera path</button>
+        <button data-l="plan">Floor plan</button>
+      </div>
+      <div class="float scanstats num" id="sc-stats" style="display:none"></div>
+      <div class="float" id="plan"><img id="plan-img" alt="Floor plan from reconstruction C"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+// ---------------------------------------------------------------- shared
+const $ = (id) => document.getElementById(id);
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const bus = new EventTarget();
+let socket = null;
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  socket = ws;
+  ws.onmessage = (ev) => { const m = JSON.parse(ev.data); handle(m); bus.dispatchEvent(new CustomEvent("msg", { detail: m })); };
+  ws.onclose = () => { setChip("track", "bad", "disconnected"); setTimeout(connect, 1000); };
+}
+const send = (o) => socket && socket.readyState === 1 && socket.send(JSON.stringify(o));
+function setChip(id, cls, text) { const c = $(id); c.className = "chip " + cls; c.querySelector("span").textContent = text; }
+function toast(text) { const d = document.createElement("div"); d.textContent = text; $("events").appendChild(d); setTimeout(() => d.remove(), 5000); }
+
+function showWs(name) {
+  for (const n of ["robot", "scan"]) { $("ws-" + n).classList.toggle("on", n === name); $("tab-" + n).classList.toggle("on", n === name); }
+  try { localStorage.setItem("px.ws", name); } catch (e) {}
+  st.dirty = true;
+  bus.dispatchEvent(new CustomEvent("ws", { detail: name }));
+}
+$("tab-robot").onclick = () => showWs("robot");
+$("tab-scan").onclick = () => showWs("scan");
+
+// ---------------------------------------------------------------- robot workspace
+const st = { tiles: new Map(), res: 0.05, tile: 32, pose: null, level: null, trail: [], truth: [], kfs: [], loops: [], lms: [],
+  path: [], frontiers: [], places: [], rays: [], view: { cx: 0, cy: 0, scale: 120 }, autofit: true, dirty: true };
+
+function decodeTile(b64) {
+  const s = atob(b64), a = new Int8Array(s.length);
+  for (let i = 0; i < s.length; i++) a[i] = (s.charCodeAt(i) << 24) >> 24;
+  return a;
+}
+
+function handle(m) {
+  switch (m.type) {
+    case "hello": if (m.source === "none") { setChip("track", "", "no live source"); setChip("nav", "", "scans only"); } break;
+    case "perception_status": {
+      const t = m.tracking_state;
+      setChip("track", t === "tracking" ? "ok" : (t === "lost" ? "bad" : "warn"), t);
+      const n = m.nav_status;
+      setChip("nav", n === "driving" || n === "reached" || n === "explored" ? "ok" : (n === "unsafe" || n === "blocked" ? "bad" : (n === "idle" ? "" : "warn")), n);
+      $("s-odom").textContent = m.odometry; $("s-feat").textContent = m.features; $("s-inl").textContent = m.inliers;
+      $("s-kf").textContent = m.keyframes; $("s-loops").textContent = m.loop_closures;
+      $("s-fps").textContent = (m.fps ?? 0).toFixed(1); $("s-ms").textContent = (m.frame_ms_avg ?? 0).toFixed(1);
+      $("d-near").textContent = m.nearest_obstacle_ahead_m == null ? "clear" : m.nearest_obstacle_ahead_m.toFixed(2) + " m";
+      const c = m.command || {};
+      $("d-cmd").textContent = `${(c.v ?? 0).toFixed(2)} m/s · ${(c.w ?? 0).toFixed(2)} rad/s${m.driving ? "" : " (not sent)"}`;
+      $("d-map").textContent = `rev ${m.map_revision} · ${m.tiles} tiles`;
+      $("d-reason").textContent = m.nav_reason;
+      break;
+    }
+    case "pose_estimate": {
+      st.pose = m;
+      $("d-pose").textContent = `${m.x.toFixed(2)}, ${m.y.toFixed(2)} m · ${(m.yaw * 180 / Math.PI).toFixed(0)}°`;
+      const last = st.trail[st.trail.length - 1];
+      if (m.tracking_state === "tracking" && (!last || Math.hypot(last[0] - m.x, last[1] - m.y) > 0.02)) st.trail.push([m.x, m.y]);
+      if (st.trail.length > 5000) st.trail.shift();
+      if (m.truth) { st.truth.push([m.truth.x, m.truth.y]); if (st.truth.length > 5000) st.truth.shift(); }
+      st.dirty = true;
+      break;
+    }
+    case "map_delta": {
+      if (m.reset) st.tiles.clear();
+      st.res = m.resolution_m; st.tile = m.tile_size;
+      for (const t of m.tiles) st.tiles.set(`${t.tx},${t.ty}`, { tx: t.tx, ty: t.ty, data: decodeTile(t.data), img: null });
+      st.dirty = true;
+      break;
+    }
+    case "frame": {
+      $("cam").src = "data:image/jpeg;base64," + m.jpeg;
+      drawOverlay(m);
+      st.rays = m.floor_rays; st.level = m.level_pose; st.dirty = true;
+      break;
+    }
+    case "keyframes": st.kfs = m.keyframes; st.loops = m.loops; st.lms = m.landmarks; st.dirty = true; break;
+    case "path": st.path = m.points; st.dirty = true; break;
+    case "frontiers": st.frontiers = m.points; st.dirty = true; break;
+    case "places": st.places = m.places; st.dirty = true; break;
+    case "event": toast(m.text); break;
+  }
+}
+
+function drawOverlay(m) {
+  const c = $("camov"), r = c.getBoundingClientRect();
+  if (!r.width) return;
+  const dpr = devicePixelRatio;
+  c.width = r.width * dpr; c.height = r.height * dpr;
+  const g = c.getContext("2d"), sx = c.width / m.w, sy = c.height / m.h;
+  if (m.horizon) {
+    const [a, b, c2, d] = m.horizon;
+    g.strokeStyle = "rgba(255,255,255,.8)"; g.setLineDash([6 * dpr, 6 * dpr]); g.lineWidth = 1.5 * dpr;
+    g.beginPath(); g.moveTo(a * sx, b * sy); g.lineTo(c2 * sx, d * sy); g.stroke(); g.setLineDash([]);
+  }
+  const okc = css("--ok"), other = "rgba(255,255,255,.55)";
+  for (const [x, y, gr] of m.keypoints) {
+    g.fillStyle = gr ? okc : other;
+    g.fillRect(x * sx - 1.5 * dpr, y * sy - 1.5 * dpr, 3 * dpr, 3 * dpr);
+  }
+}
+
+const map = $("map");
+function toScreen(x, y) { const v = st.view; return [map.width / 2 + (x - v.cx) * v.scale, map.height / 2 - (y - v.cy) * v.scale]; }
+function toWorld(px, py) { const v = st.view; return [v.cx + (px - map.width / 2) / v.scale, v.cy - (py - map.height / 2) / v.scale]; }
+
+function tileImage(t) {
+  if (t.img) return t.img;
+  const n = st.tile, cv = document.createElement("canvas"); cv.width = n; cv.height = n;
+  const g = cv.getContext("2d"), im = g.createImageData(n, n);
+  const hex = (h) => { const v = parseInt(h.slice(1), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; };
+  const U = hex(css("--unknown")), F = hex(css("--free")), O = hex(css("--occ"));
+  for (let row = 0; row < n; row++) for (let col = 0; col < n; col++) {
+    const lo = t.data[row * n + col] / 25;
+    let c = U;
+    if (lo < -0.5) { const k = Math.min(1, (-lo - 0.5) / 1.5 + 0.35); c = U.map((u, i) => u + (F[i] - u) * k); }
+    else if (lo > 0.6) { const k = Math.min(1, (lo - 0.6) / 1.5 + 0.5); c = U.map((u, i) => u + (O[i] - u) * k); }
+    const o = ((n - 1 - row) * n + col) * 4;
+    im.data[o] = c[0]; im.data[o + 1] = c[1]; im.data[o + 2] = c[2]; im.data[o + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  t.img = cv;
+  return cv;
+}
+
+function fit() {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const span = st.tile * st.res;
+  for (const t of st.tiles.values()) { x0 = Math.min(x0, t.tx * span); y0 = Math.min(y0, t.ty * span); x1 = Math.max(x1, (t.tx + 1) * span); y1 = Math.max(y1, (t.ty + 1) * span); }
+  if (st.pose) { x0 = Math.min(x0, st.pose.x - 1); x1 = Math.max(x1, st.pose.x + 1); y0 = Math.min(y0, st.pose.y - 1); y1 = Math.max(y1, st.pose.y + 1); }
+  if (!isFinite(x0)) { x0 = -2; y0 = -2; x1 = 2; y1 = 2; }
+  st.view.cx = (x0 + x1) / 2; st.view.cy = (y0 + y1) / 2;
+  st.view.scale = Math.min(map.width / (x1 - x0), map.height / (y1 - y0)) * 0.9;
+}
+
+function drawMap() {
+  requestAnimationFrame(drawMap);
+  if (!$("ws-robot").classList.contains("on")) return;
+  const r = map.getBoundingClientRect(), W = Math.round(r.width * devicePixelRatio), H = Math.round(r.height * devicePixelRatio);
+  if (!W || !H) return;
+  if (map.width !== W || map.height !== H) { map.width = W; map.height = H; st.dirty = true; }
+  if (!st.dirty) return;
+  st.dirty = false;
+  if (st.autofit) fit();
+  const g = map.getContext("2d"), dpr = devicePixelRatio, v = st.view;
+  g.fillStyle = css("--unknown"); g.fillRect(0, 0, W, H);
+  g.imageSmoothingEnabled = false;
+  const span = st.tile * st.res;
+  for (const t of st.tiles.values()) {
+    const [sx, sy] = toScreen(t.tx * span, (t.ty + 1) * span);
+    g.drawImage(tileImage(t), sx, sy, span * v.scale + 0.5, span * v.scale + 0.5);
+  }
+  g.strokeStyle = css("--line"); g.lineWidth = 1;
+  const [wx0, wy1] = toWorld(0, 0), [wx1, wy0] = toWorld(W, H);
+  for (let x = Math.floor(wx0); x <= wx1; x++) { const [a] = toScreen(x, 0); g.beginPath(); g.moveTo(a, 0); g.lineTo(a, H); g.stroke(); }
+  for (let y = Math.floor(wy0); y <= wy1; y++) { const [, b] = toScreen(0, y); g.beginPath(); g.moveTo(0, b); g.lineTo(W, b); g.stroke(); }
+  const line = (pts, color, w, dash) => {
+    if (pts.length < 2) return;
+    g.strokeStyle = color; g.lineWidth = w * dpr; g.setLineDash(dash || []); g.beginPath();
+    pts.forEach((p, i) => { const [a, b] = toScreen(p[0], p[1]); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.stroke(); g.setLineDash([]);
+  };
+  if (st.level && st.rays.length) {
+    const [lx, ly, lt] = st.level;
+    g.strokeStyle = "rgba(47,158,107,.35)"; g.lineWidth = 1 * dpr;
+    for (const [a, rr, hit] of st.rays) {
+      const ex = lx + rr * Math.cos(lt + a), ey = ly + rr * Math.sin(lt + a);
+      const [p, q] = toScreen(lx, ly), [s, t] = toScreen(ex, ey);
+      g.beginPath(); g.moveTo(p, q); g.lineTo(s, t); g.stroke();
+      if (hit) { g.fillStyle = css("--danger"); g.fillRect(s - 2 * dpr, t - 2 * dpr, 4 * dpr, 4 * dpr); }
+    }
+  }
+  line(st.truth, css("--text-2"), 1.5, [4 * dpr, 4 * dpr]);
+  line(st.trail, css("--text"), 1.5);
+  g.fillStyle = css("--text-2");
+  for (const k of st.kfs) { const [a, b] = toScreen(k[0], k[1]); g.fillRect(a - 1.5 * dpr, b - 1.5 * dpr, 3 * dpr, 3 * dpr); }
+  g.strokeStyle = css("--ok"); g.lineWidth = 1.5 * dpr;
+  for (const [i, j] of st.loops) { const A = st.kfs[i], B = st.kfs[j]; if (!A || !B) continue; const [a, b] = toScreen(A[0], A[1]), [c, d] = toScreen(B[0], B[1]); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+  g.fillStyle = css("--warn");
+  for (const l of st.lms) { const [a, b] = toScreen(l[0], l[1]); g.fillRect(a - 1 * dpr, b - 1 * dpr, 2 * dpr, 2 * dpr); }
+  line(st.path, css("--ember"), 2.5);
+  g.strokeStyle = css("--ember"); g.lineWidth = 1.5 * dpr;
+  for (const f of st.frontiers) { const [a, b] = toScreen(f[0], f[1]); g.beginPath(); g.arc(a, b, 5 * dpr, 0, Math.PI * 2); g.stroke(); }
+  g.font = `${12 * dpr}px -apple-system, system-ui, sans-serif`; g.fillStyle = css("--text");
+  for (const p of st.places) { const [a, b] = toScreen(p.x, p.y); g.beginPath(); g.arc(a, b, 4 * dpr, 0, Math.PI * 2); g.fill(); g.fillText(p.name, a + 7 * dpr, b - 6 * dpr); }
+  if (st.pose) {
+    const p = st.pose, [a, b] = toScreen(p.x, p.y), s = Math.max(8 * dpr, 0.12 * v.scale);
+    g.save(); g.translate(a, b); g.rotate(-p.yaw);
+    g.fillStyle = p.tracking_state === "tracking" ? css("--ember") : css("--warn");
+    g.beginPath(); g.moveTo(s * 1.4, 0); g.lineTo(-s * 0.8, s * 0.8); g.lineTo(-s * 0.4, 0); g.lineTo(-s * 0.8, -s * 0.8); g.closePath(); g.fill();
+    g.restore();
+  }
+}
+
+let drag = null;
+map.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; map.setPointerCapture(e.pointerId); });
+map.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dx = (e.clientX - drag.x) * devicePixelRatio, dy = (e.clientY - drag.y) * devicePixelRatio;
+  if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+  if (drag.moved) { st.autofit = false; st.view.cx -= dx / st.view.scale; st.view.cy += dy / st.view.scale; drag.x = e.clientX; drag.y = e.clientY; st.dirty = true; }
+});
+map.addEventListener("pointerup", (e) => {
+  if (drag && !drag.moved) {
+    const r = map.getBoundingClientRect(), [x, y] = toWorld((e.clientX - r.left) * devicePixelRatio, (e.clientY - r.top) * devicePixelRatio);
+    send({ cmd: "goal", goal: { goal_type: "navigate_to_pose", x, y } });
+  }
+  drag = null;
+});
+map.addEventListener("wheel", (e) => { e.preventDefault(); st.autofit = false; st.view.scale *= Math.exp(-e.deltaY * 0.0015); st.dirty = true; }, { passive: false });
+
+$("b-explore").onclick = () => send({ cmd: "goal", goal: { goal_type: "explore_frontier" } });
+$("b-stop").onclick = () => send({ cmd: "goal", goal: { goal_type: "stop" } });
+$("b-save").onclick = () => send({ cmd: "save" });
+$("b-load").onclick = () => { st.trail = []; send({ cmd: "load" }); };
+$("b-reset").onclick = () => { st.trail = []; st.truth = []; send({ cmd: "reset" }); };
+$("b-place").onclick = () => { const n = $("placename").value.trim(); if (n) send({ cmd: "place", name: n }); };
+$("b-fit").onclick = () => { st.autofit = true; st.dirty = true; };
+window.addEventListener("keydown", (e) => { if (e.key === " " && e.target.tagName !== "INPUT") { e.preventDefault(); $("b-stop").click(); } });
+connect();
+drawMap();
+try { if (location.hash.startsWith("#scan") || (!location.hash && localStorage.getItem("px.ws") === "scan")) showWs("scan"); } catch (e) {}
+</script>
+
+<script type="module">
+// ---------------------------------------------------------------- room scan workspace (three.js)
+import * as THREE from "./vendor/three/three.module.min.js";
+import { OrbitControls } from "./vendor/three/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const canvas = $("three"), stage = $("scan-stage");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, 1, 0.02, 200);
+camera.up.set(0, 0, 1);
+camera.position.set(4, -5, 4);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+const grid = new THREE.GridHelper(12, 12);
+grid.rotation.x = Math.PI / 2;
+grid.material.transparent = true; grid.material.opacity = 0.25;
+scene.add(grid);
+const layers = { A: null, B: null, C: null, cams: null };
+const visible = { A: true, B: false, C: false, cams: true, plan: false };
+let current = null;
+
+function theme() { scene.background = new THREE.Color(css("--scene") || "#111"); }
+theme();
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", theme);
+
+function resize() {
+  const r = stage.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  renderer.setSize(r.width, r.height, false);
+  camera.aspect = r.width / r.height;
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(stage);
+(function loop() { requestAnimationFrame(loop); if ($("ws-scan").classList.contains("on")) { controls.update(); renderer.render(scene, camera); } })();
+
+async function loadPoints(id, name) {
+  const r = await fetch(`/scans/${id}/points_${name}.bin`);
+  if (!r.ok) return null;
+  const buf = await r.arrayBuffer();
+  const n = new DataView(buf).getUint32(0, true);
+  const pos = new Float32Array(buf, 4, n * 3);
+  const rgb = new Uint8Array(buf, 4 + n * 12, n * 3);
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n * 3; i++) col[i] = rgb[i] / 255;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  const size = { A: 0.035, B: 0.018, C: 0.03 }[name];
+  return new THREE.Points(g, new THREE.PointsMaterial({ size, vertexColors: true, sizeAttenuation: true }));
+}
+
+function camPath(traj) {
+  const grp = new THREE.Group();
+  const pts = traj.map((t) => new THREE.Vector3(...t.position));
+  grp.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: css("--ember") })));
+  const step = Math.max(1, Math.floor(traj.length / 24));
+  for (let i = 0; i < traj.length; i += step) {
+    const p = new THREE.Vector3(...traj[i].position), f = new THREE.Vector3(...traj[i].forward).multiplyScalar(0.25);
+    grp.add(new THREE.ArrowHelper(f.clone().normalize(), p, 0.25, css("--ember"), 0.07, 0.05));
+  }
+  return grp;
+}
+
+function applyVisibility() {
+  for (const k of ["A", "B", "C", "cams"]) if (layers[k]) layers[k].visible = visible[k];
+  $("plan").style.display = visible.plan && current ? "block" : "none";
+  for (const b of document.querySelectorAll("#layers button")) b.classList.toggle("on", !!visible[b.dataset.l]);
+}
+for (const b of document.querySelectorAll("#layers button")) b.onclick = () => { visible[b.dataset.l] = !visible[b.dataset.l]; applyVisibility(); };
+
+function fmt(v, d = 2) { return v == null ? "–" : (typeof v === "number" ? v.toFixed(d) : v); }
+
+async function openScan(id) {
+  current = id;
+  for (const k of ["A", "B", "C", "cams"]) { if (layers[k]) { scene.remove(layers[k]); layers[k] = null; } }
+  document.querySelectorAll("#sc-list .item").forEach((el) => el.classList.toggle("on", el.dataset.id === id));
+  const r = await fetch(`/scans/${id}/scan.json`);
+  if (!r.ok) { $("sc-empty").textContent = "This scan has no results yet."; $("sc-empty").style.display = "grid"; return; }
+  const s = await r.json();
+  if (s.error) { $("sc-empty").textContent = s.error; $("sc-empty").style.display = "grid"; $("sc-stats").style.display = "none"; return; }
+  $("sc-empty").style.display = "none";
+  for (const k of ["A", "B", "C"]) { const p = await loadPoints(id, k); if (p) { layers[k] = p; scene.add(p); } }
+  if (s.trajectory) { layers.cams = camPath(s.trajectory); scene.add(layers.cams); }
+  if (!visible.A && !visible.B && !visible.C) visible.C = true;
+  applyVisibility();
+  $("plan-img").src = `/scans/${id}/floorplan.png?${Date.now()}`;
+  // frame the room
+  const box = new THREE.Box3();
+  for (const k of ["A", "C"]) if (layers[k]) box.expandByObject(layers[k]);
+  if (!box.isEmpty()) {
+    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
+    controls.target.copy(c);
+    camera.position.copy(c).add(new THREE.Vector3(0.35, -0.6, 0.75).multiplyScalar(size));
+  }
+  const fr = s.frame || {}, A = s.A_multiview || {}, B = s.B_monocular_depth || {}, C = s.C_temporal_fusion || {}, T = s.tracking || {};
+  $("sc-stats").style.display = "block";
+  $("sc-stats").innerHTML = `<h2>${id}</h2><table>
+    <tr><td>Keyframes registered</td><td>${T.registered_keyframes ?? "–"} / ${T.keyframes ?? "–"}</td></tr>
+    <tr><td>Reprojection RMS</td><td>${fmt(T.reprojection_rms_px)} px</td></tr>
+    <tr><td>Scale</td><td>${fr.scale === "metric_from_camera_height" ? "metric" : "relative"}</td></tr>
+    <tr><td>Camera circle radius</td><td>${fmt(fr.circle_radius_m)} m</td></tr>
+    <tr><td>A · multi-view points</td><td>${A.points ?? "–"}</td></tr>
+    <tr><td>B · depth points</td><td>${B.points ?? (B.error ? "off" : "–")}</td></tr>
+    <tr><td>B · scale fit error</td><td>${B.scale_fit_median_rel_err != null ? (B.scale_fit_median_rel_err * 100).toFixed(1) + " %" : "–"}</td></tr>
+    <tr><td>C · surface points</td><td>${C.surface_points ?? "–"}</td></tr>
+    <tr><td>C · rejected observations</td><td>${C.inconsistent_down_weighted ?? "–"}</td></tr>
+    <tr><td>Time</td><td>${fmt((s.timing_s || {}).total, 0)} s</td></tr></table>`;
+}
+
+async function refresh(select) {
+  const r = await fetch("/api/scans");
+  if (!r.ok) return;
+  const j = await r.json();
+  const list = $("sc-list");
+  list.innerHTML = "";
+  for (const sc of j.scans) {
+    const d = document.createElement("div");
+    d.className = "item" + (sc.id === current ? " on" : "");
+    d.dataset.id = sc.id;
+    const A = (sc.summary || {}).A_multiview;
+    d.innerHTML = `<span>${sc.id}</span><small>${sc.status}${A ? ` · ${A.points} points` : ""}${sc.error ? " · " + sc.error : ""}</small>`;
+    d.onclick = () => openScan(sc.id);
+    list.appendChild(d);
+  }
+  if (!j.scans.length) list.innerHTML = `<p class="hint">No scans yet.</p>`;
+  setLive(j.live);
+  if (select) openScan(select);
+}
+
+let liveId = null;
+function setLive(id) {
+  liveId = id;
+  $("sc-live").textContent = id ? "Stop and build 3D" : "Start live scan";
+  $("sc-live").className = id ? "stop" : "primary";
+}
+function params() {
+  const p = { camera_height: $("sc-height").value };
+  if ($("sc-hfov").value) p.hfov_deg = $("sc-hfov").value;
+  return p;
+}
+$("sc-live").onclick = async () => {
+  if (liveId) { await fetch("/api/scans/live/stop", { method: "POST" }); setLive(null); }
+  else { const r = await fetch("/api/scans/live/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(params()) }); setLive((await r.json()).id); }
+  refresh();
+};
+$("sc-upload-btn").onclick = () => $("sc-file").click();
+$("sc-file").onchange = () => {
+  const f = $("sc-file").files[0];
+  if (!f) return;
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(params())) fd.append(k, v);
+  fd.append("video", f, f.name);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/scans");
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) { $("sc-bar").style.width = (100 * e.loaded / e.total).toFixed(0) + "%"; $("sc-status").textContent = `Uploading ${(e.loaded / 1e6).toFixed(0)} / ${(e.total / 1e6).toFixed(0)} MB`; } };
+  xhr.onload = () => { $("sc-file").value = ""; refresh(); };
+  xhr.send(fd);
+};
+
+bus.addEventListener("msg", (ev) => {
+  const m = ev.detail;
+  if (m.type === "scan_progress") {
+    $("sc-bar").style.width = (100 * (m.fraction || 0)).toFixed(0) + "%";
+    $("sc-status").textContent = m.stage === "recording" ? `Recording · ${m.frames ?? 0} frames · ${m.seconds ?? 0} s` : `${m.stage} · ${(100 * (m.fraction || 0)).toFixed(0)} %`;
+  } else if (m.type === "scan_done") {
+    $("sc-bar").style.width = "100%";
+    $("sc-status").textContent = m.error ? `Failed: ${m.error}` : "Done";
+    refresh(m.error ? null : m.id);
+  }
+});
+bus.addEventListener("ws", (ev) => { if (ev.detail === "scan") { resize(); refresh(); } });
+if ($("ws-scan").classList.contains("on")) { resize(); refresh(decodeURIComponent(location.hash.split("/")[1] || "") || null); }
+</script>
+</body>
+</html>

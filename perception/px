@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# PerceptX Perception launcher: ./perception/px serve --camera 0   (see perception/README.md)
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHONPATH="$here/python${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m pxperception "$@"

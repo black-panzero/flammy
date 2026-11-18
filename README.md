@@ -15,6 +15,14 @@ Everything speaks one binary protocol, **FWP1** ([protocol/PROTOCOL.md](protocol
 Studio's web UI and the phone talk to the Studio server over JSON WebSocket
 ([protocol/STUDIO_API.md](protocol/STUDIO_API.md)).
 
+## PerceptX Perception (SLAM, mapping, 3D room scans, navigation)
+
+A separate module in [`perception/`](perception/README.md). It is a portable C++ core (camera
+SLAM, world model, navigation) that runs on iOS, Android, Raspberry Pi, Jetson or this PC, plus its
+own app with a Robot workspace and a Room scan workspace. Room scans turn a 360° video, live or
+uploaded, into three 3D reconstructions of the room. Start it with
+`./perception/px serve --camera 0` and open http://localhost:8770.
+
 ## Install Perceptx Studio as an app (Linux or Windows)
 
 Studio runs straight from this git checkout: the build script gives it its own Python environment
