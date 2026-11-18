@@ -369,3 +369,47 @@ def render_scan_video(path: str, scene: str = "room01", center=(0.3, 0.1), radiu
     Path(path + ".truth.json").write_text(json.dumps({"centers": truth, "hfov_deg": hfov, "camera_height": height,
                                                       "scene": scene, "radius": radius}))
     return hfov
+
+
+def render_walk_video(path: str, scene: str = "room01", frames: int = 420, size=(640, 480), fovy_deg: float = 50.0,
+                      height: float = 1.25, height_wobble: float = 0.08, seed: int = 1):
+    """A person walking a loop around the room filming with a phone: the path goes around the
+    central table, the camera looks partly ahead and partly at the walls, the height bobs by
+    +-height_wobble with each step, and the walk ends where it started. Truth in <path>.truth.json."""
+    import json
+    import cv2
+    import mujoco
+    sc = SCENES[scene]
+    xml = build_mjcf(sc, seed).replace('fovy="58"', f'fovy="{fovy_deg}"')
+    xml = xml.replace(f'offwidth="{PROC_W * 2}" offheight="{PROC_H * 2}"', f'offwidth="{size[0]}" offheight="{size[1]}"')
+    model = mujoco.MjModel.from_xml_string(xml)
+    data = mujoco.MjData(model)
+    r = mujoco.Renderer(model, size[1], size[0])
+    cam = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_CAMERA, "phone")
+    out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 30, size)
+    truth = []
+    tilt = math.radians(14)
+    for i in range(frames + 20):
+        s = 2 * math.pi * i / frames
+        # an ellipse around the table (table at the origin, 1.0 x 0.7 m)
+        x, y = 1.25 * math.cos(s), 0.95 * math.sin(s)
+        z = height + height_wobble * math.sin(2 * math.pi * i / 18.0)        # footsteps
+        heading = s + math.pi / 2                                             # walking direction
+        look = heading - math.radians(55) * (0.6 + 0.4 * math.sin(3 * s))     # look outward-ish at the walls
+        f = np.array([math.cos(look) * math.cos(tilt), math.sin(look) * math.cos(tilt), -math.sin(tilt)])
+        right = np.array([math.sin(look), -math.cos(look), 0.0])
+        up = np.cross(right, f)
+        q = np.zeros(4)
+        mujoco.mju_mat2Quat(q, np.stack([right, up, -f], axis=1).reshape(9))
+        model.cam_pos[cam] = [x, y, z]
+        model.cam_quat[cam] = q
+        mujoco.mj_forward(model, data)
+        r.update_scene(data, camera=cam)
+        out.write(cv2.cvtColor(r.render(), cv2.COLOR_RGB2BGR))
+        truth.append([x, y, z])
+    out.release()
+    f_px = (size[1] / 2) / math.tan(math.radians(fovy_deg) / 2)
+    hfov = math.degrees(2 * math.atan(size[0] / 2 / f_px))
+    Path(path + ".truth.json").write_text(json.dumps({"centers": truth, "hfov_deg": hfov, "camera_height": height,
+                                                      "scene": scene, "kind": "walk"}))
+    return hfov
