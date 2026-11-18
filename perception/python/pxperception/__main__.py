@@ -82,7 +82,11 @@ def cmd_experiment(a) -> int:
 
 def cmd_scan(a) -> int:
     import json
-    from .roomscan.pipeline import run_scan, video_frames
+    from .roomscan.pipeline import probe_video, run_scan, video_frames
+    info = probe_video(a.video)
+    print(f"video: {info}")
+    if info.get("error"):
+        return 1
     from .scans import SCAN_DIR
     out = Path(a.out) if a.out else SCAN_DIR / Path(a.video).stem
     s = run_scan(video_frames(a.video, max_fps=a.max_fps), out, camera_height=a.camera_height, hfov_deg=a.hfov_deg,
@@ -160,8 +164,8 @@ def main(argv=None) -> int:
     r = sub.add_parser("scan", help="3D room reconstruction from a 360-degree video (A, B, C)")
     r.add_argument("video")
     r.add_argument("--camera-height", type=float, default=1.2, help="camera height above the floor while scanning, m")
-    r.add_argument("--hfov-deg", type=float, default=66.0, help="horizontal field of view of the video")
-    r.add_argument("--max-fps", type=float, default=15.0)
+    r.add_argument("--hfov-deg", type=float, default=66.0, help="field of view across the long side of the video")
+    r.add_argument("--max-fps", type=float, default=30.0, help="frames per second used (tracking needs small steps)")
     r.add_argument("--no-depth", action="store_true", help="skip B and C (no depth model)")
     r.add_argument("--out")
     r.set_defaults(fn=cmd_scan)

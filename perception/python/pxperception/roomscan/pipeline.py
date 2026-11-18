@@ -51,10 +51,39 @@ def voxel_down(pts: np.ndarray, rgb: np.ndarray, voxel: float) -> Tuple[np.ndarr
     return pts[idx], rgb[idx]
 
 
+def probe_video(path: str) -> Dict[str, object]:
+    """Open a video (mp4, iPhone .mov, m4v, webm...) and decode its first frame. iPhone .mov files
+    are usually HEVC (H.265) with a rotation flag; OpenCV's FFmpeg decodes HEVC and applies the
+    rotation. Returns size / fps / codec, or an error a person can act on."""
+    cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
+    if not cap.isOpened():
+        cap = cv2.VideoCapture(path)
+    info: Dict[str, object] = {"file": Path(path).name}
+    if not cap.isOpened():
+        info["error"] = "could not open the video file (is it complete? try re-exporting it)"
+        return info
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+    fourcc = int(cap.get(cv2.CAP_PROP_FOURCC) or 0)
+    codec = fourcc.to_bytes(4, "little").decode("ascii", "replace").strip("\x00") if fourcc else "?"
+    ok, frame = cap.read()
+    info.update({"codec": codec, "fps": round(cap.get(cv2.CAP_PROP_FPS) or 0, 2),
+                 "frames": int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)})
+    cap.release()
+    if not ok or frame is None:
+        info["error"] = (f"could not decode the video (codec {codec}). On iPhone: Settings > Camera > Formats > "
+                         "Most Compatible records H.264, or share the video as 'Most Compatible'.")
+        return info
+    info.update({"width": int(frame.shape[1]), "height": int(frame.shape[0])})
+    return info
+
+
 def video_frames(path: str, max_fps: float = 15.0) -> Iterable[Tuple[np.ndarray, Optional[np.ndarray]]]:
-    cap = cv2.VideoCapture(path)
+    cap = cv2.VideoCapture(path, cv2.CAP_FFMPEG)
+    if not cap.isOpened():
+        cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         raise RuntimeError(f"cannot open video {path}")
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)   # iPhone portrait videos carry a rotation flag
     # IMU recorded with a live scan (imu.jsonl next to the video): gravity per frame
     imu: Dict[int, np.ndarray] = {}
     side = Path(path).parent / "imu.jsonl"
@@ -80,7 +109,9 @@ def video_frames(path: str, max_fps: float = 15.0) -> Iterable[Tuple[np.ndarray,
 
 
 def intrinsics_for(w: int, h: int, hfov_deg: float) -> np.ndarray:
-    f = (w / 2) / math.tan(math.radians(hfov_deg) / 2)
+    """Pinhole intrinsics from the field of view across the LONG side of the picture, so a phone
+    video gets the same focal length whether it was filmed portrait or landscape."""
+    f = (max(w, h) / 2) / math.tan(math.radians(hfov_deg) / 2)
     return np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1]], np.float64)
 
 

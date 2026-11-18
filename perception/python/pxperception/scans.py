@@ -113,21 +113,27 @@ class ScanManager:
         sid = self.new_id("upload")
         d = self.root / sid
         d.mkdir(parents=True)
-        ext = Path(_safe_id(filename or "video.mp4")).suffix or ".mp4"
+        ext = (Path(_safe_id(filename or "video.mp4")).suffix or ".mp4").lower()
         self._write_job(sid, status="uploading", source=f"upload: {_safe_id(filename or '')}", created=time.time())
         return sid, d / f"input{ext}"
 
     # ---- processing -------------------------------------------------------------------------
     def process(self, sid: str, video: str, params: Dict[str, Any]) -> None:
         def run() -> None:
-            from .roomscan.pipeline import run_scan, video_frames
+            from .roomscan.pipeline import probe_video, run_scan, video_frames
+            info = probe_video(video)
+            self._write_job(sid, video=info)
+            if info.get("error"):
+                self._write_job(sid, status="failed", error=info["error"])
+                self.publish({"type": "scan_done", "id": sid, "error": info["error"]})
+                return
             self.busy = True
             self._write_job(sid, status="processing", params=params)
 
             def progress(stage: str, frac: float) -> None:
                 self.publish({"type": "scan_progress", "id": sid, "stage": stage, "fraction": round(frac, 3)})
             try:
-                summary = run_scan(video_frames(video, max_fps=float(params.get("max_fps", 15))), self.root / sid,
+                summary = run_scan(video_frames(video, max_fps=float(params.get("max_fps", 30))), self.root / sid,
                                    camera_height=float(params.get("camera_height", 1.2)),
                                    hfov_deg=float(params.get("hfov_deg") or 66.0),
                                    use_depth_model=bool(params.get("depth_model", True)), progress=progress)
