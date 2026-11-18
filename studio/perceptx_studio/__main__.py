@@ -186,6 +186,9 @@ def main(argv=None) -> int:
     if RESTART["wanted"]:
         sys.stdout.flush()
         sys.stderr.flush()
+        if os.name != "posix":  # Windows execv detaches from the console window: run the new server as a child
+            import subprocess
+            return subprocess.call([sys.executable, "-m", "perceptx_studio", *(sys.argv[1:] if argv is None else argv)])
         os.execv(sys.executable, [sys.executable, "-m", "perceptx_studio", *(sys.argv[1:] if argv is None else argv)])
     return 0
 

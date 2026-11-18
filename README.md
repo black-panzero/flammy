@@ -15,6 +15,66 @@ Everything speaks one binary protocol, **FWP1** ([protocol/PROTOCOL.md](protocol
 Studio's web UI and the phone talk to the Studio server over JSON WebSocket
 ([protocol/STUDIO_API.md](protocol/STUDIO_API.md)).
 
+## Install Perceptx Studio as an app (Linux or Windows)
+
+Studio runs straight from this git checkout: the build script gives it its own Python environment
+(`studio/.venv`) and adds an app shortcut. Every start pulls the latest `main` first, so a commit pushed to
+`main` reaches the app the next time you open it. Pick the command for your platform.
+
+### Linux (Ubuntu / Debian)
+
+```bash
+sudo apt install git python3 python3-venv          # once (python3-venv is easy to miss)
+git clone https://github.com/black-panzero/flammy.git ~/perceptx
+cd ~/perceptx
+bash packaging/linux/build.sh
+```
+
+Open **Perceptx Studio** from the app menu, or run `perceptx-studio` (it lives in `~/.local/bin`). Right-click
+the menu entry for **Stop Studio server**, **Update from git** and **Start in simulation**. For USB uploads and
+the serial monitor, run `sudo usermod -aG dialout $USER` once, then log in again.
+
+```bash
+perceptx-studio            # update from main, start the server, open the window
+perceptx-studio stop       # stop the server
+perceptx-studio update     # pull main now (a running server restarts itself on the new code)
+perceptx-studio status
+perceptx-studio start -- --sim                      # anything after -- goes to the server
+bash packaging/linux/build.sh --remove              # remove the menu entry and the command
+```
+
+### Windows 10 / 11
+
+Run these in PowerShell:
+
+```powershell
+winget install Git.Git Python.Python.3.12            # once, then open a new terminal
+git clone https://github.com/black-panzero/flammy.git $HOME\perceptx
+cd $HOME\perceptx
+packaging\windows\build.cmd
+```
+
+Open **Perceptx Studio** from the Start Menu or the Desktop. The Start Menu folder also has **Perceptx Studio
+(simulation)**, **Stop Perceptx Studio** and **Update Perceptx Studio**. On the first start, allow Python
+through Windows Firewall on private networks, so the robot and the phone can reach Studio. From a terminal, use
+`studio\perceptx-studio.cmd start | stop | update | status`. To remove the shortcuts, run
+`packaging\windows\build.cmd -Remove`.
+
+On Windows the robot connects over Wi-Fi (UDP). The USB serial link and the built-in serial monitor are
+Linux-only for now; firmware build and upload go through PlatformIO, which the build script installs.
+
+### Updates
+
+- **Automatic:** each start fast-forwards to `origin/main`, then reinstalls the Python packages if
+  `studio/requirements.txt` changed. Studio skips the update and starts the version on disk if you are offline,
+  on another branch or have local changes. It never overwrites your work. Set `PERCEPTX_NO_UPDATE=1` to turn it off.
+- **Now:** run `perceptx-studio update` (Linux) or **Update Perceptx Studio** (Windows). Pages and the server
+  reload on the new code.
+- **Rebuild:** run the build script again after a Python version change, or if `studio/.venv` breaks. It is safe
+  to run more than once.
+- Your data (`studio/data/`: recordings, tuning, training runs, places) is not tracked by git and survives every update.
+  The server log is `studio/data/studio.log`.
+
 ## Quickstart (simulated Flamy)
 
 ```bash

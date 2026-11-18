@@ -1,0 +1,9 @@
+# Perceptx Studio Python packages (installed into studio/.venv by packaging/{linux,windows} build scripts)
+websockets>=16,<17
+numpy>=1.24
+pyyaml>=5.4
+mujoco==3.17.*
+cryptography>=3.4
+scipy>=1.8
+matplotlib>=3.5
+platformio>=6.1

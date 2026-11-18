@@ -26,3 +26,6 @@ robots/*/cad/build/
 # Phone model binaries (mobile/ios/Models/fetch_models.sh downloads them)
 mobile/ios/Models/**/*.cact
 mobile/ios/Models/**/*.a
+
+# Packaged app (packaging/windows/build.ps1 writes this launcher)
+studio/perceptx-studio.cmd

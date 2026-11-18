@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import fcntl
 import json
 import logging
 import os
@@ -23,10 +22,16 @@ import re
 import shutil
 import signal
 import sys
-import termios
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
+try:  # POSIX only; on Windows the USB serial features are off and the Wi-Fi (UDP) link still works
+    import fcntl
+    import termios
+except ImportError:  # pragma: no cover (Windows)
+    fcntl = termios = None  # type: ignore[assignment]
 
 from .workspace import Workspace, iso, platformio_envs, read_json, write_json
 
@@ -35,15 +40,17 @@ log = logging.getLogger("studio.firmware")
 Emit = Callable[[Dict[str, Any]], None]
 HISTORY_N = 20
 LOG_KEEP = 4000                   # lines of the current / last job kept for clients that connect late
-LOCK_PATH = os.environ.get("PERCEPTX_PIO_LOCK", "/tmp/perceptx_pio.lock")
+LOCK_PATH = os.environ.get("PERCEPTX_PIO_LOCK", "/tmp/perceptx_pio.lock" if os.name == "posix"
+                           else os.path.join(tempfile.gettempdir(), "perceptx_pio.lock"))
 ACTIONS = ("build", "upload", "clean", "test")
 LOCKED = ("build", "upload", "clean")       # + `test` when it runs through pio
 # USB bridges ESP32 dev boards use (VID, PID) -> label
 ESP32_USB = {(0x10C4, 0xEA60): "CP210x", (0x1A86, 0x7523): "CH340", (0x1A86, 0x55D4): "CH9102",
              (0x303A, 0x1001): "ESP32-S3 USB", (0x0403, 0x6001): "FTDI"}
 LIKELY_ESP32 = {(0x10C4, 0xEA60), (0x1A86, 0x7523), (0x303A, 0x1001), (0x1A86, 0x55D4)}
-BAUDS = {r: getattr(termios, f"B{r}") for r in (9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 576000,
-                                                921600, 1000000, 1500000, 2000000) if hasattr(termios, f"B{r}")}
+_RATES = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1500000, 2000000)
+BAUDS = ({r: getattr(termios, f"B{r}") for r in _RATES if hasattr(termios, f"B{r}")} if termios is not None
+         else {r: r for r in _RATES})
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 RE_MEM = re.compile(r"^(RAM|Flash):\s*\[[^\]]*\]\s*([\d.]+)%\s*\(used (\d+) bytes from (\d+) bytes\)")
 RE_PIO_TESTS = re.compile(r"(\d+) test cases?:\s*(.*?)\s+in\s+[\d:.]+")
@@ -225,6 +232,8 @@ class SerialMonitor:
     def start(self, port: str, baud: int) -> None:
         if baud not in BAUDS:
             raise SerialError(f"unsupported baud {baud} (use {', '.join(map(str, BAUDS))})")
+        if termios is None:
+            raise SerialError("the serial monitor needs Linux (on Windows use the PlatformIO monitor)")
         self.close(None, notify=False)
         try:
             fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
@@ -455,6 +464,8 @@ class FirmwareRunner:
                    "stream": stream})
 
     def _lock_busy(self) -> bool:
+        if fcntl is None:
+            return False
         try:
             fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o666)
         except OSError:
@@ -532,6 +543,10 @@ class FirmwareRunner:
 
     async def _kill(self, proc: asyncio.subprocess.Process) -> None:
         if proc.returncode is not None:
+            return
+        if os.name != "posix":  # pragma: no cover (Windows: no process groups)
+            proc.kill()
+            await proc.wait()
             return
         for sig, wait in ((signal.SIGTERM, 3.0), (signal.SIGKILL, 3.0)):
             try:

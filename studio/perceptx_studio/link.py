@@ -16,14 +16,18 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import fcntl
 import struct
 import logging
 import os
 import re
-import termios
 import time
 from typing import Any, Callable, Dict, Optional, Tuple
+
+try:  # POSIX only; on Windows the USB serial features are off and the Wi-Fi (UDP) link still works
+    import fcntl
+    import termios
+except ImportError:  # pragma: no cover (Windows)
+    fcntl = termios = None  # type: ignore[assignment]
 
 from . import protocol as P
 
@@ -94,6 +98,8 @@ class SerialPort:
         self.loop: Optional[asyncio.AbstractEventLoop] = None
 
     def open(self) -> None:
+        if termios is None:
+            raise OSError(errno.ENOTSUP, "the USB serial link needs Linux; on Windows connect the robot over Wi-Fi")
         try:
             fd = os.open(self.path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         except OSError as e:
@@ -167,7 +173,7 @@ class SerialPort:
 
     async def reset_board(self) -> bool:
         """Pulse the dev board's EN through RTS (DTR released, so it boots the app, not the bootloader)."""
-        if self.fd is None:
+        if self.fd is None or fcntl is None:
             return False
         TIOCMBIS, TIOCMBIC, DTR, RTS = 0x5416, 0x5417, 0x002, 0x004
         try:
