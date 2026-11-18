@@ -126,6 +126,13 @@ def tls_files(data_dir: Path) -> Optional[Dict[str, Path]]:
         s.close()
     except OSError:
         pass
+    # every other IPv4 address of this PC too (e.g. Tailscale 100.x), so the phone can use any route
+    try:
+        import subprocess
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=2).stdout.split()
+        addrs += [a for a in out if a.count(".") == 3 and not a.startswith(("127.", "169.254.")) and a not in addrs]
+    except Exception:
+        pass
     files = mod.ensure(folder, addrs)
     return {"cert": files["cert"], "key": files["key"], "ca": files["ca"], "addresses": files.get("addresses", addrs),
             "context": mod.server_context(files["cert"], files["key"])}
