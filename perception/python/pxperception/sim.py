@@ -189,7 +189,7 @@ class SimRoom:
 
     def __init__(self, scene: str = "room01", seed: int = 1, realtime: bool = True, fps: float = 15.0,
                  depth: bool = False, max_frames: Optional[int] = None, gyro_bias: float = 0.004,
-                 bob_deg: float = 1.5):
+                 bob_deg: float = 1.5, roll_deg: float = 0.0):
         import mujoco
         self.mj = mujoco
         self.scene_name = scene
@@ -210,6 +210,7 @@ class SimRoom:
         self.tour_i = 1
         self.gyro_bias = gyro_bias
         self.bob = math.radians(bob_deg)
+        self.roll = math.radians(roll_deg)
         self.collisions = 0
         self.in_collision = False
         self.obstacles = obstacles_2d(self.scene)
@@ -288,6 +289,8 @@ class SimRoom:
             f = np.array([math.cos(th) * math.cos(pitch), math.sin(th) * math.cos(pitch), -math.sin(pitch)])
             right = np.array([math.sin(th), -math.cos(th), 0.0])
             up = np.cross(right, f)
+            roll = self.roll * math.sin(2 * math.pi * 0.31 * self.t + 1.0)   # carried / handheld sway
+            right, up = right * math.cos(roll) + up * math.sin(roll), up * math.cos(roll) - right * math.sin(roll)
             R = np.stack([right, up, -f], axis=1)  # MuJoCo camera: x right, y up, looks along -z
             q = np.zeros(4)
             mj.mju_mat2Quat(q, R.reshape(9))
@@ -308,12 +311,16 @@ class SimRoom:
             small, gray, uv = bgr_to_inputs(bgr)
             ok, jp = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 60])
             # IMU in the camera optical frame (x right, y down, z forward).
-            g = np.array([0.0, math.cos(pitch), math.sin(pitch)]) + self.rng.normal(0, 0.01, 3)
+            down_w = np.array([0.0, 0.0, -1.0])
+            g_true = np.array([down_w @ right, -(down_w @ up), down_w @ f])   # optical: x right, y down, z forward
+            g = g_true + self.rng.normal(0, 0.01, 3)
             g /= np.linalg.norm(g)
             yaw_rate = self.w + self.gyro_bias + self.rng.normal(0, 0.01)
-            up_cam = -np.array([0.0, math.cos(pitch), math.sin(pitch)])
+            up_cam = -g_true
             gyro = list(up_cam * yaw_rate)
-            truth = {"x": float(x), "y": float(y), "yaw": float(th), "collisions": self.collisions}
+            truth = {"x": float(x), "y": float(y), "yaw": float(th), "collisions": self.collisions,
+                     "pitch_deg": math.degrees(math.asin(max(-1, min(1, g_true[2])))),
+                     "roll_deg": math.degrees(math.atan2(-g_true[0], g_true[1]))}
             yield SensorFrame(int(self.t * 1e9), gray, self.fx, self.fy, PROC_W / 2, PROC_H / 2, gravity=list(g),
                               gyro=gyro, camera_height=self.camera_height, uv=uv, depth=depth,
                               jpeg=jp.tobytes() if ok else None, bgr=bgr, sensor_id=self.sensor_id,

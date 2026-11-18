@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0C0C0D">
+<title>PerceptX Sensor</title>
+<style>
+:root { --bg: #0C0C0D; --surface: #161618; --line: rgba(255,255,255,.08); --text: #F3F1EC; --text-2: #9A968D;
+  --ember: #FF6A2B; --ok: #3DBE83; --warn: #F2B23A; --danger: #FF5547; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 15px/1.35 -apple-system, "SF Pro Text", Inter, system-ui, sans-serif; }
+.num { font-family: ui-monospace, "SF Mono", monospace; font-variant-numeric: tabular-nums; }
+video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.panel { position: fixed; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); background: rgba(22,22,24,.92);
+  border: 1px solid var(--line); border-radius: 24px; padding: 16px; display: grid; gap: 12px; }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 10px; background: #1F1F22; font-size: 13px; }
+.chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-2); }
+.chip.ok i { background: var(--ok); } .chip.warn i { background: var(--warn); } .chip.bad i { background: var(--danger); }
+button { font: inherit; font-weight: 600; border: 0; border-radius: 16px; padding: 16px; color: #fff; background: var(--ember); width: 100%; }
+button.stop { background: #2a2a2e; }
+label { color: var(--text-2); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+input { font: inherit; width: 72px; color: var(--text); background: #1F1F22; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; }
+p { margin: 0; color: var(--text-2); font-size: 13px; }
+</style>
+</head>
+<body>
+<video id="v" playsinline muted autoplay></video>
+<div class="panel">
+  <div class="row">
+    <span class="chip" id="c-link"><i></i><span>not connected</span></span>
+    <span class="chip" id="c-imu"><i></i><span>IMU off</span></span>
+    <span class="chip num" id="c-fps"><span>0 fps</span></span>
+  </div>
+  <p>Streams this phone's camera and motion sensors (accelerometer, gyroscope) to PerceptX on the PC.
+     Open the PC app to watch the map or record a room scan.</p>
+  <div class="row">
+    <label>Field of view (°) <input id="hfov" type="number" step="1" placeholder="auto"></label>
+  </div>
+  <button id="go">Start camera + IMU</button>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+function chip(id, cls, text) { const c = $(id); c.className = "chip " + cls; c.querySelector("span").textContent = text; }
+let ws = null, running = false, stream = null, sent = 0, lastFps = performance.now();
+const imu = { down: null, g: [0, 0, 0], gyroSum: [0, 0, 0], n: 0, have: false };
+
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity, r = e.rotationRate;
+  if (a && a.x != null) {
+    // low-pass: what is left is gravity (W3C: points UP at rest; the server settles the sign)
+    const k = imu.have ? 0.12 : 1;
+    imu.g = [imu.g[0] + k * (a.x - imu.g[0]), imu.g[1] + k * (a.y - imu.g[1]), imu.g[2] + k * (a.z - imu.g[2])];
+    imu.have = true;
+  }
+  if (r && r.alpha != null) {
+    const d = Math.PI / 180;      // deg/s -> rad/s; beta = x, gamma = y, alpha = z
+    imu.gyroSum[0] += r.beta * d; imu.gyroSum[1] += r.gamma * d; imu.gyroSum[2] += r.alpha * d; imu.n++;
+  }
+}
+
+function connect() {
+  ws = new WebSocket(`wss://${location.host}/sensor/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => chip("c-link", "ok", "streaming to PC");
+  ws.onclose = () => { chip("c-link", "bad", "reconnecting"); if (running) setTimeout(connect, 1000); };
+}
+
+async function start() {
+  if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+    try { await DeviceMotionEvent.requestPermission(); } catch (e) {}      // iOS asks once per page
+  }
+  addEventListener("devicemotion", onMotion);
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+  $("v").srcObject = stream;
+  try { await navigator.wakeLock?.request("screen"); } catch (e) {}
+  running = true;
+  connect();
+  $("go").textContent = "Stop"; $("go").className = "stop";
+  loop();
+}
+
+function stop() {
+  running = false;
+  stream?.getTracks().forEach((t) => t.stop());
+  ws?.close();
+  removeEventListener("devicemotion", onMotion);
+  $("go").textContent = "Start camera + IMU"; $("go").className = "";
+}
+$("go").onclick = () => (running ? stop() : start().catch((e) => chip("c-link", "bad", e.message)));
+
+const canvas = document.createElement("canvas");
+async function loop() {
+  if (!running) return;
+  const v = $("v");
+  if (v.videoWidth && ws && ws.readyState === 1 && ws.bufferedAmount < 400000) {
+    const scale = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
+    canvas.width = Math.round(v.videoWidth * scale); canvas.height = Math.round(v.videoHeight * scale);
+    canvas.getContext("2d").drawImage(v, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", 0.75));
+    const n = Math.hypot(...imu.g);
+    const hdr = { seq: sent, w: canvas.width, h: canvas.height, angle: (screen.orientation && screen.orientation.angle) || window.orientation || 0,
+      hfov_deg: parseFloat($("hfov").value) || null,
+      down: imu.have && n > 1 ? imu.g.map((c) => -c / n) : null,
+      gyro: imu.n ? imu.gyroSum.map((c) => c / imu.n) : null, imu_samples: imu.n };
+    imu.gyroSum = [0, 0, 0]; imu.n = 0;
+    const h = new TextEncoder().encode(JSON.stringify(hdr));
+    const buf = new Uint8Array(4 + h.length + blob.size);
+    new DataView(buf.buffer).setUint32(0, h.length, true);
+    buf.set(h, 4); buf.set(new Uint8Array(await blob.arrayBuffer()), 4 + h.length);
+    ws.send(buf);
+    sent++;
+    chip("c-imu", imu.have ? "ok" : "warn", imu.have ? "IMU on" : "no motion sensors");
+  }
+  const now = performance.now();
+  if (now - lastFps > 1000) { $("c-fps").querySelector("span").textContent = `${(sent * 1000 / (now - lastFps)).toFixed(0)} fps`; sent = 0; lastFps = now; }
+  setTimeout(loop, 70);   // ~12 fps
+}
+</script>
+</body>
+</html>

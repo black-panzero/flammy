@@ -1,6 +1,25 @@
-# Testing with this PC's camera
+# Testing on this PC
 
 Test order: PC camera first, then Android, then iPhone. The same core runs on all three.
+
+## Camera + IMU: why and how
+
+SLAM and room reconstruction use the camera together with an IMU (MPU: accelerometer and
+gyroscope). The IMU gives orientation (gravity, so tilt and roll, plus rotation rate); the camera
+gives position, the map and depth. This PC has no MPU, so there are two ways to test:
+
+1. **A phone as the sensor head (camera + IMU, recommended).**
+   - Run `./perception/px serve --phone`.
+   - On the phone, on the same Wi-Fi, open `https://<this-pc>:8771/sensor` and tap
+     **Start camera + IMU**. The service log prints the exact address.
+   - The phone streams its rear camera and motion sensors; this PC runs SLAM, room scans and depth.
+   - The page uses the certificate authority Studio already uses. If the phone does not trust it
+     yet, install `https://<this-pc>:8771/ca.crt` on the phone first.
+   - The PC app stays at `http://localhost:8770`, and the header shows "attitude imu" with the live tilt and roll.
+2. **This PC's own camera (no IMU).** The engine then estimates tilt and roll from vertical edges
+   in the picture. That is about 2° accurate against 0.4° with an IMU, and it needs vertical
+   structure in view. Good enough to try the app; not good enough for a camera that is carried and
+   wobbling. Room scans still work (rotation is solved visually); only "up" is less exact.
 
 ## 1. Room scan (3D reconstruction)
 

@@ -55,6 +55,17 @@ def video_frames(path: str, max_fps: float = 15.0) -> Iterable[Tuple[np.ndarray,
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
         raise RuntimeError(f"cannot open video {path}")
+    # IMU recorded with a live scan (imu.jsonl next to the video): gravity per frame
+    imu: Dict[int, np.ndarray] = {}
+    side = Path(path).parent / "imu.jsonl"
+    if side.exists():
+        for line in side.read_text().splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("gravity"):
+                imu[int(rec["i"])] = np.asarray(rec["gravity"], float)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     step = max(1, int(round(fps / max_fps)))
     i = 0
@@ -63,7 +74,7 @@ def video_frames(path: str, max_fps: float = 15.0) -> Iterable[Tuple[np.ndarray,
         if not ok:
             break
         if i % step == 0:
-            yield f, None
+            yield f, imu.get(i)
         i += 1
     cap.release()
 

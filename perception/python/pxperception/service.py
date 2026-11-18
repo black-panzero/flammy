@@ -113,7 +113,7 @@ class Worker(threading.Thread):
         state = e.process(f.gray, f.t_ns, f.fx, f.fy, f.cx, f.cy, gravity=grav, gyro=f.gyro,
                           camera_height=f.camera_height, chroma_uv=f.uv)
         if self.scans is not None and self.scans.live:
-            self.scans.live_frame(f.bgr, f.meta.get("hfov_deg"))
+            self.scans.live_frame(f.bgr, f.meta.get("hfov_deg"), f.gravity)
         if self.recorder:
             self.recorder.write(f)
             if "truth" in f.meta:  # simulator truth: recorded for the evaluator only
@@ -186,7 +186,7 @@ class Hub:
             ws._px_backlog = max(0, getattr(ws, "_px_backlog", 1) - 1)
 
 
-async def serve(worker: Worker, hub: Hub, host: str, port: int) -> None:
+async def serve(worker: Worker, hub: Hub, host: str, port: int, https_port: Optional[int] = None) -> None:
     from aiohttp import web, WSMsgType
     from .scans import SCAN_DIR, ScanManager
 
@@ -265,7 +265,43 @@ async def serve(worker: Worker, hub: Hub, host: str, port: int) -> None:
         scans.process(sid, str(path), scan_params(params))
         return web.json_response({"id": sid})
 
+    phone = worker.source if getattr(worker.source, "sensor_id", "") == "phone" else None
+
+    async def sensor_page(request):
+        return web.FileResponse(VIEWER_DIR / "sensor.html", headers={"Cache-Control": "no-store"})
+
+    async def sensor_ws(request):
+        ws = web.WebSocketResponse(max_msg_size=4 * 2 ** 20)
+        await ws.prepare(request)
+        if phone is None:
+            await ws.close(message=b"this service was not started with --phone")
+            return ws
+        phone.connected += 1
+        hub.publish({"type": "event", "text": "phone sensors connected"})
+        try:
+            async for m in ws:
+                if m.type == WSMsgType.BINARY:
+                    phone.push(m.data)
+        finally:
+            phone.connected -= 1
+            hub.publish({"type": "event", "text": "phone sensors disconnected"})
+        return ws
+
+    tls = None
+    if https_port:
+        from .phone import tls_files
+        tls = tls_files(DATA_DIR)
+
+    async def ca_cert(request):
+        if not tls:
+            raise web.HTTPNotFound()
+        return web.FileResponse(tls["ca"], headers={"Content-Type": "application/x-x509-ca-cert",
+                                                    "Content-Disposition": 'attachment; filename="perceptx-ca.crt"'})
+
     app = web.Application(client_max_size=1_600_000_000)
+    app.router.add_get("/sensor", sensor_page)
+    app.router.add_get("/sensor/ws", sensor_ws)
+    app.router.add_get("/ca.crt", ca_cert)
     app.router.add_get("/", index)
     app.router.add_get("/ws", ws_handler)
     app.router.add_get("/api/scans", list_scans)
@@ -278,6 +314,10 @@ async def serve(worker: Worker, hub: Hub, host: str, port: int) -> None:
     await runner.setup()
     await web.TCPSite(runner, host, port).start()
     log.info("PerceptX Perception app: http://%s:%d/", "localhost" if host in ("0.0.0.0", "") else host, port)
+    if tls:
+        await web.TCPSite(runner, host, https_port, ssl_context=tls["context"]).start()
+        for a in tls["addresses"] or ["<this-pc>"]:
+            log.info("phone sensor page: https://%s:%d/sensor   (CA certificate: https://%s:%d/ca.crt)", a, https_port, a, https_port)
     try:
         while worker.is_alive():
             await asyncio.sleep(0.5)

@@ -38,6 +38,9 @@ def cmd_serve(a) -> int:
         source = sim
         a.height, a.pitch_deg = sim.camera_height, math.degrees(sim.camera_pitch)
         robot = sim.robot_adapter(drive=a.drive)
+    elif a.phone:
+        from .phone import PhoneSource
+        source = PhoneSource()
     elif a.no_camera:
         class _NoSource:
             sensor_id = "none"
@@ -58,7 +61,7 @@ def cmd_serve(a) -> int:
         worker.commands.put({"cmd": "goal", "goal": {"goal_type": "explore_frontier"}})
     worker.start()
     try:
-        asyncio.run(serve(worker, hub, a.host, a.port))
+        asyncio.run(serve(worker, hub, a.host, a.port, https_port=a.https_port))
     except KeyboardInterrupt:
         pass
     finally:
@@ -120,6 +123,8 @@ def main(argv=None) -> int:
     src.add_argument("--sim", action="store_true", help="MuJoCo room with a simulated robot")
     src.add_argument("--replay", help="recorded session directory")
     src.add_argument("--no-camera", action="store_true", help="no live source: room scans from uploaded videos only")
+    src.add_argument("--phone", action="store_true", help="a phone streams camera + IMU (open https://<this-pc>:8771/sensor on it)")
+    s.add_argument("--https-port", type=int, default=8771, help="secure port for the phone sensor page (0 = off)")
     s.add_argument("--hfov-deg", type=float, default=60.0, help="camera horizontal field of view if not calibrated")
     s.add_argument("--calibration", help="camera.yaml from `pxperception calibrate`")
     s.add_argument("--height", type=float, default=0.30, help="lens height above the floor, m")

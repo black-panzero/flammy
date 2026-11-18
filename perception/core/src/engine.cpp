@@ -10,6 +10,7 @@
 #include <string>
 
 #include "../include/px/px_perception.h"
+#include "attitude.hpp"
 #include "json.hpp"
 #include "nav.hpp"
 #include "slam.hpp"
@@ -76,6 +77,10 @@ struct Engine {
     double frame_ms = 0;
     int64_t frames = 0;
     std::string out;
+    VisualAttitude attitude;
+    bool visual_attitude = true;      // gravity from vertical edges when a frame has no IMU gravity
+    std::string attitude_source = "config";
+    double attitude_conf = 0;
 
     // pending optional inputs for the next frame
     std::vector<uint8_t> mask;
@@ -148,6 +153,9 @@ static bool configure(Engine& e, const char* cfg) {
         p.loop_enabled = l->boolean("enabled", p.loop_enabled);
         p.loop_radius = l->number("radius_m", p.loop_radius);
         p.loop_min_inliers = (int)l->number("min_inliers", p.loop_min_inliers);
+    }
+    if (const Json* at = j.get("attitude")) {
+        e.visual_attitude = at->boolean("visual", e.visual_attitude);
     }
     if (const Json* fl = j.get("floor")) {
         e.slam.floor.p.cell = (int)fl->number("cell_px", e.slam.floor.p.cell);
@@ -462,6 +470,7 @@ void px_engine_destroy(px_engine* h) { delete h; }
 int px_engine_reset(px_engine* h) {
     if (!h) return -1;
     h->e.slam.reset();
+    h->e.attitude = VisualAttitude();
     h->e.nav.set_goal(GOAL_NONE, Vec2(), "");
     h->e.places.clear();
     return 0;
@@ -512,8 +521,25 @@ int px_engine_process_frame(px_engine* h, const px_frame* f) {
     auto t0 = std::chrono::steady_clock::now();
     Intrinsics K;
     K.fx = f->fx; K.fy = f->fy; K.cx = f->cx; K.cy = f->cy; K.width = f->width; K.height = f->height;
-    Vec3 grav = f->has_gravity ? Vec3(f->gravity_cam[0], f->gravity_cam[1], f->gravity_cam[2])
-                               : LevelCamera::gravity_from_pitch(e.cam_pitch);
+    Vec3 grav;
+    if (f->has_gravity) {
+        grav = Vec3(f->gravity_cam[0], f->gravity_cam[1], f->gravity_cam[2]);
+        e.attitude_source = "imu";
+        e.attitude_conf = 1.0;
+    } else if (e.visual_attitude) {
+        // No IMU: tilt and roll from the vertical vanishing point, seeded with the mount pitch.
+        ImageView iv;
+        iv.data = f->luma; iv.width = f->width; iv.height = f->height;
+        iv.stride = f->luma_stride > 0 ? f->luma_stride : f->width;
+        AttitudeResult ar = e.attitude.update(iv, K, LevelCamera::gravity_from_pitch(e.cam_pitch));
+        grav = ar.gravity;
+        e.attitude_conf = ar.confidence;
+        e.attitude_source = ar.updated ? "visual_vertical_edges" : "visual_hold";
+    } else {
+        grav = LevelCamera::gravity_from_pitch(e.cam_pitch);
+        e.attitude_source = "config_pitch";
+        e.attitude_conf = 0;
+    }
     FrameInput in;
     in.t_ns = f->timestamp_ns;
     in.luma.data = f->luma;
@@ -607,6 +633,13 @@ const char* px_engine_get_json(px_engine* h, const char* what) {
         w.key("timestamp_ns").integer(s.last_t_ns);
         w.key("tracking_state").str(track_name(s.state));
         w.key("odometry").str(s.odom_used);
+        w.key("attitude").str(e.attitude_source);
+        w.key("attitude_confidence").num(e.attitude_conf, 3);
+        {
+            Vec3 g = s.last_cam.R_L_c.row(2) * -1.0;  // gravity in the camera frame
+            w.key("camera_pitch_deg").num(std::asin(std::max(-1.0, std::min(1.0, g.z))) * 180 / kPi, 4);
+            w.key("camera_roll_deg").num(std::atan2(-g.x, g.y) * 180 / kPi, 4);
+        }
         w.key("features").integer(s.last_features);
         w.key("inliers").integer(s.last_inliers);
         w.key("keyframes").integer((long long)s.kfs.size());

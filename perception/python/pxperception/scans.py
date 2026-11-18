@@ -72,7 +72,7 @@ class ScanManager:
         self.publish({"type": "scan_progress", "id": sid, "stage": "recording", "fraction": 0.0})
         return sid
 
-    def live_frame(self, bgr, hfov: Optional[float]) -> None:
+    def live_frame(self, bgr, hfov: Optional[float], gravity=None) -> None:
         """Called by the engine worker for every camera frame while a live scan records."""
         lv = self.live
         if not lv or bgr is None:
@@ -81,7 +81,10 @@ class ScanManager:
             h, w = bgr.shape[:2]
             lv["writer"] = cv2.VideoWriter(str(self.root / lv["id"] / "input.mp4"), cv2.VideoWriter_fourcc(*"mp4v"), 15, (w, h))
             lv["hfov"] = hfov
+            lv["imu"] = open(self.root / lv["id"] / "imu.jsonl", "w")
         lv["writer"].write(bgr)
+        # IMU per video frame (gravity in the camera optical frame): the scan's "up" comes from it
+        lv["imu"].write(json.dumps({"i": lv["frames"], "gravity": list(gravity) if gravity is not None else None}) + "\n")
         lv["frames"] += 1
         if lv["frames"] % 15 == 0:
             self.publish({"type": "scan_progress", "id": lv["id"], "stage": "recording", "fraction": 0.0,
@@ -94,6 +97,7 @@ class ScanManager:
             return None
         if lv["writer"] is not None:
             lv["writer"].release()
+            lv["imu"].close()
         params = dict(lv["params"])
         if lv["hfov"] and not params.get("hfov_deg"):
             params["hfov_deg"] = lv["hfov"]

@@ -97,6 +97,7 @@ label.f { display: grid; gap: 4px; color: var(--text-2); font-size: 12px; }
     <span class="chip" id="track"><i></i><span>connecting</span></span>
     <span class="chip" id="nav"><i></i><span>idle</span></span>
     <div class="stats num">
+      <span>attitude <b id="s-att">–</b></span>
       <span>odom <b id="s-odom">–</b></span>
       <span>feat <b id="s-feat">–</b></span>
       <span>inl <b id="s-inl">–</b></span>
@@ -230,6 +231,8 @@ function handle(m) {
       setChip("track", t === "tracking" ? "ok" : (t === "lost" ? "bad" : "warn"), t);
       const n = m.nav_status;
       setChip("nav", n === "driving" || n === "reached" || n === "explored" ? "ok" : (n === "unsafe" || n === "blocked" ? "bad" : (n === "idle" ? "" : "warn")), n);
+      const attName = { imu: "imu", visual_vertical_edges: "vision", visual_hold: "vision (hold)", config_pitch: "fixed" }[m.attitude] || m.attitude;
+      $("s-att").textContent = `${attName} ${(m.camera_pitch_deg ?? 0).toFixed(0)}°/${(m.camera_roll_deg ?? 0).toFixed(0)}°`;
       $("s-odom").textContent = m.odometry; $("s-feat").textContent = m.features; $("s-inl").textContent = m.inliers;
       $("s-kf").textContent = m.keyframes; $("s-loops").textContent = m.loop_closures;
       $("s-fps").textContent = (m.fps ?? 0).toFixed(1); $("s-ms").textContent = (m.frame_ms_avg ?? 0).toFixed(1);

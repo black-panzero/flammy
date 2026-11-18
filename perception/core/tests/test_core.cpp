@@ -351,7 +351,57 @@ static void test_engine_synthetic() {
     std::filesystem::remove_all(dir);
 }
 
+static void test_visual_attitude() {
+    // A camera with no IMU, tilted 0.40 rad down and rolled 0.06 rad, in a room with vertically
+    // striped walls; the config pitch is wrong (0.25). The vertical vanishing point must find the truth.
+    Intrinsics K{260, 260, 160, 120, 320, 240};
+    double pitch = 0.40, roll = 0.06;
+    Vec3 g0 = LevelCamera::gravity_from_pitch(pitch);
+    // apply roll about the optical axis
+    Vec3 g(g0.x * std::cos(roll) - g0.y * std::sin(roll), g0.x * std::sin(roll) + g0.y * std::cos(roll), g0.z);
+    LevelCamera cam;
+    cam.set(K, g, 0.5);
+    std::vector<uint8_t> img(320 * 240);
+    // 3x3 supersampled (a real lens blurs; hard aliased edges bias near-vertical lines to vertical)
+    for (int v = 0; v < 240; v++)
+        for (int u = 0; u < 320; u++) {
+            double acc = 0;
+            for (int sy = 0; sy < 3; sy++)
+                for (int sx = 0; sx < 3; sx++) {
+                    double uu = u + (sx + 0.5) / 3, vv = v + (sy + 0.5) / 3;
+                    Vec3 r = cam.ray_level(uu, vv);
+                    double val = 0.5;
+                    if (r.x > 1e-6) {
+                        double t = 2.5 / r.x;                     // wall at x = 2.5 m
+                        double z = 0.5 + r.z * t, y = r.y * t + 10;
+                        if (z >= 0) val = (std::fmod(y * 4.0, 1.0) < 0.5) ? 0.8 : 0.25;  // vertical stripes
+                        else val = 0.45;
+                    }
+                    acc += val;
+                }
+            img[(size_t)v * 320 + u] = (uint8_t)(255 * acc / 9);
+        }
+    px_engine* e = px_engine_create("{\"camera\":{\"height_m\":0.5,\"pitch_down_rad\":0.25}}");
+    Json st;
+    for (int k = 0; k < 15; k++) {
+        px_frame f;
+        std::memset(&f, 0, sizeof f);
+        f.timestamp_ns = 1000000000LL + k * 66000000LL;
+        f.width = 320; f.height = 240; f.luma = img.data(); f.luma_stride = 320;
+        f.fx = K.fx; f.fy = K.fy; f.cx = K.cx; f.cy = K.cy;
+        px_engine_process_frame(e, &f);
+    }
+    Json::parse(px_engine_get_json(e, "status"), st);
+    double ep = st.number("camera_pitch_deg", 0), er = st.number("camera_roll_deg", 0);
+    CHECK(st.string("attitude", "") != "config_pitch", "visual attitude used without an IMU");
+    // measured accuracy of the no-IMU fallback at 320x240: ~2 deg (an IMU gives ~0.4 deg)
+    CHECK(std::fabs(ep - pitch * 180 / kPi) < 2.5 && std::fabs(er - roll * 180 / kPi) < 1.5 && std::fabs(ep - 14.3) > 5.0,
+          "pitch/roll from vertical edges: %.2f/%.2f deg (truth %.2f/%.2f)", ep, er, pitch * 180 / kPi, roll * 180 / kPi);
+    px_engine_destroy(e);
+}
+
 int main() {
+    test_visual_attitude();
     test_se2();
     test_ground_projection();
     test_ransac();

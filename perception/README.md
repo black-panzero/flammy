@@ -35,7 +35,8 @@ perception/
 ## Quick start (this PC)
 
 ```bash
-./perception/px serve --camera 0 --height 0.30 --pitch-deg 30   # PC camera; open http://localhost:8770
+./perception/px serve --phone                                     # a phone streams camera + IMU (https://<pc>:8771/sensor)
+./perception/px serve --camera 0 --height 0.30 --pitch-deg 30   # PC camera, no IMU; open http://localhost:8770
 ./perception/px serve --sim --drive --goal explore                # MuJoCo room, robot explores by itself
 ./perception/px serve --no-camera                                 # room scans from uploaded videos only
 ./perception/px scan room.mp4 --camera-height 1.2                 # 3D reconstruction from a video, no UI
@@ -68,5 +69,7 @@ in `perception/data/models` (gitignored).
 | MuJoCo room tour (10 m, camera + IMU) | 87 % tracking, 7 loop closures, ATE 11 cm, end drift 2.7 cm, 87 % free-floor coverage, 0 collisions |
 | Room scan, synthetic 360° (5 × 4 m room) | 147/158 keyframes, trajectory error 5 mm median, circle radius 0.346 m (truth 0.35), walls within ~4–5 cm (median) for A, B and C |
 | PC webcam smoke test | 16.7 fps live, 6 ms/frame engine time |
+| Camera wobbling ±6° pitch, ±5° roll (sim) | IMU: tilt error 0.4°, 82 % tracking, ATE 12 cm · no IMU (vertical edges): tilt error ~2–4°, tracking poor |
+| Phone sensor head (simulated phone over WSS) | 11.8 fps, attitude from the phone IMU, room scan "up" from IMU gravity |
 
 The open problems are in [docs/PLAN.md](docs/PLAN.md#known-limitations).

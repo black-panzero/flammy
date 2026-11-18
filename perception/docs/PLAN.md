@@ -17,6 +17,8 @@ agreed on 2026-11-18 is this PC's camera, then Android, then iPhone.
 | MuJoCo room: rendered camera, noisy IMU, truth kept separate, kinematic robot with TTL | `sim.py` | tour experiment: 87 % tracking, ATE 11 cm, 0 collisions |
 | Experiments: manifest runner, leakage guard, ATE/RPE/map metrics, report | `experiment.py`, `evaluate.py` | `experiments/manifests/*.yaml` |
 | Android adapter (JNI + Kotlin) / iOS adapter (Swift) | `adapters/` | JNI compile-checked here; Kotlin and Swift not compiled |
+| IMU integration for hosts without an MPU: phone sensor head (any phone browser streams camera + gravity + gyro over WSS) | `phone.py`, `viewer/sensor.html` | simulated phone: 11.8 fps, attitude from IMU; scans record `imu.jsonl` and take "up" from it |
+| Visual attitude fallback (tilt and roll from vertical edges) | `core/src/attitude.cpp` | ~2° vs 0.4° with an IMU (unit test + wobble sim) |
 
 ## Next, in test order
 
@@ -25,6 +27,11 @@ agreed on 2026-11-18 is this PC's camera, then Android, then iPhone.
    (low parallax, blank walls, motion blur).
 2. Ground-mode test on a box at a known height. Tune floor detector thresholds on real floors.
 3. Chessboard calibration of the webcam, and a comparison of calibrated against assumed field of view.
+
+**P1b, IMU.** Test the phone sensor head with a real Android phone (gravity sign, orientation
+angle, gyro axes; the PC app's dashed horizon must sit on the real one). Then use the gyro inside
+the room-scan tracker as well (rotation prior for registration), not only gravity for "up".
+Optional: an ESP32 + MPU-6050 USB sensor fixed to the PC camera (same data path).
 
 **P2, Android.**
 1. Add a minimal Android app module (CameraX preview, `PerceptionEngine`, a WebSocket to the
@@ -64,5 +71,7 @@ map-to-MuJoCo scene export.
 - The room scan needs the camera to move on a circle (held out in front). Spinning about the
   lens gives no parallax and fails with a clear message. Uploaded videos need the field of view;
   the default is 66°.
+- Without an IMU, a carried, wobbling camera breaks the floor-plane odometry. Tilt from vertical
+  edges is about 2° accurate, and the floor maths needs about 1°. Use an IMU (phone sensor head).
 - The room scan currently runs on the host (Linux), not on the phone. See S3.
 - Measured only in simulation and on synthetic data so far. No physical accuracy claims yet.

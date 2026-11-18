@@ -14,6 +14,19 @@ Based on `PerceptX_End_to_End_RnD_Build_Plan.md`, `PerceptX_World_Model_Contract
 The core has no ARKit, ARCore, OpenCV or OS dependency. Platform VIO is only an optional extra pose
 source (`px_engine_ingest_external_pose`). Without it, the engine tracks from camera + IMU on any phone.
 
+## Orientation sources (in order of preference)
+
+| Source | Gives | When |
+|---|---|---|
+| Phone / MPU IMU: gravity + gyro per frame | tilt and roll (about 0.4°), yaw rate | native apps; `px serve --phone` (any phone browser streams camera + IMU) |
+| Platform VIO (ARKit / ARCore), optional | full 6-DoF pose | `odometry.source: auto/external` |
+| Vertical edges in the image (`attitude.cpp`) | tilt and roll (about 2°), needs vertical structure | cameras without an IMU (PC / USB / Pi) |
+| Configured mount pitch | fixed tilt | last resort |
+
+Yaw always comes from visual odometry, fused with the gyro when there is one. The room scan
+solves rotation visually and takes "up" from recorded IMU gravity (`imu.jsonl` next to a live
+scan), else from the circle the camera moved on.
+
 ## Pipeline (one engine = one robot's perception host)
 
 ```
