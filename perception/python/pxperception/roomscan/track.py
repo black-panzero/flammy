@@ -102,6 +102,9 @@ class RoomScanTracker:
         self.kfs: List[Keyframe] = []
         self.points: Dict[int, np.ndarray] = {}
         self.frame_i = 0
+        self.fail_reasons: Dict[str, int] = {}
+        self.bridges = 0
+        self.rotation_bridges = 0
 
     # ---- front end ------------------------------------------------------------------------
     def _detect(self, gray: np.ndarray) -> None:
@@ -212,10 +215,14 @@ class RoomScanTracker:
         self.init_parallax = best["median_parallax"]
         return j
 
+    def _fail(self, why: str) -> bool:
+        self.fail_reasons[why] = self.fail_reasons.get(why, 0) + 1
+        return False
+
     def _register(self, kf: Keyframe) -> bool:
         ids = [t for t in kf.obs if t in self.points]
         if len(ids) < 25:
-            return False
+            return self._fail("too_few_3d_points")
         X = np.array([self.points[t] for t in ids], np.float64)
         uv = np.array([kf.obs[t] for t in ids], np.float64)
         prev = next((k for k in reversed(self.kfs) if k.registered and k is not kf), None)
@@ -224,24 +231,95 @@ class RoomScanTracker:
                                                  useExtrinsicGuess=prev is not None, reprojectionError=3.0,
                                                  iterationsCount=200, confidence=0.999)
         if not ok or inl is None or len(inl) < 20:
-            return False
+            return self._fail("pnp_few_inliers")
         rvec, tvec = cv2.solvePnPRefineLM(X[inl.ravel()], uv[inl.ravel()], self.K, None, rvec, tvec)
         if not (np.isfinite(rvec).all() and np.isfinite(tvec).all()):
-            return False
+            return self._fail("pnp_nonfinite")
         R = cv2.Rodrigues(rvec)[0]
         t = tvec.ravel()
         # Cheirality: the inlier points must be in front of the camera (PnP can return a flipped pose).
-        z = (X[inl.ravel()] @ R.T + t)[:, 2]
-        if np.mean(z > 0) < 0.9:
-            return False
-        # Motion sanity: no jump far beyond the typical step (scale-free: relative to recent steps).
+        z_all = (X @ R.T + t)[:, 2]
+        z = z_all[inl.ravel()]
+        if np.mean(z > 0) < 0.5:
+            return self._fail("points_behind")
+        if np.mean(z > 0) < 1.0:
+            # A few map points sit behind this camera yet reproject (bad triangulations): delete
+            # them and refine the pose on the rest.
+            for j in inl.ravel()[z <= 0]:
+                self.points.pop(ids[j], None)
+            front = inl.ravel()[z > 0]
+            if len(front) < 20:
+                return self._fail("pnp_few_inliers")
+            rvec, tvec = cv2.solvePnPRefineLM(X[front], uv[front], self.K, None, rvec, tvec)
+            R, t = cv2.Rodrigues(rvec)[0], tvec.ravel()
+            z = (X[front] @ R.T + t)[:, 2]
+        # Motion sanity, scale-aware: between two keyframes a hand-held camera cannot move more than
+        # half the distance to what it is looking at.
         if prev is not None:
-            regs = [k for k in self.kfs if k.registered]
-            steps = [np.linalg.norm(regs[i + 1].center() - regs[i].center()) for i in range(max(0, len(regs) - 6), len(regs) - 1)]
             step = np.linalg.norm(-R.T @ t - prev.center())
-            if steps and step > 8 * max(np.median(steps), 1e-6) + 1e-9:
-                return False
+            if step > 0.5 * float(np.median(z[z > 0])) + 1e-9:
+                return self._fail("jump")
         kf.R, kf.t = R, t
+        return True
+
+    def _bridge(self, kf: Keyframe) -> bool:
+        """Recovery when a keyframe cannot be placed from map points: relative pose to the last
+        placed keyframe from the essential matrix of their shared tracks, scaled with the tracks
+        both see that already have 3D points (else with the previous step length)."""
+        prev = next((k for k in reversed(self.kfs[: self.kfs.index(kf)]) if k.registered), None)
+        if prev is None:
+            return False
+        ids, a, b = self._common(prev, kf)
+        if len(ids) < 40:
+            return self._fail("bridge_few_tracks")
+        E, inl = cv2.findEssentialMat(a, b, self.K, cv2.RANSAC, 0.999, 1.0)
+        if E is None or E.shape != (3, 3):
+            return self._fail("bridge_no_E")
+        n, Rr, tr, mask = cv2.recoverPose(E, a, b, self.K, mask=inl)
+        if n < 30:
+            return self._fail("bridge_few_inliers")
+        tr = tr.ravel()
+        P0 = self.K @ np.hstack([np.eye(3), np.zeros((3, 1))])
+        P1 = self.K @ np.hstack([Rr, tr.reshape(3, 1)])
+        sel = mask.ravel() > 0
+        Xu = cv2.triangulatePoints(P0, P1, a[sel].T, b[sel].T)
+        Xu = (Xu[:3] / Xu[3]).T
+        c1 = -Rr.T @ tr
+        r0 = Xu / np.linalg.norm(Xu, axis=1, keepdims=True)
+        r1 = (Xu - c1) / np.linalg.norm(Xu - c1, axis=1, keepdims=True)
+        parallax = float(np.degrees(np.median(np.arccos(np.clip((r0 * r1).sum(1), -1, 1)))))
+        # Is this step mostly rotation? (rotation-only homography explains the motion about as well,
+        # or the parallax is tiny). Then translation is not observable: keep the position.
+        H, hin = cv2.findHomography(a, b, cv2.RANSAC, 1.5)
+        h_ratio = float(hin.sum()) / max(1.0, float(sel.sum())) if hin is not None else 0.0
+        known = [(i, self.points[t]) for i, t in enumerate(np.array(ids)[sel]) if t in self.points]
+        scale = None
+        if parallax >= 1.0 and h_ratio < 0.9 and len(known) >= 8:
+            ratios = []
+            for i, Xw in known:
+                zk = (prev.R @ Xw + prev.t)[2]
+                if zk > 0 and Xu[i, 2] > 1e-6:
+                    ratios.append(zk / Xu[i, 2])
+            if len(ratios) >= 8:
+                scale = float(np.median(ratios))
+        if scale is None:
+            # rotation only: R from the homography (K^-1 H K projected onto SO(3)), same centre
+            if H is not None:
+                M = np.linalg.inv(self.K) @ H @ self.K
+                U, _, Vt = np.linalg.svd(M)
+                Rh = U @ Vt
+                if np.linalg.det(Rh) < 0:
+                    Rh = -Rh
+                Rr = Rh
+            kf.R = Rr @ prev.R
+            kf.t = -kf.R @ prev.center()
+            self.bridges += 1
+            self.rotation_bridges += 1
+            return True
+        # pose of kf: x_kf = Rr (x_prev) + s*tr, with x_prev = R_prev X + t_prev
+        kf.R = Rr @ prev.R
+        kf.t = Rr @ prev.t + scale * tr
+        self.bridges += 1
         return True
 
     def _triangulate_new(self, kf: Keyframe) -> None:
@@ -390,7 +468,7 @@ class RoomScanTracker:
             kf = self.kfs[i]
             if kf.registered:
                 continue
-            if self._register(kf):
+            if self._register(kf) or self._bridge(kf):
                 self._triangulate_new(kf)
             else:
                 failed += 1
@@ -403,7 +481,7 @@ class RoomScanTracker:
         reg = [k for k in self.kfs if k.registered]
         stats.update({"init_pair": list(self.init_pair), "init_median_parallax_deg": round(self.init_parallax, 2),
                       "registered_keyframes": len(reg), "unregistered_keyframes": failed, "points": len(self.points),
-                      "loop_tracks_merged": merged, "reprojection_rms_px": round(rms, 3)})
+                      "loop_tracks_merged": merged, "registration_failures": dict(self.fail_reasons), "bridged_keyframes": self.bridges, "rotation_only_bridges": self.rotation_bridges, "reprojection_rms_px": round(rms, 3)})
         colors = {}
         for tid, X in self.points.items():
             for kf in reg:

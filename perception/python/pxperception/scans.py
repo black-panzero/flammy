@@ -135,7 +135,7 @@ class ScanManager:
             try:
                 summary = run_scan(video_frames(video, max_fps=float(params.get("max_fps", 30))), self.root / sid,
                                    camera_height=float(params.get("camera_height", 1.2)),
-                                   hfov_deg=float(params.get("hfov_deg") or 66.0),
+                                   hfov_deg=float(params["hfov_deg"]) if params.get("hfov_deg") else None,
                                    use_depth_model=bool(params.get("depth_model", True)), progress=progress)
                 status = "failed" if summary.get("error") else "done"
                 self._write_job(sid, status=status, error=summary.get("error"), finished=time.time())

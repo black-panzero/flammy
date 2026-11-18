@@ -16,7 +16,7 @@ import numpy as np
 
 
 class TSDF:
-    def __init__(self, lo: np.ndarray, hi: np.ndarray, voxel: float = 0.04, max_voxels: int = 6_000_000):
+    def __init__(self, lo: np.ndarray, hi: np.ndarray, voxel: float = 0.04, max_voxels: int = 2_500_000):
         size = hi - lo
         vox = max(voxel, float((np.prod(size) / max_voxels) ** (1 / 3)))
         self.voxel = vox
@@ -28,28 +28,31 @@ class TSDF:
         self.color = np.zeros((n, 3), np.float32)
         self.trunc = max(0.08, 3 * vox)
         ix, iy, iz = np.meshgrid(*[np.arange(d) for d in self.dims], indexing="ij")
-        self.centers = (np.stack([ix.ravel(), iy.ravel(), iz.ravel()], 1) + 0.5) * vox + lo
+        self.centers = ((np.stack([ix.ravel(), iy.ravel(), iz.ravel()], 1) + 0.5) * vox + lo).astype(np.float32)
+        del ix, iy, iz
         self.rejected = 0
         self.fused = 0
 
     def integrate(self, depth: np.ndarray, K: np.ndarray, R: np.ndarray, t: np.ndarray, bgr: np.ndarray,
-                  confidence: float) -> None:
+                  confidence: float, chunk: int = 500_000) -> None:
+        """Chunked so memory stays bounded (a few hundred MB at most)."""
+        for s0 in range(0, len(self.centers), chunk):
+            self._integrate(depth, K, R, t, bgr, confidence, s0, min(len(self.centers), s0 + chunk))
+
+    def _integrate(self, depth, K, R, t, bgr, confidence, s0, s1) -> None:
         h, w = depth.shape
-        Xc = self.centers @ R.T + t
+        Xc = self.centers[s0:s1] @ R.T.astype(np.float32) + t.astype(np.float32)
         z = Xc[:, 2]
-        front = z > 0.1
-        u = np.full(len(z), -1, np.int64)
-        v = np.full(len(z), -1, np.int64)
-        u[front] = np.round(Xc[front, 0] / z[front] * K[0, 0] + K[0, 2]).astype(np.int64)
-        v[front] = np.round(Xc[front, 1] / z[front] * K[1, 1] + K[1, 2]).astype(np.int64)
-        vis = front & (u >= 0) & (u < w) & (v >= 0) & (v < h)
-        idx = np.where(vis)[0]
-        d = depth[v[idx], u[idx]]
-        ok = d > 0
-        idx, d = idx[ok], d[ok]
-        sdf = d - z[idx]
-        keep = sdf > -self.trunc
-        idx, sdf, d = idx[keep], sdf[keep], d[keep]
+        front = np.where(z > 0.1)[0]
+        u = np.round(Xc[front, 0] / z[front] * K[0, 0] + K[0, 2]).astype(np.int64)
+        v = np.round(Xc[front, 1] / z[front] * K[1, 1] + K[1, 2]).astype(np.int64)
+        vis = (u >= 0) & (u < w) & (v >= 0) & (v < h)
+        loc, u, v = front[vis], u[vis], v[vis]
+        d = depth[v, u]
+        sdf = d - z[loc]
+        keep = (d > 0) & (sdf > -self.trunc)
+        loc, u, v, d, sdf = loc[keep], u[keep], v[keep], d[keep], sdf[keep]
+        idx = loc + s0                                   # global voxel indices
         val = np.minimum(1.0, sdf / self.trunc)
         # Temporal consistency: compare with the surface already fused at these voxels.
         wq = confidence * np.ones_like(val) / np.maximum(d, 0.3)
@@ -61,7 +64,7 @@ class TSDF:
         self.fused += len(idx)
         W = self.weight[idx]
         self.tsdf[idx] = (self.tsdf[idx] * W + val * wq) / (W + wq)
-        col = bgr[v[idx], u[idx]][:, ::-1].astype(np.float32)
+        col = bgr[v, u][:, ::-1].astype(np.float32)
         self.color[idx] = (self.color[idx] * W[:, None] + col * wq[:, None]) / (W + wq)[:, None]
         self.weight[idx] = np.minimum(W + wq, 50.0)
 

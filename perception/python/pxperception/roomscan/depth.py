@@ -64,7 +64,7 @@ def fit_metric(disp: np.ndarray, uv: np.ndarray, z: np.ndarray) -> Optional[Dict
     return {"a": float(a), "b": float(b), "rel_err": float(np.median(rel)), "n": int(len(z))}
 
 
-def metric_depth(disp: np.ndarray, fit: Dict[str, float], max_depth: float = 10.0) -> np.ndarray:
+def metric_depth(disp: np.ndarray, fit: Dict[str, float], max_depth: float = 12.0) -> np.ndarray:
     inv = fit["a"] * disp + fit["b"]
     z = np.where(inv > 1.0 / max_depth, 1.0 / np.maximum(inv, 1e-6), 0.0).astype(np.float32)
     # flying pixels at depth edges: drop where neighbours disagree strongly

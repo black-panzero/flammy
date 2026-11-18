@@ -499,27 +499,44 @@ async function openScan(id) {
   $("sc-empty").style.display = "none";
   for (const k of ["A", "B", "C"]) { const p = await loadPoints(id, k); if (p) { layers[k] = p; scene.add(p); } }
   if (s.trajectory) { layers.cams = camPath(s.trajectory); scene.add(layers.cams); }
-  if (!visible.A && !visible.B && !visible.C) visible.C = true;
+  // Open on what this scan actually has: C (fused surface), else B, else A. Never an empty layer.
+  const count = (k) => (layers[k] ? layers[k].geometry.getAttribute("position").count : 0);
+  for (const k of ["A", "B", "C"]) {
+    const b = document.querySelector(`#layers button[data-l="${k}"]`);
+    b.disabled = count(k) === 0;
+    b.title = (b.title || "").replace(/ \(empty.*$/, "") + (count(k) === 0 ? " (empty for this scan)" : "");
+  }
+  const first = ["C", "B", "A"].find((k) => count(k) > 0);
+  visible.A = visible.B = visible.C = false;
+  if (first) visible[first] = true;
   applyVisibility();
   $("plan-img").src = `/scans/${id}/floorplan.png?${Date.now()}`;
-  // frame the room
-  const box = new THREE.Box3();
-  for (const k of ["A", "C"]) if (layers[k]) box.expandByObject(layers[k]);
-  if (!box.isEmpty()) {
-    const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
-    controls.target.copy(c);
-    camera.position.copy(c).add(new THREE.Vector3(0.35, -0.6, 0.75).multiplyScalar(size));
+  // Frame the room on the bulk of the points (5th-95th percentile), never on stray points.
+  const src = ["A", "C", "B"].map((k) => layers[k]).find((l) => l && l.geometry.getAttribute("position").count > 0);
+  if (src) {
+    const pos = src.geometry.getAttribute("position");
+    const n = pos.count, step = Math.max(1, Math.floor(n / 4000)), xs = [], ys = [], zs = [];
+    for (let i = 0; i < n; i += step) { xs.push(pos.getX(i)); ys.push(pos.getY(i)); zs.push(pos.getZ(i)); }
+    const pct = (a, q) => { const b = a.slice().sort((p, q2) => p - q2); return b[Math.min(b.length - 1, Math.floor(q * b.length))]; };
+    if (xs.length) {
+      const lo = new THREE.Vector3(pct(xs, .05), pct(ys, .05), pct(zs, .05)), hi = new THREE.Vector3(pct(xs, .95), pct(ys, .95), pct(zs, .95));
+      const c = lo.clone().add(hi).multiplyScalar(0.5), size = Math.max(1.5, hi.clone().sub(lo).length());
+      controls.target.copy(c);
+      camera.position.copy(c).add(new THREE.Vector3(0.35, -0.6, 0.75).multiplyScalar(size));
+      camera.far = Math.max(50, size * 20); camera.updateProjectionMatrix();
+    }
   }
   const fr = s.frame || {}, A = s.A_multiview || {}, B = s.B_monocular_depth || {}, C = s.C_temporal_fusion || {}, T = s.tracking || {};
   $("sc-stats").style.display = "block";
   $("sc-stats").innerHTML = `<h2>${id}</h2><table>
     <tr><td>Keyframes registered</td><td>${T.registered_keyframes ?? "–"} / ${T.keyframes ?? "–"}</td></tr>
     <tr><td>Reprojection RMS</td><td>${fmt(T.reprojection_rms_px)} px</td></tr>
-    <tr><td>Scale</td><td>${fr.scale === "metric_from_camera_height" ? "metric" : "relative"}</td></tr>
+    <tr><td>Mode</td><td>${s.mode === "rotation_first" ? "turn on the spot" : "multi-view"}</td></tr>
+    <tr><td>Scale</td><td>${(fr.scale || "").startsWith("metric") ? "metric" : "relative"}</td></tr>
     <tr><td>Camera circle radius</td><td>${fmt(fr.circle_radius_m)} m</td></tr>
     <tr><td>A · multi-view points</td><td>${A.points ?? "–"}</td></tr>
     <tr><td>B · depth points</td><td>${B.points ?? (B.error ? "off" : "–")}</td></tr>
-    <tr><td>B · scale fit error</td><td>${B.scale_fit_median_rel_err != null ? (B.scale_fit_median_rel_err * 100).toFixed(1) + " %" : "–"}</td></tr>
+    <tr><td>B · scale fit error</td><td>${(B.scale_fit_median_rel_err ?? B.floor_fit_median_rel_err) != null ? ((B.scale_fit_median_rel_err ?? B.floor_fit_median_rel_err) * 100).toFixed(1) + " %" : "–"}</td></tr>
     <tr><td>C · surface points</td><td>${C.surface_points ?? "–"}</td></tr>
     <tr><td>C · rejected observations</td><td>${C.inconsistent_down_weighted ?? "–"}</td></tr>
     <tr><td>Time</td><td>${fmt((s.timing_s || {}).total, 0)} s</td></tr></table>`;
@@ -535,8 +552,9 @@ async function refresh(select) {
     const d = document.createElement("div");
     d.className = "item" + (sc.id === current ? " on" : "");
     d.dataset.id = sc.id;
-    const A = (sc.summary || {}).A_multiview;
-    d.innerHTML = `<span>${sc.id}</span><small>${sc.status}${A ? ` · ${A.points} points` : ""}${sc.error ? " · " + sc.error : ""}</small>`;
+    const sm = sc.summary || {}, A = sm.A_multiview, C = sm.C_temporal_fusion;
+    const what = C && C.surface_points ? `${C.surface_points} surface points` : (A && A.points ? `${A.points} points` : "");
+    d.innerHTML = `<span>${sc.id}</span><small>${sc.status}${what ? " · " + what : ""}${sc.error ? " · " + sc.error : ""}</small>`;
     d.onclick = () => openScan(sc.id);
     list.appendChild(d);
   }

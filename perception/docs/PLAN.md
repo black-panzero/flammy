@@ -58,6 +58,27 @@ here), and the 20-route benchmark.
 scans, importing a room scan's floor plan into the robot's world (same frame via relocalisation),
 map-to-MuJoCo scene export.
 
+## Real iPhone video (2026-11-18): what it took
+
+The first real scan (iPhone, 1080p HEVC .mov, 15 s, 0.5x ultra-wide, dim bedroom, turning while
+stepping) registered 39/128 keyframes and showed nothing. Fixes, in order of impact:
+
+1. The lens. The clip was ultra-wide (~93°); the default was 66° and the search stopped at 72°.
+   A full turn now calibrates the field of view itself: the value that closes the loop
+   (essential-matrix rotations over 6-frame spans; 3.2° residual). Candidate search reaches 104°.
+2. Registration threw away good poses (a fragile "jump" rule; bad points behind the camera
+   vetoed whole poses). Now a scale-aware jump check, bad points are deleted, and a recovery step
+   re-anchors a keyframe on the previous one (rotation-only when there is no parallax).
+3. Outliers thousands of metres away blacked out the 3D view and put fusion C's volume in the
+   wrong place. Now filtered (distance, parallax), C's volume is built around the cameras, and
+   the viewer frames the bulk of the points and opens on a non-empty layer.
+4. A rotation-first mode for true turn-on-the-spot captures: rotations from image motion, depth
+   from the model, metric scale from the floor in every keyframe. Chosen automatically when 6-DoF
+   tracking needs recovery for more than 20 % of keyframes.
+
+Result on that clip: field of view 93.5° found automatically, 126/128 keyframes, A 3.4k, B 502k,
+C 32.6k surface points, 4 min on this PC, 1.1 GB peak.
+
 ## Known limitations
 
 - Ground SLAM assumes a mostly flat floor with some texture. Floor appearance that changes
@@ -73,5 +94,9 @@ map-to-MuJoCo scene export.
   the default is 66°.
 - Without an IMU, a carried, wobbling camera breaks the floor-plane odometry. Tilt from vertical
   edges is about 2° accurate, and the floor maths needs about 1°. Use an IMU (phone sensor head).
+- Uncorrected lens distortion (ultra-wide) leaves ~1.3 px reprojection error; a per-phone
+  calibration (chessboard video) would remove it.
+- Metric scale of a room scan depends on the camera height entered and on finding the floor;
+  enter the real height of the phone while scanning.
 - The room scan currently runs on the host (Linux), not on the phone. See S3.
 - Measured only in simulation and on synthetic data so far. No physical accuracy claims yet.

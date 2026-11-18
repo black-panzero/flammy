@@ -164,7 +164,7 @@ def main(argv=None) -> int:
     r = sub.add_parser("scan", help="3D room reconstruction from a 360-degree video (A, B, C)")
     r.add_argument("video")
     r.add_argument("--camera-height", type=float, default=1.2, help="camera height above the floor while scanning, m")
-    r.add_argument("--hfov-deg", type=float, default=66.0, help="field of view across the long side of the video")
+    r.add_argument("--hfov-deg", type=float, default=None, help="field of view across the long side (default: estimated)")
     r.add_argument("--max-fps", type=float, default=30.0, help="frames per second used (tracking needs small steps)")
     r.add_argument("--no-depth", action="store_true", help="skip B and C (no depth model)")
     r.add_argument("--out")

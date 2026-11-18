@@ -36,7 +36,9 @@ The laptop camera works for this.
 4. Press **Stop and build 3D**. Processing takes a few minutes on this PC. Then switch between
    **A**, **B** and **C**, show the **Floor plan**, and orbit with the mouse.
 
-You can also record the video on a phone, Android or iPhone, and use **Upload video**. Open
+You can also record the video on a phone, Android or iPhone, and use **Upload video**
+(.mov, .mp4, HEVC or H.264). Leave the field of view empty: a full turn calibrates it, which also
+handles the 0.5x ultra-wide lens. Enter the real height of the phone above the floor. Open
 `http://<this-pc>:8770` on the phone itself to upload straight from its gallery.
 
 ## 2. Robot SLAM (ground-plane camera odometry)
