@@ -24,11 +24,16 @@ Studio runs straight from this git checkout: the build script gives it its own P
 ### Linux (Ubuntu / Debian)
 
 ```bash
-sudo apt install git python3 python3-venv          # once (python3-venv is easy to miss)
+sudo apt install git                               # only if git is missing
 git clone https://github.com/black-panzero/flammy.git ~/perceptx
 cd ~/perceptx
 bash packaging/linux/build.sh
 ```
+
+The build script installs missing system packages itself (`python3`, `python3.X-venv`) through `apt`, so it may
+ask for your password. Then it checks the app's packages for version clashes (`pip check`) and repairs them. The app's
+Python ignores ROS 2 (`source /opt/ros/.../setup.bash` in `~/.bashrc`), conda and `pip --user` packages,
+so they can't shadow or clash with its own.
 
 Open **Perceptx Studio** from the app menu, or run `perceptx-studio` (it lives in `~/.local/bin`). Right-click
 the menu entry for **Stop Studio server**, **Update from git** and **Start in simulation**. For USB uploads and
@@ -48,11 +53,14 @@ bash packaging/linux/build.sh --remove              # remove the menu entry and 
 Run these in PowerShell:
 
 ```powershell
-winget install Git.Git Python.Python.3.12            # once, then open a new terminal
+winget install Git.Git                               # only if git is missing, then open a new terminal
 git clone https://github.com/black-panzero/flammy.git $HOME\perceptx
 cd $HOME\perceptx
 packaging\windows\build.cmd
 ```
+
+The build script installs Python 3.12 (and Git, if missing) through winget when they are not on the machine. Then it
+checks the app's packages for version clashes and repairs them.
 
 Open **Perceptx Studio** from the Start Menu or the Desktop. The Start Menu folder also has **Perceptx Studio
 (simulation)**, **Stop Perceptx Studio** and **Update Perceptx Studio**. On the first start, allow Python

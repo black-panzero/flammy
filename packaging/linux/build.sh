@@ -23,33 +23,66 @@ if [[ "${1:-}" == "--remove" ]]; then
   exit 0
 fi
 
-PY="${PYTHON:-python3}"
-command -v "$PY" >/dev/null || { echo "python3 not found: sudo apt install python3 python3-venv"; exit 1; }
-"$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
-  || { echo "Python 3.10 or newer is needed (found $("$PY" -V))"; exit 1; }
-command -v git >/dev/null || { echo "git not found: sudo apt install git"; exit 1; }
+# Keep the app's Python to itself: ROS 2 (`source /opt/ros/<distro>/setup.bash` in ~/.bashrc), conda or a
+# user `pip install --user` put their packages on PYTHONPATH / user site, where they would shadow or clash with
+# the app's versions (pip then reports their missing dependencies as conflicts).
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
+export PYTHONNOUSERSITE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 
-echo "==> Python environment: $VENV"
-if [[ ! -x "$VENV/bin/python" ]]; then
-  if ! "$PY" -m venv "$VENV"; then
-    rm -rf "$VENV"
-    V="$("$PY" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
-    echo
-    echo "Could not create the virtual environment. Install the venv module, then run this again:"
-    echo "  sudo apt install python${V}-venv"
+PY="${PYTHON:-python3}"
+
+# ---- system packages: install what this machine is missing (asks for your password once)
+need=()
+command -v git >/dev/null || need+=(git)
+command -v "$PY" >/dev/null || need+=(python3)
+if command -v "$PY" >/dev/null; then
+  "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' \
+    || { echo "Python 3.10 or newer is needed (found $("$PY" -V))"; exit 1; }
+  V="$("$PY" -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
+  "$PY" -c 'import ensurepip, venv' 2>/dev/null || need+=("python${V}-venv")
+else
+  need+=(python3-venv)
+fi
+if ((${#need[@]})); then
+  echo "==> Installing missing system packages: ${need[*]}"
+  if command -v apt-get >/dev/null; then
+    sudo apt-get update -qq
+    sudo apt-get install -y "${need[@]}"
+  else
+    echo "No apt-get on this system: install ${need[*]} with your package manager, then run this again."
     exit 1
   fi
+  hash -r
 fi
-"$VENV/bin/python" -m pip install --disable-pip-version-check -q --upgrade pip
+
+echo "==> Python environment: $VENV"
+if [[ -x "$VENV/bin/python" ]] && ! "$VENV/bin/python" -c 'import sys' 2>/dev/null; then
+  echo "    the existing environment is broken (Python changed?): recreating it"
+  rm -rf "$VENV"
+fi
+if [[ ! -x "$VENV/bin/python" ]]; then
+  "$PY" -m venv "$VENV" || { rm -rf "$VENV"; echo "Could not create the virtual environment."; exit 1; }
+fi
+VPY="$VENV/bin/python"
+"$VPY" -m pip install -q --upgrade pip
 echo "==> Installing Python packages (first time takes a few minutes)"
-"$VENV/bin/python" -m pip install --disable-pip-version-check -q -r "$STUDIO/requirements.txt"
+"$VPY" -m pip install -q --upgrade --upgrade-strategy only-if-needed -r "$STUDIO/requirements.txt"
+
+echo "==> Checking package versions"
+if ! "$VPY" -m pip check; then
+  echo "    version clash: reinstalling the app's packages"
+  "$VPY" -m pip install -q --force-reinstall -r "$STUDIO/requirements.txt"
+  "$VPY" -m pip check || { echo "Packages still clash (see above)."; exit 1; }
+fi
 sha256sum "$STUDIO/requirements.txt" | cut -d' ' -f1 > "$VENV/requirements.sha256"
 
 echo "==> Command: $BIN/perceptx-studio"
 mkdir -p "$BIN" "$APPS" "$ICONS"
 cat > "$BIN/perceptx-studio" <<EOF
 #!/usr/bin/env bash
-# Perceptx Studio (made by packaging/linux/build.sh)
+# Perceptx Studio (made by packaging/linux/build.sh). The app's Python ignores ROS / user packages.
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
+export PYTHONNOUSERSITE=1
 exec "$VENV/bin/python" "$STUDIO/launcher.py" "\$@"
 EOF
 chmod +x "$BIN/perceptx-studio"
@@ -84,7 +117,7 @@ chmod +x "$APPS/perceptx-studio.desktop"
 update-desktop-database "$APPS" >/dev/null 2>&1 || true
 
 echo "==> Checking the server imports"
-if ! (cd "$STUDIO" && "$VENV/bin/python" -c "import perceptx_studio.server"); then
+if ! (cd "$STUDIO" && "$VPY" -c "import perceptx_studio.server, mujoco, numpy, scipy, matplotlib, websockets, yaml, cryptography"); then
   echo "The server does not import; see the error above."
   exit 1
 fi

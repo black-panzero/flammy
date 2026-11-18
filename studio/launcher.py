@@ -38,6 +38,13 @@ URL = f"http://localhost:{PORT}/"
 WINDOWS = os.name == "nt"
 NO_WINDOW = 0x08000000 if WINDOWS else 0          # CREATE_NO_WINDOW
 
+# The server and pip run on the app's own packages only: ROS 2 (sourced in ~/.bashrc), conda or `pip --user`
+# packages on PYTHONPATH / user site would shadow or clash with them.
+for _k in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"):
+    os.environ.pop(_k, None)
+os.environ["PYTHONNOUSERSITE"] = "1"
+os.environ["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+
 
 def say(msg: str) -> None:
     print(f"perceptx-studio: {msg}", flush=True)
@@ -84,12 +91,18 @@ def sync_packages(force: bool = False) -> None:
     if want == have and not force:
         return
     say("requirements changed: updating Python packages")
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "-q",
-                        "-r", str(REQS)], creationflags=NO_WINDOW)
+    pip = [sys.executable, "-m", "pip"]
+    r = subprocess.run(pip + ["install", "-q", "--upgrade", "--upgrade-strategy", "only-if-needed", "-r", str(REQS)],
+                       creationflags=NO_WINDOW)
+    if r.returncode == 0 and subprocess.run(pip + ["check"], creationflags=NO_WINDOW).returncode != 0:
+        say("version clash: reinstalling the app's packages")
+        r = subprocess.run(pip + ["install", "-q", "--force-reinstall", "-r", str(REQS)], creationflags=NO_WINDOW)
+        if r.returncode == 0:
+            r = subprocess.run(pip + ["check"], creationflags=NO_WINDOW)
     if r.returncode == 0:
         REQS_STAMP.write_text(want + "\n")
     else:
-        say("pip install failed; see the output above")
+        say("installing the Python packages failed; see the output above, or run the build script again")
 
 
 # ---------------------------------------------------------------- server

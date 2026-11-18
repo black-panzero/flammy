@@ -37,35 +37,78 @@ function Find-Python {
     return $null
 }
 
+# Keep the app's Python to itself: a PYTHONPATH (ROS, conda, other tools) or `pip --user` packages would
+# shadow or clash with the app's versions.
+Remove-Item Env:PYTHONPATH, Env:PYTHONHOME, Env:VIRTUAL_ENV -ErrorAction SilentlyContinue
+$env:PYTHONNOUSERSITE = "1"
+$env:PIP_DISABLE_PIP_VERSION_CHECK = "1"
+
+function Refresh-Path {
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+                [Environment]::GetEnvironmentVariable("Path", "User")
+}
+function Install-WithWinget($id, $what) {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Host "$what is missing and winget is not available. Install $what, then run this again."
+        exit 1
+    }
+    Write-Host "==> Installing $what ($id)"
+    winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements
+    if ($LASTEXITCODE -ne 0) { throw "winget could not install $what" }
+    Refresh-Path
+}
+
 $py = Find-Python
 if (-not $py) {
-    Write-Host "Python 3.10, 3.11 or 3.12 is needed. Install it with:"
-    Write-Host "  winget install Python.Python.3.12"
-    Write-Host "then open a new terminal and run this again."
-    exit 1
+    Install-WithWinget "Python.Python.3.12" "Python 3.12"
+    $py = Find-Python
+    if (-not $py) {
+        Write-Host "Python was installed but this terminal cannot see it yet: open a new terminal and run this again."
+        exit 1
+    }
 }
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Write-Host "git not found. Install it with:  winget install Git.Git"
-    exit 1
+    Install-WithWinget "Git.Git" "Git"
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Host "Git was installed but this terminal cannot see it yet: open a new terminal and run this again."
+        exit 1
+    }
 }
 
 Write-Host "==> Python environment: $Venv"
 $vpy = Join-Path $Venv "Scripts\python.exe"
+if (Test-Path $vpy) {
+    $healthy = $false
+    try { & $vpy -c "import sys" 2>$null | Out-Null; $healthy = ($LASTEXITCODE -eq 0) } catch { }
+    if (-not $healthy) {
+        Write-Host "    the existing environment is broken (Python changed?): recreating it"
+        Remove-Item -Recurse -Force $Venv
+    }
+}
 if (-not (Test-Path $vpy)) {
     $exe = $py[0]; $pargs = @($py | Select-Object -Skip 1)
     & $exe @pargs -m venv $Venv
     if ($LASTEXITCODE -ne 0) { throw "could not create the virtual environment" }
 }
-& $vpy -m pip install --disable-pip-version-check -q --upgrade pip
+$reqs = Join-Path $Studio "requirements.txt"
+& $vpy -m pip install -q --upgrade pip
 Write-Host "==> Installing Python packages (first time takes a few minutes)"
-& $vpy -m pip install --disable-pip-version-check -q -r (Join-Path $Studio "requirements.txt")
+& $vpy -m pip install -q --upgrade --upgrade-strategy only-if-needed -r $reqs
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+Write-Host "==> Checking package versions"
+& $vpy -m pip check
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "    version clash: reinstalling the app's packages"
+    & $vpy -m pip install -q --force-reinstall -r $reqs
+    & $vpy -m pip check
+    if ($LASTEXITCODE -ne 0) { throw "packages still clash (see above)" }
+}
 (Get-FileHash -Algorithm SHA256 (Join-Path $Studio "requirements.txt")).Hash.ToLower() |
     Set-Content -NoNewline -Encoding ascii (Join-Path $Venv "requirements.sha256")
 
 Write-Host "==> Command: $Studio\perceptx-studio.cmd"
 $cmdFile = Join-Path $Studio "perceptx-studio.cmd"
-"@echo off`r`n`"$vpy`" `"$Studio\launcher.py`" %*`r`n" | Set-Content -NoNewline -Encoding ascii $cmdFile
+"@echo off`r`nset PYTHONPATH=`r`nset PYTHONHOME=`r`nset PYTHONNOUSERSITE=1`r`n`"$vpy`" `"$Studio\launcher.py`" %*`r`n" | Set-Content -NoNewline -Encoding ascii $cmdFile
 
 Write-Host "==> Shortcuts"
 $vpyw = Join-Path $Venv "Scripts\pythonw.exe"
@@ -89,7 +132,7 @@ New-Shortcut $DeskLnk $vpyw "`"$launcher`" start" "Mission control for Perceptx 
 
 Write-Host "==> Checking the server imports"
 Push-Location $Studio
-& $vpy -c "import perceptx_studio.server"
+& $vpy -c "import perceptx_studio.server, mujoco, numpy, scipy, matplotlib, websockets, yaml, cryptography"
 $ok = $LASTEXITCODE
 Pop-Location
 if ($ok -ne 0) { throw "the server does not import; see the error above" }
