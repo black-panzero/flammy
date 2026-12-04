@@ -17,8 +17,8 @@
 // law above has no speed measurement and runs away (robots/flamy_shell/docs/DIRECT_BALANCE_PLAN.md):
 //       v_err  = v_est - cmd_v,  v_est = low-passed duty * v_full (no encoders)
 //       target = pitch_trim - clamp(kp_speed*v_est - DIRECT_CMD_LEAN*cmd_v + ki_speed*∫v_err, ±DIRECT_MAX_LEAN_DEG)
-//       duty   = bal_kp*(pitch - target) + bal_ki*∫(pitch - target) + bal_kd*pitch_rate + DIRECT_CMD_FF*cmd_v/v_full
-//                (clamped to ±1)
+//       duty   = bal_kp*(pitch - target) + bal_ki*∫(pitch - target) + bal_kd*pitch_rate + DIRECT_CMD_FF*cmd_ff/v_full
+//                (clamped to ±1); cmd_ff = cmd_v low-passed over DIRECT_CMD_FF_TAU_S: the lean leads, the wheels follow
 //   The integral is what balances (a geared DC motor is a speed source; see controller.cpp): bal_ki must exceed
 //   g / v_full per rad·s, about 0.13 duty/(deg·s) here. Held off its upright point (bench, hand) the integral
 //   winds the wheels up: that is inherent. The outputs are still "wheel speeds":
@@ -41,7 +41,8 @@ constexpr float YAW_I_MAX_RAD_S = 3.0f;   // the integral term may add at most t
 constexpr float DIRECT_MAX_LEAN_DEG = 12.0f;     // authority of the speed regulation over the target
 constexpr float DIRECT_CMD_LEAN_MAX_DEG = 6.0f;  // largest lean a drive command asks for
 constexpr float DIRECT_CMD_LEAN_DEG_PER_MM_S = 0.015f;  // target lean per mm/s of drive command
-constexpr float DIRECT_CMD_FF = 1.0f;            // share of the commanded speed added straight to the duty
+constexpr float DIRECT_CMD_FF = 1.0f;            // share of the commanded speed added to the duty...
+constexpr float DIRECT_CMD_FF_TAU_S = 0.8f;      // ...through this low-pass: hoverboard order, lean first, wheels after
 constexpr float DIRECT_RATE_TAU_S = 0.025f;      // low-pass of the gyro rate in the D term (about 6 Hz)
 constexpr float DIRECT_V_EST_TAU_S = 0.3f;       // low-pass of the duty -> speed estimate
 constexpr float DIRECT_DRIVE_MIN_MM_S = 20.0f;    // a drive command above this switches to the driving behaviour
@@ -110,6 +111,7 @@ class BalanceController {
   int tick_ = 0;
   float duty_lp_ = 0;      // direct law: low-passed duty (speed estimate / v_full)
   float rate_lp_ = 0;      // direct law: low-passed pitch rate for the D term
+  float cmd_ff_ = 0;       // direct law: low-passed drive command for the wheel feedforward [mm/s]
   Output step_direct(const Gains& g, const Input& in, float dt);
 };
 

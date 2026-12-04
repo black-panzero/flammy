@@ -1,7 +1,12 @@
 // Build-wide configuration for the Flamy firmware.
 #pragma once
 
-#define FLAMY_FW_VERSION "0.1.0"
+// Firmware version: the robot reports it in INFO (16 chars max) and the Studio shows it. Bump it for every build
+// that goes onto a robot: robots/flamy_shell/firmware/release.py archives each version once (binaries, source
+// patch, manifest) under releases/<version>/ and refuses to overwrite one, so any flashed build can be put back.
+#ifndef FLAMY_FW_VERSION
+#define FLAMY_FW_VERSION "0.9.2"
+#endif
 
 #if defined(FLAMY_MOTOR_STEPPER) && defined(FLAMY_MOTOR_DC)
 #error "Define only one of FLAMY_MOTOR_STEPPER / FLAMY_MOTOR_DC"

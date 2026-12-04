@@ -482,6 +482,44 @@ static void test_direct_drive_command_sets_the_speed(void) {
   TEST_ASSERT_FLOAT_WITHIN(0.05, 0.30f, g_pend_speed_m_s);
 }
 
+// The controller's forward push, then a quick back push, at the shell's ramp and top speed (2026-12-04 recordings:
+// a 1 s back push after forward never reached zero at 300 mm/s2). With the wheel feedforward straight on, the
+// body went over on the reversal at any ramp above 300 mm/s2; through the low-pass it holds.
+static void test_direct_quick_reversal_at_full_speed(void) {
+  control::Gains g = direct_gains();
+  // the values saved on the robot (BRINGUP_LOG: 2026-11-15 smoothing, 2026-11-16 15:00)
+  g.bal_kp = 0.06f;
+  g.bal_ki = 0.3f;
+  g.bal_kd = 0.002f;
+  g.kp_speed = 0.008f;
+  g.ki_speed = 0.004f;
+  control::BalanceController c;
+  c.reset();
+  const float dt = 0.005f, len = 0.10f, grav = 9.81f, lag = 0.05f, vmax = 700.0f, accel = 1200.0f;
+  float th = 0, om = 0, v = 0, cmd = 0, top = 0, worst = 0, back_at = -1;
+  for (int i = 0; i < 1800; ++i) {
+    const float t = i * dt;
+    const float want = t < 1 ? 0 : t < 5 ? vmax : t < 6 ? -vmax : 0;   // stand, forward 4 s, back 1 s, let go
+    cmd = cmd < want ? fminf(cmd + accel * dt, want) : fmaxf(cmd - accel * dt, want);
+    control::Input in;
+    in.pitch_deg = th / control::DEG2RAD + 0.5f;
+    in.pitch_rate_dps = om / control::DEG2RAD;
+    in.cmd_v_mm_s = cmd;
+    const control::Output o = c.step(g, in, dt);
+    const float a = (o.v_wheel_mm_s * 0.001f - v) / lag;
+    v += a * dt;
+    om += (grav * th - a) / len * dt;
+    th += om * dt;
+    TEST_ASSERT_TRUE(fabsf(th) < 1.0f);                       // never falls
+    if (t > 4.0f && t < 5.0f && v > top) top = v;
+    if (back_at < 0 && t > 5.0f && v < 0.0f) back_at = t - 5.0f;
+    if (fabsf(th / control::DEG2RAD) > worst) worst = fabsf(th / control::DEG2RAD);
+  }
+  TEST_ASSERT_TRUE(top > 0.6f);                               // reaches its top speed
+  TEST_ASSERT_TRUE(back_at > 0.0f && back_at < 1.5f);         // moving back within 1.5 s of the back push
+  TEST_ASSERT_TRUE(worst < 25.0f);
+}
+
 static void test_direct_drive_command_leans_the_target(void) {
   control::BalanceController c;
   c.reset();
@@ -538,17 +576,22 @@ static void test_direct_drive_command_leans_the_target(void) {
     g3.pitch_trim_deg += c;
     TEST_ASSERT_FLOAT_WITHIN(0.15f, before, s3.step(g3, i3, 0.005f).target_pitch_deg);
   }
-  // the command also drives the wheels directly: at the upright point with no error, a back command gives
-  // backward duty at once (and forward a forward one), before any lean builds up
+  // the command also drives the wheels: at the upright point with no error, a back command gives backward duty,
+  // through the feedforward low-pass (hoverboard order: the lean moves at once, the wheels follow)
   {
     control::BalanceController d;
     d.reset();
     control::Gains gd = direct_gains();
+    gd.bal_ki = 0.0f;                                         // the feedforward alone (no integral at a held lean)
+    gd.kp_speed = gd.ki_speed = 0.0f;
     control::Input id;
     id.pitch_deg = gd.pitch_trim_deg + control::DIRECT_CMD_LEAN_DEG_PER_MM_S * -200.0f;  // already at the target lean
     id.cmd_v_mm_s = -200.0f;
-    const control::Output od = d.step(gd, id, 0.005f);
-    TEST_ASSERT_FLOAT_WITHIN(2.0f, -200.0f, od.v_wheel_mm_s);
+    const control::Output first = d.step(gd, id, 0.005f);
+    TEST_ASSERT_TRUE(first.v_wheel_mm_s < 0.0f && first.v_wheel_mm_s > -20.0f);  // starts backward, not a jump
+    control::Output od = first;
+    for (int k = 0; k < 800; ++k) od = d.step(gd, id, 0.005f);              // 4 s = 5 time constants
+    TEST_ASSERT_FLOAT_WITHIN(5.0f, -200.0f, od.v_wheel_mm_s);
   }
   TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, o.a_cmd);
   in.cmd_w_mrad_s = 1000.0f;                                  // turning: right wheel faster
@@ -828,6 +871,7 @@ int main(int, char**) {
   RUN_TEST(test_controller_is_deterministic);
   RUN_TEST(test_boot_to_idle_and_arm_wait);
   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
+  RUN_TEST(test_direct_quick_reversal_at_full_speed);
   RUN_TEST(test_drive_clamps_and_ttl_cap);
   RUN_TEST(test_drive3_maps_vx_and_w_ignores_vy);
   RUN_TEST(test_estop_latches_until_arm);

@@ -305,9 +305,49 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
   Standing code and all settings untouched.
 - Built, native tests pass. Flashed over Wi-Fi at 16:22 on 2026-11-17 with the robot disarmed; no settings changed.
 
+## 2026-12-04: forward / back with the PS4 controller: late, slow, and capped
+
+- Recordings 20261204-163133 to -165103 (Studio on Wi-Fi, controller driving). Turning was fine; forward / back
+  was not, for four reasons, none of them the 16 Nov drive law on a held command (a held forward command does
+  move it at about the commanded speed: 556 mm in 2.6 s at 208 mm/s, 642 mm in 1.9 s at 190 mm/s):
+  1. Speed cap in Studio: `robot.yaml` max_speed_m_s 0.35, so full stick on the fastest preset sent 0.35 m/s
+     (27 % of the 1291 mm/s at full duty). The firmware profile capped it at 500 mm/s as well.
+  2. Setpoint ramp 300 mm/s2 (shell profile `max_accel_mm_s2`): 0 to 270 mm/s took 0.9 s and forward to back
+     2.3 s, so a 1 s back push after forward never got past zero and the robot kept going forward
+     (20261204-164351, 30.8 to 32.6 s: the robot ran the command from a second earlier).
+  3. The Wi-Fi link stalls: telemetry gaps over 0.3 s 10 to 14 times a minute, up to 3.4 s, 17 % of one run
+     (164351); ping 83 to 330 ms. Over USB the same day: 3 to 4 ms and no gaps. Commands and stops arrive late
+     or in bursts. Both ends use Wi-Fi power saving: the laptop (NetworkManager `wifi.powersave = 3`) and, most
+     likely, the robot: BLE is compiled in (FLAMY_HAS_BLE), and with Bluetooth on the ESP32 keeps Wi-Fi modem
+     sleep regardless of `WiFi.setSleep(false)`.
+  4. Raising the ramp alone is not possible with the 16 Nov law: on the pendulum model it falls on a quick
+     forward-then-back push at any ramp above 300 mm/s2, at every top speed. The wheel feedforward drives the
+     wheels against the backward lean the body needs to slow down.
+- Firmware change (the hoverboard order: lean first, the wheels follow): the drive feedforward goes onto the
+  duty through a 0.8 s low-pass (`DIRECT_CMD_FF_TAU_S`); the target lean still moves at once. Pendulum with the
+  robot's saved gains and a 150 ms link delay: 700 mm/s at 1200 mm/s2 holds, 90 % of top speed in 0.9 s, moving
+  back 1.1 s after a back push, worst tilt 17 deg (old law: falls). Unit test
+  `test_direct_quick_reversal_at_full_speed` (fails on the old law). Chosen over leaning on the speed shortfall
+  and over a duty pushback, which were worse or made no difference in the same sweep.
+- Shell profile: `max_speed_mm_s` 500 -> 700 (54 % of full duty, the rest for balancing), `max_accel_mm_s2`
+  300 -> 1200; `robot.yaml` max_speed_m_s 0.35 -> 0.7. 900 mm/s fell on the fitted plant model at every ramp.
+- Studio: the controller drives at the robot's top speed at full stick (R1 / L1 step its own speed, L2 creeps,
+  R2 boosts); the keyboard keeps the page preset.
+- ORDER on the robot: flash first, then set `max_speed_mm_s` 700 and `max_accel_mm_s2` 1200 and save. The saved
+  values override the profile, and the 1200 ramp on the old firmware is the case that falls.
+- 17:30: firmware 0.9.2 flashed over USB (`firmware/release.py flash 0.9.2`), robot reports fw 0.9.2;
+  `max_speed_mm_s` 700 and `max_accel_mm_s2` 1200 set and saved (were 500 / 300). Before flashing, the whole
+  4 MB flash was read back: `firmware/releases/backups/flamy3_full_flash_before_0.9.2_20261204.bin` (both app
+  images valid). Roll back: `release.py restore-full <that file>` (also restores the settings saved then), or
+  set max_accel_mm_s2 back to 300 first if only the old firmware is wanted.
+- Floor test to do: forward full stick 3 s, back 1 s, release; then back; read the recording.
+
 ## Open
 
 - Try the arrows on the restored drive law; check standing and pushes are as before.
+- Floor test of 0.9.2 (flashed and set 2026-12-04, see that entry).
+- Wi-Fi latency: laptop power saving off; consider a build without BLE (FLAMY_NO_BLE) if the phone app does not
+  use Bluetooth to this robot.
 - Right wheel drive is intermittent: Live > Wheel check, then the right motor wires and the wheel on its shaft.
 - Wi-Fi upload fails when the robot restarts during it: find out why it restarts while idle.
 - Floor run on the new firmware: standing, forward / back, pushes; then tune.

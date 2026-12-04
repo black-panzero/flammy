@@ -1,0 +1,6 @@
+# release.py archives: the flashable files and manifest are committed; these stay on the build PC.
+# Full flash reads hold the robot's saved settings (Wi-Fi password):
+releases/backups/
+# Debug symbols, 17 MB a version:
+releases/**/firmware.elf
+releases/**/read.log

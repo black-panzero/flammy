@@ -84,8 +84,8 @@ const Override PROFILE[] = {
     {4, 0.0258f},   // kp_speed
     {5, 0.0011f},   // ki_speed
     {8, -3.5f},      // pitch_trim_deg
-    {11, 500.0f},    // max_speed_mm_s
-    {12, 300.0f},    // max_accel_mm_s2
+    {11, 700.0f},    // max_speed_mm_s: 54 % of full duty, the rest is kept for balancing (2026-12-04)
+    {12, 1200.0f},   // max_accel_mm_s2: forward to back in about 1 s (300 took 2.3 s; needs the FF low-pass)
     {15, 100.0f},    // wheel_diameter_mm
     {16, 149.0f},    // track_mm
     {19, 6600.0f},   // vbat_low_mv

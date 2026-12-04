@@ -11,7 +11,7 @@ status: sim                     # designed and simulated; nothing printed yet (d
 # fall (back or face) and no fall catch on this robot. `limits` says so for anything that reads this file.
 drive:
   interface: diff_balance       # accepts v (m/s), w (rad/s); balance handled on-robot
-  max_speed_m_s: 0.35
+  max_speed_m_s: 0.7           # = firmware max_speed_mm_s 700; full stick on the controller (2026-12-04)
   max_turn_rad_s: 2.5
 capabilities: [drive, balance, imu, battery, phone_brain, camera_via_phone, speech_via_phone, face_display]
 limits:

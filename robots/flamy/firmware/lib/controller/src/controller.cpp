@@ -16,6 +16,7 @@ void BalanceController::reset(float v_wheel_mm_s) {
   tick_ = 0;  // first step() runs the speed loop immediately
   duty_lp_ = 0;
   rate_lp_ = 0;
+  cmd_ff_ = 0;
 }
 
 // Direct law: PID on the tilt -> motor duty (controller.h). pitch_i_ is ∫e dt [deg·s], v_wheel_ = duty * v_full.
@@ -56,10 +57,15 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
   // D term fed it straight back to the motors (recording 20261115-043744: 12 duty reversals a second).
   rate_lp_ += (in.pitch_rate_dps - rate_lp_) * clampf(dt / DIRECT_RATE_TAU_S, 0.0f, 1.0f);
   const float pd = g.bal_kp * e + g.bal_kd * rate_lp_;
-  // Drive command straight onto the wheels, like the turn: the duty that runs them at the commanded speed. Lean
-  // alone did not move this robot (recording 20261115-052816: 4 deg of lean held for 6 s, mean duty under 10 %):
-  // its weight sits low, so a lean gives less torque than the gearbox friction holds.
-  const float ff = DIRECT_CMD_FF * in.cmd_v_mm_s / v_full;
+  // The drive command also goes onto the wheels, like the turn: the duty that runs them at the commanded speed.
+  // Lean alone did not move this robot (recording 20261115-052816: 4 deg of lean held for 6 s, mean duty under
+  // 10 %): its weight sits low, so a lean gives less torque than the gearbox friction holds.
+  // It goes on through a low-pass, in hoverboard order: the target lean moves at once, the wheels follow. Straight
+  // on, a quick change of command (forward to back, or a faster ramp) drove the wheels against the lean the body
+  // needs to slow down: the body went over the other way (pendulum: falls on a forward-then-back push at any ramp
+  // above 300 mm/s2; with the low-pass it holds 700 mm/s at 1200 mm/s2 and reverses in about 1 s).
+  cmd_ff_ += (in.cmd_v_mm_s - cmd_ff_) * clampf(dt / DIRECT_CMD_FF_TAU_S, 0.0f, 1.0f);
+  const float ff = DIRECT_CMD_FF * cmd_ff_ / v_full;
   if (g.bal_ki > 0.0f) {
     // anti-windup: the integral may use the full duty range, and stops growing while the output is saturated
     const float raw = pd + g.bal_ki * pitch_i_ + ff;
