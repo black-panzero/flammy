@@ -374,3 +374,23 @@
 .upright-row .row-label { display: flex; align-items: baseline; gap: 8px; }
 .upright-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .upright-btns .btn[aria-pressed="true"] { background: var(--accent-soft, var(--surface-2)); box-shadow: 0 0 0 1px var(--accent, var(--line)); }
+
+/* ---------- Controller (the screen itself is js/padkit/padkit.css) ---------- */
+.controller .view-head { align-items: center; }
+.controller .view-head .switch { margin-right: 4px; }
+.pk-readout { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); white-space: nowrap; }
+.pk-readout .num { min-width: 42px; text-align: right; }
+.pk-readout .unit { color: var(--text-3); margin-right: 6px; }
+/* the controller's USB / Bluetooth link (views/controller.js) */
+.pad-link { display: flex; align-items: center; gap: 12px; padding: 12px 16px; margin-bottom: 12px; flex-wrap: wrap; }
+.pad-link-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); flex: none; }
+.pad-link[data-tone="ok"] .pad-link-dot { background: var(--ok); }
+.pad-link[data-tone="busy"] .pad-link-dot { background: var(--warn); animation: pad-link-pulse 1s ease-in-out infinite alternate; }
+.pad-link[data-tone="bad"] .pad-link-dot { background: var(--danger); }
+.pad-link[data-tone="bad"] strong { color: var(--danger); }
+.pad-link-text { display: flex; flex-direction: column; gap: 2px; min-width: 260px; flex: 1; font-size: var(--fs-13); }
+.pad-link-text .faint { font-size: var(--fs-12); }
+.pad-link-err { font-size: var(--fs-12); color: var(--danger); }
+.pad-link-btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+@keyframes pad-link-pulse { to { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .pad-link[data-tone="busy"] .pad-link-dot { animation: none; } }

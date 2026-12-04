@@ -265,6 +265,7 @@ export function handle(msg) {
     case 'arena_scene': arena.scene = msg; arena.sceneVersion++; store.set('arenaScene', arena.sceneVersion); break;
     case 'arena_frame': onArenaFrame(msg); break;
     case 'link': store.set('link', msg); break;
+    case 'pad_link': store.set('padLink', msg); break;   // the game controller's USB / Bluetooth link (gamepad.js)
     case 'info': store.set('info', msg); break;
     case 'param': {
       const p = paramById(msg.id) || paramByName(msg.name);

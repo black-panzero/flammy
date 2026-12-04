@@ -347,7 +347,7 @@ export function liveView(ws) {
   setText(linearLabel, holo ? 'Forward' : 'Linear'); setText(turnLabel, holo ? 'Strafe' : 'Turn'); setText(turnUnit, holo ? 'm/s' : 'rad/s');
   replace(keysHint, holo
     ? [h('span.kbd', 'W'), h('span.kbd', 'S'), h('span', 'walk'), h('span.kbd', 'A'), h('span.kbd', 'D'), h('span', 'strafe'), h('span.kbd', 'Q'), h('span.kbd', 'E'), h('span', 'turn')]
-    : [h('span.kbd', 'W'), h('span.kbd', 'A'), h('span.kbd', 'S'), h('span.kbd', 'D'), h('span', 'or arrows, gamepad left stick, B to stop')]);
+    : [h('span.kbd', 'W'), h('span.kbd', 'A'), h('span.kbd', 'S'), h('span.kbd', 'D'), h('span', 'or arrows, or a PS4 controller (buttons on the Controller page)')]);
   joy.setAttribute('aria-label', holo ? 'Joystick: up walks forward, sideways strafes' : 'Joystick: up drives forward, sideways turns');
 
   // IMU / ACTUATORS appear when the robot sends them (Flamy); other robots keep the classic layout

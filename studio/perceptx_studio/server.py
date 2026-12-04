@@ -24,6 +24,7 @@ from .link import RobotLink, parse_wifi_status, serial_port_of
 from . import run_report
 from .logs import LogBuffer
 from .missions import MissionRunner, Places
+from .pad_link import PadLink
 from .phone import PhoneLink
 from .recorder import Recorder
 from .sessions import NAV_IDLE_MODES, Session
@@ -119,6 +120,7 @@ class Config:
     sim_factories: Dict[str, Callable[[], Any]] = field(default_factory=dict)  # per-robot overrides
     pio: Optional[str] = None                             # firmware: pio executable (None = $PERCEPTX_PIO / ~/.local/bin / PATH)
     pio_lock: Optional[str] = None                        # firmware: shared flock file (None = /tmp/perceptx_pio.lock)
+    pad_watch: bool = True                                # watch USB / Bluetooth game controllers (pad_link.py)
 
 
 class Studio:
@@ -141,6 +143,8 @@ class Studio:
         self.link = RobotLink(self._on_link_frame, self._send_link, robot_port=cfg.robot_port,
                               sim_addr=("127.0.0.1", cfg.sim_port))
         self.link.rtt_param_id = self._rtt_param_id()
+        # the game controller on this laptop (USB / Bluetooth): is it really connected (pad_link.py)
+        self.pad = PadLink(self.broadcast, supported=None if cfg.pad_watch else False)
         f = self.sim_factory(self.robot_id)
         self.sim = SimRobot(host=cfg.sim_host, port=cfg.sim_port, factory=f, on_change=self._send_sim)
         self.sim.robot_id = self.robot_id
@@ -229,6 +233,7 @@ class Studio:
         self._tasks.append(asyncio.create_task(self._face_life_loop()))
         self._tasks.append(asyncio.create_task(self._status_loop()))
         self._tasks.append(asyncio.create_task(self._phone_drive_watch()))
+        await self.pad.start()
         if self.cfg.sim:
             await self.start_sim()
             if self.sim.running:
@@ -268,6 +273,7 @@ class Studio:
         await self.trainer.shutdown()
         await asyncio.to_thread(self.arena.shutdown)
         await self.firmware.shutdown()
+        await self.pad.stop()
         self._remember_link()
         self.active.touch_session()
         await self.link.close()
@@ -1271,6 +1277,7 @@ class Studio:
             self.workspace_message(),
             self.robot_message(),
             self.link_status(),
+            self.pad.status(),
             {"type": "sim", **self.sim.status()},
             self.active.setup_message(),
             *([self.setup_run.message()] if self.setup_run and self.setup_run.robot == self.robot_id else []),
@@ -1403,6 +1410,8 @@ class Studio:
                             "restart needs the USB link and a disarmed robot", "studio")
             if ok:
                 self.last_state = None
+        elif t == "pad_link":    # the game controller: connect / disconnect / pair / listen (pad_link.py)
+            asyncio.create_task(self.pad.request(msg))   # a Bluetooth connect can take 15 s: never block the session
         elif t == "usb_ports":
             await self._reply(ws, {"type": "usb_ports", "ports": self.usb_ports()})
         elif t == "record":

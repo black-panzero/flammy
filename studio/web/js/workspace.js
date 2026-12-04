@@ -14,6 +14,7 @@ export { kindLabel };
 export const PAGES = {
   overview: { name: 'Overview', icon: 'overview' },
   live: { name: 'Live', icon: 'live' },
+  controller: { name: 'Controller', icon: 'gamepad' },
   setup: { name: 'Setup', icon: 'setup' },
   firmware: { name: 'Firmware', icon: 'chip' },
   tune: { name: 'Tune', icon: 'tune' },

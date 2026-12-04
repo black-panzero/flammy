@@ -1,8 +1,8 @@
 // Combines joystick, keyboard and gamepad into one 20 Hz DRIVE stream (server forwards with ttl 300 ms).
 // Holonomic robots (the crab) strafe: stick x / A-D become vy, and Q / E turn. The server sends DRIVE3.
-import { send, sendEstop } from './ws.js';
+import { send } from './ws.js';
 import { store } from './store.js';
-import { pollGamepad } from './gamepad.js';
+import { pollGamepad, padPreset } from './gamepad.js';
 import { storage } from './ui.js';
 import { robot, isHolonomic } from './robots.js';
 
@@ -30,7 +30,7 @@ function axis() {
   if (kx || ky) return { x: kx * 0.8, y: ky, source: 'keys' };
   if (turnAxis()) return { x: 0, y: 0, source: 'keys' };
   if (Math.abs(input.joy.x) > 0.02 || Math.abs(input.joy.y) > 0.02) return { ...input.joy, source: 'joystick' };
-  if (input.pad && (input.pad.x || input.pad.y)) return { ...input.pad, source: 'gamepad' };
+  if (input.pad && (input.pad.x || input.pad.y || input.pad.turn)) return { ...input.pad, source: 'gamepad' };
   return { x: 0, y: 0, source: null };
 }
 
@@ -45,16 +45,19 @@ export function presetFor(id = store.get('preset')) {
 }
 
 setInterval(() => {
-  input.pad = pollGamepad(() => sendEstop());
+  input.pad = pollGamepad();   // fires the controller's button actions too (E-stop, arm, ...: gamepad.js)
   const a = axis();
-  const p = presetFor();
+  const p = presetFor(a.source === 'gamepad' ? padPreset() : store.get('preset'));   // controller: top speed by default
   const holo = isHolonomic();
   // gentle curve on the stick for fine control near centre
   const curve = (u) => Math.sign(u) * Math.abs(u) ** 1.5;
   const v = +(curve(a.y) * p.v).toFixed(3);
   const turn = turnAxis();
   // + w = CCW = left; + vy = left. Holonomic: x strafes, Q/E turn. Others: x turns (Q/E too).
-  const w = +(turn ? turn * p.w * 0.7 : holo ? 0 : -curve(a.x) * p.w).toFixed(3);
+  // the controller's turn stick turns every robot; on wheeled robots the steer stick turns too
+  const padTurn = a.source === 'gamepad' ? (a.turn || 0) : 0;
+  const steer = holo ? padTurn : (a.x || padTurn);
+  const w = +(turn ? turn * p.w * 0.7 : -curve(steer) * p.w).toFixed(3) || 0;
   const vy = holo ? +(-curve(a.x) * p.v).toFixed(3) : 0;
   const moving = v !== 0 || w !== 0 || vy !== 0;
   if (moving || wasMoving) send(holo ? { type: 'drive', v, w, vy } : { type: 'drive', v, w });

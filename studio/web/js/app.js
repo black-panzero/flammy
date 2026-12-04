@@ -23,6 +23,7 @@ import { arenaPage } from './views/arena.js';
 import { missionsView } from './views/missions.js';
 import { hardwareView } from './views/hardware.js';
 import { logsView } from './views/logs.js';
+import { controllerView } from './views/controller.js';
 
 const qs = new URLSearchParams(location.search);
 
@@ -58,7 +59,7 @@ function cycleTheme() {
 }
 
 // ---------------------------------------------------------------- pages
-const MAKERS = { overview: overviewView, live: liveView, setup: setupView, firmware: firmwareView, tune: tuneView, train: trainView, arena: arenaPage, missions: missionsView, hardware: hardwareView, logs: logsView };
+const MAKERS = { overview: overviewView, live: liveView, controller: controllerView, setup: setupView, firmware: firmwareView, tune: tuneView, train: trainView, arena: arenaPage, missions: missionsView, hardware: hardwareView, logs: logsView };
 const LEGACY = { simulate: 'train', builder: 'hardware' };   // old #/simulate, #/builder links
 
 const main = h('main.main#main', { tabindex: '-1' });
@@ -79,12 +80,15 @@ let home = null;
 
 // ---------------------------------------------------------------- rail
 const homeLink = h('a.rail-home', { href: '#/', 'data-id': 'home' }, icon('robots'), h('span.rail-label', 'All robots'));
-const railLinks = PAGE_ORDER.map((p) => h('a', { href: '#/', 'data-id': p }, icon(PAGES[p].icon), h('span.rail-label', PAGES[p].name)));
+// the Controller page sits under Live in the rail; it is not in PAGE_ORDER so the 1-9 page shortcuts stay as they were
+const RAIL_ORDER = PAGE_ORDER.flatMap(p => (p === 'live' ? [p, 'controller'] : [p]));
+const railLinks = RAIL_ORDER.map((p) => h('a', { href: '#/', 'data-id': p }, icon(PAGES[p].icon), h('span.rail-label', PAGES[p].name)));
 const railFoot = h('div.rail-foot');
 const rail = h('nav.rail', { 'aria-label': 'Sections' }, homeLink, h('hr.rail-sep'), railLinks, railFoot);
 function renderRail() {
   const id = activeId(), pages = new Set(descriptor(id)?.pages || PAGE_ORDER);
   if (pages.has('train')) pages.add('arena');   // the arena comes with the simulator (older descriptors don't list it)
+  if (pages.has('live')) pages.add('controller');   // every drivable robot takes the PS4 controller
   railLinks.forEach(a => { a.hidden = !pages.has(a.dataset.id); a.href = `#/${id}/${a.dataset.id}`; });
 }
 store.on('robotId', renderRail);
@@ -268,6 +272,7 @@ function commands() {
     c('Workspaces', 'All robots', 'robots', () => go('home'), { keywords: 'home picker workspaces', hint: '0' }),
     ...PAGE_ORDER.map((p, i) => c('Go to', `Go to ${PAGES[p].name}`, PAGES[p].icon, () => go(p), { hint: i < 9 ? String(i + 1) : undefined, keywords: p })),
     c('Simulate', 'Open the training arena', 'arena', () => go('arena'), { keywords: 'arena terrain skills evaluate' }),
+    c('Go to', 'Go to Controller', 'gamepad', () => go('controller'), { keywords: 'gamepad ps4 dualshock playstation buttons bindings remap controls' }),
     ...(stand ? [
     c(d.name || 'Robot', 'Skill: Get up', 'sparkle', () => send({ type: 'skill', skill: 'get_up', skill_id: 2, action: 'start', arg: 0 }), { keywords: 'stand recover' }),
     c(d.name || 'Robot', 'Skill: Rest down', 'sparkle', () => send({ type: 'skill', skill: 'rest_down', skill_id: 3, action: 'start', arg: 0 }), { keywords: 'stand lie' }),

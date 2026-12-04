@@ -62,6 +62,7 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `places` | `places`: [{id, name, x, y, yaw}] |
 | `recording` | `active`, `file`, `duration_s` |
 | `train` | `job_id`, `kind` (a key of the active robot's JOBS), `robot`, `status` ("queued" \| "running" \| "done" \| "failed" \| "aborted" \| "unavailable"), `progress` 0..1, `metrics`: {...}, `result`: {...} (+ `file`: stored JSON). Welcome replays only the active robot's jobs |
+| `pad_link` | the game controller on this laptop (`perceptx_studio/pad_link.py`): `supported` (false off Linux: the UI then uses the browser's own view), `state`: "waiting" (nothing connected since Studio started) \| "connecting" \| "connected" \| "lost" (went away by itself) \| "disconnected" (by the user), `transport`: "usb" \| "bluetooth", `name`, `vendor`, `product`, `mac`, `since` / `started` / `connected_at` (unix s), `lost_after_s`, `connections`, `reason`, `error`, `battery` {percent, charging}, `usb`: [{name, mac}], `bluetooth` {available, powered, paired: [{mac, name, connected, trusted}]}, `pairing` {stage, text, found} or null, `listen`, `busy`. Sent on connect and on every change. The UI only drives from the browser Gamepad matching `vendor`/`product` while `state` is "connected" |
 | `sim` | `running`, `realtime_factor`, `scenario`, `phone_mass_g`, `robot`: active id, `terrain`: "flat" \| "rough" \| "rocks" \| "ramp", `error`: why the sim isn't running (or null) |
 
 ## UI → Server
@@ -91,6 +92,7 @@ Every message is one JSON object with a `"type"` string. Units in JSON are SI un
 | `say` | `text` — phone speaks it |
 | `firmware` | `action`: "build" \| "upload" \| "clean" \| "test" \| "cancel" \| "ports" \| "monitor" \| "send" \| "stop" \| "status", `env`?, `port`?, `baud`?, `line`?, `eol`? — see "Firmware" below |
 | `connect` (USB) | `target`: "real", `addr`: "usb:/dev/ttyUSB0" \| "usb" (the first ESP32-looking port) — FWP1 over the USB cable (COBS, 115200). `link` then carries `via` ("usb" \| "wifi" \| "sim"), `error` (port / permission problems), `wifi` (the robot's last Wi-Fi status) and `saved` {last_addr, wifi_addr, wifi_ssid}. An upload borrows the port and the link reconnects after it; a successful upload connects over USB by itself |
+| `pad_link` | `action`: "connect" (`transport`: "usb" \| "bluetooth", `mac`? = a paired controller, default the first) \| "disconnect" (Bluetooth: also disconnects it in BlueZ) \| "pair" (`mac`? ; scans 20 s for a controller in pairing mode, pairs, trusts, connects) \| "pair_cancel" \| "listen" (`on`: auto-connect controllers that appear) \| "refresh" \| "status" → `pad_link` (broadcast); failures set `error` |
 | `usb_ports` | — → `usb_ports` {ports: [{port, chip, likely_esp32, …}]} (to the requester) |
 | `wifi` | `action`: "set" (`ssid`, `password`) \| "forget" \| "status" \| "use" (`addr`?) → `wifi_result` {action, ok, text} to the requester. "set"/"forget" send WIFI_SET over the current link (the password is never stored by Studio); "use" checks the robot answers at its Wi-Fi address, then connects there (saved as the address for next time) |
 
