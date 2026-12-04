@@ -1,7 +1,10 @@
 // Supervisor: state machine, control ownership and safety rules from
 // protocol/PROTOCOL.md ("Control ownership & safety").
 //
-//   BOOT -> IDLE -(ARM)-> ARMED_WAIT -(|pitch-trim|<5° for 0.5 s)-> BALANCING
+//   BOOT -> IDLE -(ARM)-> ARMED_WAIT -(|pitch-trim| within reach, next tick)-> BALANCING
+//     "within reach" = ARM_SELF_START_DEG (capped at fall_angle_deg): the balance loop rights the body by itself,
+//     nobody has to lift it, tilt it or spin a wheel. Further over (lying flat) ARMED_WAIT waits, as before.
+//   BALANCING -(DC duty saturated and the body not moving for STALL_MS)-> IDLE (disarmed: the wheels do nothing)
 //   BALANCING -(|pitch|>fall_angle)-> FALLEN -(armed, upright 1 s)-> BALANCING
 //   any -(ESTOP from anyone)-> ESTOP (latched; only ARM(1) leaves it)
 //   MODE 2 + armed -> WHEELS_TEST (robot on a stand, open loop, no tilt cutoff)
@@ -33,7 +36,14 @@ namespace safety {
 
 constexpr float UPRIGHT_DEG = 5.0f;
 constexpr float PARK_WINDOW_DEG = 2.5f;     // parked on the tail = within this of Config.park_pitch_deg
-constexpr uint32_t ARM_UPRIGHT_MS = 500;    // ARMED_WAIT -> BALANCING
+constexpr uint32_t ARM_UPRIGHT_MS = 500;    // (unused since 0.9.3: ARMED_WAIT starts balancing at once)
+constexpr float ARM_SELF_START_DEG = 45.0f; // ARMED_WAIT -> BALANCING when |pitch - trim| is within this
+// Stall: full duty and the body does not move. The shell Flamys have no encoders, so a dead motor supply looked
+// like full-speed driving (recordings 20261204-173447 from 532 s, -174426, -174523: duty -1 for minutes, pitch
+// still to 0.1 deg). Motors off and disarm instead of spinning on.
+constexpr float STALL_DUTY = 0.95f;
+constexpr float STALL_PITCH_DEG = 3.0f;    // the body moved less than this
+constexpr uint32_t STALL_MS = 2000;
 constexpr uint32_t REARM_UPRIGHT_MS = 1000; // FALLEN -> BALANCING
 constexpr uint32_t PHONE_PRIORITY_MS = 1000;
 constexpr uint32_t LOW_BATT_HOLD_MS = 2000;
@@ -77,6 +87,8 @@ struct TickIn {
   bool imu_ok = true;
   float vbat_mv = 0.0f;
   bool motor_ok = true;
+  // |mean wheel duty| of the previous tick, -1 = not known (no stall check: steppers, encoders)
+  float duty = -1.0f;
 };
 
 struct RxResult {
@@ -180,6 +192,9 @@ class Supervisor {
   bool high_timing_ = false;
   uint32_t high_since_ = 0;
   uint32_t now_ = 0;
+  bool stall_timing_ = false;
+  uint32_t stall_since_ = 0;
+  float stall_pmin_ = 0, stall_pmax_ = 0;
 
   float pitch_ = 0;
   uint8_t skill_req_ = 0;

@@ -184,6 +184,7 @@ struct Rig {
   safety::Supervisor s;
   uint32_t now = 1000;
   float pitch = 0.0f;
+  float duty = -1.0f;  // previous tick's |mean duty|, -1 = not known
   float vbat = 12000.0f;
   bool imu_ok = true;
   uint8_t seq = 0;
@@ -215,6 +216,7 @@ struct Rig {
       in.pitch_deg = pitch;
       in.imu_ok = imu_ok;
       in.vbat_mv = vbat;
+      in.duty = duty;
       s.tick(in);
     }
   }
@@ -240,23 +242,79 @@ static void test_boot_to_idle_and_arm_wait(void) {
   Rig r;
   TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
   TEST_ASSERT_FALSE(r.s.motors_enabled());
-  r.pitch = 20.0f;  // lying on its back
+  r.pitch = 60.0f;  // lying on its back, out of the balance loop's reach
   auto res = r.u8(SRC_PHONE, T_ARM, 1);
   TEST_ASSERT_TRUE(res.ack);
   TEST_ASSERT_EQUAL_INT(ACK_OK, res.status);
   TEST_ASSERT_EQUAL_INT(SRC_PHONE, r.s.owner());
   TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
   r.tick_alive(SRC_PHONE, 400);
-  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());  // not upright: keep waiting
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());  // too far over: keep waiting
   TEST_ASSERT_FALSE(r.s.motors_enabled());
-  r.pitch = 2.0f;
-  r.tick_alive(SRC_PHONE, 90);  // 450 ms
-  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
-  r.tick_alive(SRC_PHONE, 12);  // > 500 ms
+  r.pitch = 30.0f;  // within reach (<= fall_angle 40): balancing on the next tick, nobody lifts it upright
+  r.tick_alive(SRC_PHONE, 1);
   TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
   TEST_ASSERT_TRUE(r.s.motors_enabled());
   TEST_ASSERT_TRUE(r.s.take_reset_request());
   TEST_ASSERT_FALSE(r.s.take_reset_request());
+}
+
+// ARM on a robot resting on its body (the shell rests at about +-27 deg): balancing at once, no lift or wheel spin
+static void test_arm_self_starts_from_rest(void) {
+  for (float rest : {-27.0f, 27.0f, 3.6f}) {
+    Rig r;
+    safety::Config c = r.s.config();
+    c.fall_angle_deg = 180.0f;  // the shell's saved value: the self-start reach stays 45 deg
+    r.s.set_config(c);
+    r.pitch = rest;
+    r.tick(10);
+    r.u8(SRC_STUDIO, T_ARM, 1);
+    r.tick_alive(SRC_STUDIO, 1);
+    TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  }
+  Rig f;
+  safety::Config c = f.s.config();
+  c.fall_angle_deg = 180.0f;
+  f.s.set_config(c);
+  f.pitch = 80.0f;  // flat on its back: wait
+  f.u8(SRC_STUDIO, T_ARM, 1);
+  f.tick_alive(SRC_STUDIO, 100);
+  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, f.s.state());
+}
+
+// Full duty and a body that does not move = the wheels do nothing (motor supply off): disarm after 2 s
+static void test_stall_disarms(void) {
+  Rig r;
+  r.arm_and_balance();
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  r.pitch = -2.5f;
+  r.duty = 1.0f;
+  r.tick_alive(SRC_PHONE, 390);  // 1.95 s
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  r.tick_alive(SRC_PHONE, 20);
+  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+  TEST_ASSERT_FALSE(r.s.armed());
+  TEST_ASSERT_FALSE(r.s.motors_enabled());
+  // re-arm is allowed (supply back on)
+  r.duty = 0.2f;
+  r.u8(SRC_PHONE, T_ARM, 1);
+  r.tick_alive(SRC_PHONE, 1);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+  // full duty while the body swings (righting itself): no stall
+  Rig m;
+  m.arm_and_balance();
+  m.duty = 1.0f;
+  for (int i = 0; i < 1000; ++i) {  // 5 s
+    m.pitch = 20.0f * sinf(i * 0.02f);
+    m.tick_alive(SRC_PHONE, 1);
+  }
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, m.s.state());
+  // duty not known (steppers): never
+  Rig n;
+  n.arm_and_balance();
+  n.duty = -1.0f;
+  n.tick_alive(SRC_PHONE, 1000);
+  TEST_ASSERT_EQUAL_INT(ST_BALANCING, n.s.state());
 }
 
 static void test_drive_ttl_expiry_ramps_to_zero(void) {
@@ -870,6 +928,8 @@ int main(int, char**) {
   RUN_TEST(test_yaw_integral_closes_the_turn_rate_error);
   RUN_TEST(test_controller_is_deterministic);
   RUN_TEST(test_boot_to_idle_and_arm_wait);
+  RUN_TEST(test_arm_self_starts_from_rest);
+  RUN_TEST(test_stall_disarms);
   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
   RUN_TEST(test_direct_quick_reversal_at_full_speed);
   RUN_TEST(test_drive_clamps_and_ttl_cap);

@@ -39,6 +39,7 @@ void Supervisor::enter(uint8_t st) {
   if (st == state_) return;
   state_ = st;
   upright_timing_ = false;
+  stall_timing_ = false;
   skill_req_ = SK_NONE;
   if (st == ST_BALANCING) reset_req_ = true;
   if (st != ST_BALANCING && st != ST_WHEELS_TEST) {
@@ -523,17 +524,32 @@ void Supervisor::tick(const TickIn& in) {
     case ST_ARMED_WAIT:
       if (cfg_.getup_enable && lying()) {  // armed while held, but it fell back over: get up by itself
         start_getup();
-      } else if (upright) {
-        if (!upright_timing_) { upright_timing_ = true; upright_since_ = now; }
-        if (since(now, upright_since_) >= (int32_t)ARM_UPRIGHT_MS) {
-          enter(ST_BALANCING);
-          event("balancing");
-        }
-      } else {
-        upright_timing_ = false;
+      } else if (imu_valid && tilt_from_trim <= fminf(ARM_SELF_START_DEG, cfg_.fall_angle_deg)) {
+        // within reach of the balance loop: start now, it rights the body itself (no lifting, no wheel spin)
+        enter(ST_BALANCING);
+        event("balancing");
       }
       break;
     case ST_BALANCING:
+      if (in.duty >= 0.0f && fabsf(in.duty) >= STALL_DUTY) {
+        if (!stall_timing_) {
+          stall_timing_ = true;
+          stall_since_ = now;
+          stall_pmin_ = stall_pmax_ = in.pitch_deg;
+        }
+        stall_pmin_ = fminf(stall_pmin_, in.pitch_deg);
+        stall_pmax_ = fmaxf(stall_pmax_, in.pitch_deg);
+        if (stall_pmax_ - stall_pmin_ > STALL_PITCH_DEG) {  // the body moves: the wheels are doing something
+          stall_since_ = now;
+          stall_pmin_ = stall_pmax_ = in.pitch_deg;
+        } else if (since(now, stall_since_) >= (int32_t)STALL_MS) {
+          disarm_to(ST_IDLE);
+          event("wheels not moving at full power: motors off (check the motor battery and wires)", EVENT_WARN);
+          break;
+        }
+      } else {
+        stall_timing_ = false;
+      }
       if (fabsf(in.pitch_deg) > cfg_.fall_angle_deg) {
         faults_ |= F_TILT;
         if (cfg_.stand_auto) {

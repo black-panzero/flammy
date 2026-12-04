@@ -233,6 +233,7 @@ void control_task(void*) {
   uint32_t run_epoch = 0;
   uint8_t run_req = 0;
   float direct_v = 0, prev_l = 0, prev_r = 0;
+  float last_duty = -1.0f;  // |mean wheel duty| of the previous tick for the supervisor's stall check (DC only)
 
   uint32_t prof_ms = 0, prof_long = 0;
   for (;;) {
@@ -275,6 +276,7 @@ void control_task(void*) {
     tin.imu_ok = imu_ok;
     tin.vbat_mv = g_vbat_mv;
     tin.motor_ok = g_motor_ok;
+    tin.duty = last_duty;
     uint8_t state, faults, owner, skill_req, stand_override, front_override;
     float cmd_v, cmd_w, stand_rest_override, front_rest_override;
     int16_t skill_arg;
@@ -524,6 +526,9 @@ void control_task(void*) {
     } else {
       prev_l = prev_r = 0;
     }
+#if defined(FLAMY_MOTOR_DC)
+    last_duty = fabsf(0.5f * (duty_l + duty_r));  // signed mean: a spin on the spot is not a stall
+#endif
 
     sec_mark(S_CTRL);
     // 4b. Kickstand servo

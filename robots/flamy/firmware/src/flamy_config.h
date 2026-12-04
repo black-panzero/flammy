@@ -5,7 +5,7 @@
 // that goes onto a robot: robots/flamy_shell/firmware/release.py archives each version once (binaries, source
 // patch, manifest) under releases/<version>/ and refuses to overwrite one, so any flashed build can be put back.
 #ifndef FLAMY_FW_VERSION
-#define FLAMY_FW_VERSION "0.9.2"
+#define FLAMY_FW_VERSION "0.9.3"
 #endif
 
 #if defined(FLAMY_MOTOR_STEPPER) && defined(FLAMY_MOTOR_DC)
