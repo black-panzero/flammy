@@ -277,7 +277,7 @@ export function handle(msg) {
     }
     case 'param_saved': store.set('saved', { ...store.get('params') }); break;
     case 'log':
-      pushLog({ t: msg.t || Date.now() / 1000, level: normLevel(msg.level), source: msg.source || 'studio', text: String(msg.text ?? ''), robot: msg.robot || activeId() });
+      pushLog({ t: msg.t || Date.now() / 1000, level: normLevel(msg.level), source: msg.source || 'studio', text: String(msg.text ?? ''), robot: msg.robot || activeId(), replay: !!msg.replay });
       break;
     case 'phone': store.set('phone', msg); break;
     case 'phone_frame': store.set('frame', msg); break;

@@ -42,7 +42,8 @@ class LogBuffer:
         return entry
 
     def snapshot(self) -> List[Dict[str, Any]]:
-        return list(self.lines)
+        """History for a (re)connecting client, marked `replay`: shown in Logs, never popped up again."""
+        return [{**e, "replay": True} for e in self.lines]
 
 
 class BufferHandler(logging.Handler):

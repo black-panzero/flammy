@@ -65,12 +65,32 @@ export function duration(s) {
   return `${m}:${String(r).padStart(2, '0')}`;
 }
 
+// Toasts stack as a deck in the bottom-right corner: the newest in front, up to two older ones peeking out above
+// it, the rest hidden. The same text again does not add a card: the one showing counts it (x2, x3) and stays up.
 let toastHost;
+const TOAST_DECK = 3;
+function restackToasts() {
+  const live = [...toastHost.children].filter(el => !el.classList.contains('out')).reverse();
+  live.forEach((el, i) => { el.style.setProperty('--depth', i); el.toggleAttribute('data-hidden', i >= TOAST_DECK); el.inert = i > 0; });
+}
 export function toast(text, { tone, icon, ms = 2600 } = {}) {
   if (!toastHost) { toastHost = h('div.toasts', { role: 'status', 'aria-live': 'polite' }); document.body.append(toastHost); }
-  const el = h('div.toast' + (tone ? '.' + tone : ''), icon || null, h('span', text));
+  const same = [...toastHost.children].find(el => !el.classList.contains('out') && el._text === text);
+  if (same) {
+    same._n = (same._n || 1) + 1;
+    setText(same._count, `×${same._n}`); same._count.hidden = false;
+    toastHost.append(same);   // back to the front
+    clearTimeout(same._timer); same._timer = setTimeout(() => dismiss(same), ms);
+    restackToasts();
+    return;
+  }
+  const count = h('span.toast-count', { hidden: true });
+  const el = h('div.toast' + (tone ? '.' + tone : ''), icon || null, h('span', text), count);
+  el._text = text; el._count = count;
   toastHost.append(el);
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 180); }, ms);
+  restackToasts();
+  el._timer = setTimeout(() => dismiss(el), ms);
+  function dismiss(t) { t.classList.add('out'); restackToasts(); setTimeout(() => { t.remove(); }, 180); }
 }
 
 export function copyText(text) {

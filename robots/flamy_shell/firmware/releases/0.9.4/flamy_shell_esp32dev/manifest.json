@@ -31,5 +31,35 @@
     "partitions.bin": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7",
     "source.patch": "8aa2bb574606b6703c2943183355e8b0573d2ae03c6172c1f76c5861f0f8ad52"
   },
-  "flashed": []
+  "flashed": [
+    {
+      "at": "2026-12-04T19:20:49+03:00",
+      "port": "/dev/ttyUSB0"
+    }
+  ],
+  "milestone": {
+    "name": "forward-back-cracked",
+    "date": "2026-12-04",
+    "summary": "First firmware with which Flamy 3 (flamy_shell) drives forward and back on command while balancing (arrow keys; the PS4 controller works less well). Drive law + motor start duty of 0.9.4.",
+    "evidence": "studio/data/workspaces/flamy_shell/recordings/20261204-220959.jsonl (Wi-Fi, 77 s balancing): +0.35 m/s held -> mean duty +0.5..+0.6; -0.35 m/s -> -0.43..-0.70",
+    "robot_params": {
+      "bal_mode": 1.0,
+      "bal_kp": 0.06,
+      "bal_ki": 0.3,
+      "bal_kd": 0.002,
+      "kp_speed": 0.015,
+      "ki_speed": 0.004,
+      "deadband_dc": 0.56,
+      "kp_motor_dc": 0.3,
+      "max_speed_mm_s": 500.0,
+      "max_accel_mm_s2": 300.0,
+      "max_turn_mrad_s": 3000.0,
+      "pitch_trim_deg": 0.0,
+      "fall_angle_deg": 180.0,
+      "kp_yaw": 0.19,
+      "k_yaw": 1.0,
+      "comp_alpha": 0.9938
+    },
+    "known_issue": "standing balance rocks +-4 to 5 deg (5-10 duty reversals a second): next fix"
+  }
 }

@@ -110,6 +110,7 @@ export function topbar({ openPalette, cycleTheme, go }) {
   } }, h('span.track'), h('span.lbl', 'Arm'));
   // the robot says why it did not arm (safety supervisor events)
   bus.on('log', (m) => {
+    if (m.replay) return;  // history sent on (re)connect: it is in Logs, it already popped up when it happened
     if (m.source === 'robot' && /^(arm|mode|calibrate|wheels test) refused/i.test(m.text || '')) toast(m.text.replace(/^./, c => c.toUpperCase()), { tone: 'warn', ms: 4500 });
     else if (m.source === 'studio' && /^Wheels at max speed/.test(m.text || '')) toast(m.text, { tone: 'warn', ms: 9000 });
   });

@@ -437,6 +437,20 @@ only; the floor test is still to do.
 - Still hardware: no speed sensing (speed and odometry stay "not measured"), the L298N, the weight at the axle,
   vbat not wired. Expect slow, soft forward / back (a few 100 mm/s), not a hoverboard.
 
+## 2026-12-04 (22:10): MILESTONE: forward / back works (fw 0.9.4)
+
+- Recording 20261204-220959 (fw 0.9.4, `flamy_shell_esp32dev` 20 kHz build, Wi-Fi 'Code_Zer.0', 77 s balancing,
+  no fall). Darell: forward and back with the arrow keys works; the PS4 controller less well.
+- Forward held at +0.35 m/s (5-17 s, 23-25 s, 70-73 s): mean duty +0.4 to +0.6 a second, body -5 to -17 deg
+  (leaning back against the travel while it accelerates). Back at -0.35 m/s (18-21 s, 74-76 s): mean duty -0.4 to
+  -0.7. The first build where the duty follows the command sign for seconds at a time (0.9.2: mean +0.19 / -0.08).
+- Controller segments (56-58 s, 69-73 s) sent 0.19 and 0.34 m/s (analogue stick, below full) with gaps: weaker
+  and shorter commands than the keys' steady 0.35.
+- Robot settings at the time are stored in `firmware/releases/0.9.4/flamy_shell_esp32dev/manifest.json`
+  ("milestone"): bal_kp 0.06, bal_ki 0.3, bal_kd 0.002, kp_speed 0.015, ki_speed 0.004, deadband_dc 0.56,
+  max_speed 500, max_accel 300, pitch_trim 0. Git tag `flamy3-forward-back`.
+- Next: standing stability (it rocks / "dances" while balancing); analysis in the next entry.
+
 ## Open
 
 - Try the arrows on the restored drive law; check standing and pushes are as before.
