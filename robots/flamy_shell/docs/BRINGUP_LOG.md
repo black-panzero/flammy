@@ -451,6 +451,39 @@ only; the floor test is still to do.
   max_speed 500, max_accel 300, pitch_trim 0. Git tag `flamy3-forward-back`.
 - Next: standing stability (it rocks / "dances" while balancing); analysis in the next entry.
 
+## 2026-12-04 (22:40): why it "dances" while standing (analysis only, nothing changed)
+
+Recording 20261204-220959 (fw 0.9.4), standing with no command 27-56 s and 59-67 s:
+- A steady 5.2 Hz oscillation: pitch -4.2 +-2.8 deg (peaks -9.7 / +1.1), pitch rate +-150 deg/s, 4.5-4.9
+  cycles a second. Loop on time (5.0 ms median, 5.7 ms p99); Wi-Fi gaps do not matter (the loop is on the ESP32).
+- The duty is almost a relay: |duty| 0.60-0.75 in 89 % of samples, under 0.55 in 10 %. Both wheels agree (98 %).
+- Plant measured from the run: body tilt acceleration = -3450 deg/s2 per unit duty, about 20 ms behind the duty
+  (correlation 0.86), and almost no gravity term (the weight is at the axle). The body is a double integrator of
+  the motor reaction torque, not an inverted pendulum that falls by itself.
+- Why that makes a limit cycle: 0.9.4 maps any command above 6 % to 0.56 + 0.44 x command (the motor start duty).
+  The smallest correction the loop can make is a +-0.56 kick = about +-1900 deg/s2. Near upright the loop gain is
+  about 10x the set gains (0.56 / 0.06 + 0.44); with the 20 ms motor lag plus the 25 ms rate filter the loop has no
+  phase left at about 5 Hz, so it bangs between the two kicks. Square-wave estimate at 5.2 Hz: amplitude
+  4/pi x 1900 / (2 pi 5.2)^2 = 2.3 deg up to 3.5 deg at 0.75 duty: what the run shows.
+- Linear part alone (no start duty): bal_kp 0.06 x 3450 -> 2.3 Hz natural, bal_kd 0.002 -> damping 0.24 (low).
+- Compared with earlier builds (same gains): deadband 0.20 (0.9.2, 173447, 181116; 0.1.0 on 17 Nov) rocked slowly,
+  1.1-1.4 Hz, std 4-8 deg (the motors did nothing until the command passed 0.6). 0.9.4's 0.56 swapped that for a
+  smaller, fast 5 Hz shake. Both are the same dead zone, seen from either side of it.
+- Mean -4 deg with pitch_trim 0: with no gravity term any lean is an equilibrium; it sits where the speed
+  regulation's target and the tilt integral leave it. Not a cause of the shaking.
+
+Ways out, for the next step (to try on the fitted model first, then the robot; one at a time):
+1. No code: the 500 Hz PWM build (`flamy_shell_esp32dev_pwm500`, already archived): a lower start duty shrinks the
+   kick. Run the motor start test on both builds and compare.
+2. Settings: under-compensate the start duty (deadband_dc 0.40-0.45) and more damping (bal_kd up, bal_kp down).
+3. Firmware: fade the start duty in over a wider band (DEADBAND_RAMP 0.06 -> 0.15-0.25), a smoothed dead-zone
+   inverse rather than a step; and/or a hold band (|error| < ~1.5 deg and slow: duty 0): with no gravity term the
+   body stays where it is when the wheels stop.
+4. Firmware: small corrections as short full kicks at a low rate (pulse the start duty) instead of a continuous
+   duty that the motor cannot follow.
+5. Hardware (the real cure, as in the evening entry): a DRV8833 / TB6612 driver instead of the L298N, wheel encoders,
+   gear motors with less backlash, weight higher above the axle.
+
 ## Open
 
 - Try the arrows on the restored drive law; check standing and pushes are as before.
