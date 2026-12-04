@@ -16,7 +16,6 @@ void BalanceController::reset(float v_wheel_mm_s) {
   tick_ = 0;  // first step() runs the speed loop immediately
   duty_lp_ = 0;
   rate_lp_ = 0;
-  cmd_ff_ = 0;
 }
 
 // Direct law: PID on the tilt -> motor duty (controller.h). pitch_i_ is ∫e dt [deg·s], v_wheel_ = duty * v_full.
@@ -26,30 +25,34 @@ void BalanceController::reset(float v_wheel_mm_s) {
 Output BalanceController::step_direct(const Gains& g, const Input& in, float dt) {
   Output o;
   const float v_full = g.v_full_mm_s > 1.0f ? g.v_full_mm_s : 1.0f;
-  // Speed regulation (PI on the speed error -> target lean). There are no encoders, so the speed is estimated
-  // from the duty. Without it nothing stops the robot: the stored upright point is never exactly where it
-  // balances, and the tilt integral turns that fraction of a degree into full throttle. The integral part
-  // trims the upright point by itself; the drive command is simply the speed it regulates to.
+  // Speed regulation (PI on the speed error -> target lean): the one path from the drive command to the wheels.
+  // There are no encoders, so the speed is estimated from the duty. Standing, it is what stops the robot (the
+  // stored upright point is never exactly where it balances, and the tilt integral turns that fraction of a
+  // degree into full throttle); its integral trims the upright point by itself. Driving, the command is the
+  // speed it regulates to: under speed it leans the body into the travel, over speed (the stick let go, or a
+  // reversal) it leans it back, at once. This is the hoverboard order: the lean comes first and the wheels follow
+  // it, because a balancing body only gains speed while it leans (speed gained = lean authority x lean x time).
+  //
+  // What was here until 0.9.3 and why it went (pendulum models, test_controller.cpp):
+  //   - a lean proportional to the command and a wheel feedforward on top. The tilt integral cancels a
+  //     feedforward (recording 20261204-173447: 700 mm/s asked, mean duty +0.19 forward and -0.08 back), and the
+  //     extra lean kept accelerating the robot past the commanded speed;
+  //   - "never lean back against the travel while a command is held". With the stick let go the command ramps
+  //     down for a second or two, the robot kept its speed, the speed integral wound up, and the stop came as
+  //     one lurch that reversed the robot (it fell on a forward, stop, back, stop run even with ideal motors).
   const float v_err = duty_lp_ * v_full - in.cmd_v_mm_s;
-  speed_i_ += v_err * dt;
   if (g.ki_speed > 0.0f) {
+    // anti-windup: the integral holds while the regulation is at its limit in that direction
+    const float raw = g.kp_speed * v_err + g.ki_speed * speed_i_;
+    if (!((raw >= DIRECT_MAX_LEAN_DEG && v_err > 0.0f) || (raw <= -DIRECT_MAX_LEAN_DEG && v_err < 0.0f)))
+      speed_i_ += v_err * dt;
     const float i_lim = DIRECT_MAX_LEAN_DEG / g.ki_speed;
     speed_i_ = clampf(speed_i_, -i_lim, i_lim);
   } else {
     speed_i_ = 0;
   }
-  // The drive command leans the target with its own gain, and the regulation's integral works on the difference
-  // to the commanded speed: while the robot is under speed the lean keeps growing until the body tips into the
-  // travel and the wheels follow. This is the law of 2026-11-16 (recording 20261116-141811: +32 % mean duty at
-  // 350 mm/s). Two rewrites of it were tried and were worse: regulating only the speed difference (v0.9.1, +11 %)
-  // and holding the regulation while driving (2026-11-17, 0 %): the tilt integral simply cancels a feedforward
-  // when nothing makes the body lean further.
-  const float reg = clampf(g.kp_speed * duty_lp_ * v_full + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG,
-                           DIRECT_MAX_LEAN_DEG);
-  float lean = clampf(DIRECT_CMD_LEAN_DEG_PER_MM_S * in.cmd_v_mm_s, -DIRECT_CMD_LEAN_MAX_DEG, DIRECT_CMD_LEAN_MAX_DEG) - reg;
-  // while a drive command is held the body is not leaned back against the travel; that is for stopping
-  if (fabsf(in.cmd_v_mm_s) > DIRECT_DRIVE_MIN_MM_S && (in.cmd_v_mm_s > 0.0f ? lean < 0.0f : lean > 0.0f)) lean = 0.0f;
-  target_pitch_ = g.pitch_trim_deg + lean;
+  const float reg = clampf(g.kp_speed * v_err + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
+  target_pitch_ = g.pitch_trim_deg - reg;
   o.target_pitch_deg = target_pitch_;
 
   const float e = in.pitch_deg - target_pitch_;
@@ -57,25 +60,16 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
   // D term fed it straight back to the motors (recording 20261115-043744: 12 duty reversals a second).
   rate_lp_ += (in.pitch_rate_dps - rate_lp_) * clampf(dt / DIRECT_RATE_TAU_S, 0.0f, 1.0f);
   const float pd = g.bal_kp * e + g.bal_kd * rate_lp_;
-  // The drive command also goes onto the wheels, like the turn: the duty that runs them at the commanded speed.
-  // Lean alone did not move this robot (recording 20261115-052816: 4 deg of lean held for 6 s, mean duty under
-  // 10 %): its weight sits low, so a lean gives less torque than the gearbox friction holds.
-  // It goes on through a low-pass, in hoverboard order: the target lean moves at once, the wheels follow. Straight
-  // on, a quick change of command (forward to back, or a faster ramp) drove the wheels against the lean the body
-  // needs to slow down: the body went over the other way (pendulum: falls on a forward-then-back push at any ramp
-  // above 300 mm/s2; with the low-pass it holds 700 mm/s at 1200 mm/s2 and reverses in about 1 s).
-  cmd_ff_ += (in.cmd_v_mm_s - cmd_ff_) * clampf(dt / DIRECT_CMD_FF_TAU_S, 0.0f, 1.0f);
-  const float ff = DIRECT_CMD_FF * cmd_ff_ / v_full;
   if (g.bal_ki > 0.0f) {
     // anti-windup: the integral may use the full duty range, and stops growing while the output is saturated
-    const float raw = pd + g.bal_ki * pitch_i_ + ff;
+    const float raw = pd + g.bal_ki * pitch_i_;
     if (!((raw >= 1.0f && e > 0.0f) || (raw <= -1.0f && e < 0.0f))) pitch_i_ += e * dt;
     const float i_lim = 1.0f / g.bal_ki;
     pitch_i_ = clampf(pitch_i_, -i_lim, i_lim);
   } else {
     pitch_i_ = 0;
   }
-  const float duty = clampf(pd + g.bal_ki * pitch_i_ + ff, -1.0f, 1.0f);
+  const float duty = clampf(pd + g.bal_ki * pitch_i_, -1.0f, 1.0f);
   duty_lp_ += (duty - duty_lp_) * clampf(dt / DIRECT_V_EST_TAU_S, 0.0f, 1.0f);
   v_wheel_ = duty * v_full;
   o.a_cmd = 0.0f;

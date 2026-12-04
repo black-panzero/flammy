@@ -174,8 +174,17 @@ export function liveView(ws) {
   const wheelBtn = h('button.btn.btn-sm', { type: 'button', title: 'Wheels in the air: runs the left wheel forward and back, then the right wheel. All four moves should be equally strong.',
     onclick: () => send({ type: 'wheel_check' }) }, icon('orbit'), 'Wheel check');
   bus.on('wheel_check', (m) => toast(m.step ? `Wheel check ${m.step}/${m.of}: ${m.name}` : 'Wheel check done', { tone: 'ok', ms: 2600 }));
+  // DC motors: the duty at which each wheel starts to turn; sets the robot's deadband_dc from what it measures
+  const startBtn = h('button.btn.btn-sm', { type: 'button', hidden: !/flamy_dc|flamy_shell/.test(id),
+    title: 'Robot on the floor, resting on its body, hands off. Nudges each wheel until it just moves and sets the motor start duty (deadband_dc) from that. Run it after any change to the motors, driver or battery.',
+    onclick: () => send({ type: 'motor_start', on: true }) }, icon('wave'), 'Motor start test');
+  bus.on('motor_start', (m) => {
+    if (m.step) return toast(`Motor start test ${m.step}/${m.of}: ${m.name}`, { tone: 'ok', ms: 2600 });
+    toast(m.deadband != null ? `Motor start duty measured: deadband_dc set to ${m.deadband.toFixed(2)} (was ${m.was.toFixed(2)}). Save it on the Tune page.`
+      : 'Motor start test ended without a result: see the log', { tone: m.deadband != null ? 'ok' : 'warn', ms: 8000 });
+  });
   const uprightRow = h('div.field-row.upright-row', { hidden: !controls.has('mode') },
-    h('div.row-label', h('span', 'Upright'), uprightOut), h('span.upright-btns', tiltBtn, wheelBtn, uprightBtn, forwardBtn));
+    h('div.row-label', h('span', 'Upright'), uprightOut), h('span.upright-btns', tiltBtn, wheelBtn, startBtn, uprightBtn, forwardBtn));
   // every armed run is recorded; its report lands here when the run ends
   bus.on('run_report', (m) => toast(`Run recorded: ${m.summary_line}`, { tone: (m.findings || []).some(f => /^(RUNAWAY|DIRECTION|SATURATION)/.test(f)) ? 'warn' : 'ok', ms: 6000 }));
   let trim = null;
@@ -316,10 +325,10 @@ export function liveView(ws) {
     if (tele.version === lastV || !ws.active() || root.offsetParent === null) return;
     lastV = tele.version;
     const s = tele.latest; if (!s) return;
-    setText(odoSub, `x ${sfmt(s.x_mm / 1000, 2)}  y ${sfmt(s.y_mm / 1000, 2)} m`);
+    setText(odoSub, s.speed_est ? 'no wheel encoders: position not measured' : `x ${sfmt(s.x_mm / 1000, 2)}  y ${sfmt(s.y_mm / 1000, 2)} m`);
     setText(wl, sfmt(s.v_left, 0).padStart(5, ' ')); setText(wr, sfmt(s.v_right, 0).padStart(5, ' '));
     setText(T.rate, sfmt(s.pitch_rate_dps, 1)); setText(T.yaw, sfmt(s.yaw_rate_dps, 1));
-    setText(T.speed, sfmt((s.v_left + s.v_right) / 2, 0)); setText(T.cmd, sfmt(s.cmd_v, 0));
+    setText(T.speed, s.speed_est ? `${sfmt((s.v_left + s.v_right) / 2, 0)} (cmd)` : sfmt((s.v_left + s.v_right) / 2, 0)); setText(T.cmd, sfmt(s.cmd_v, 0));
     setText(T.heading, sfmt(s.heading_deg, 1)); setText(T.loop, String(s.loop_us));
     setText(T.owner, OWNERS[s.owner] || String(s.owner));
     setText(T.faults, (s.fault_names || []).join(', ') || 'none');

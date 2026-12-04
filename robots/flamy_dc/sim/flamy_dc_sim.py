@@ -5,7 +5,7 @@ swaps the plant: this package's MJCF (66 mm wheels, 155.5 mm track, 0.96 kg, TT 
 friction, from robots/flamy/cad with FLAMY_DRIVE=tt) and the motors.
 
 Motor model (replaces the stepper velocity servos): like the DC firmware backend (src/motors_dc.cpp, no encoders)
-  duty   = kp_motor_dc * a_cmd + v_target / DC_V_FULL_MM_S (+- deadband_dc), clamped to +-1
+  command = kp_motor_dc * a_cmd + v_target / DC_V_FULL_MM_S;  duty = +-(deadband_dc + (1 - deadband_dc) |command|)
   torque = T_stall * (duty - w / w_noload), both scaled by battery voltage / 6 V      (a DC motor: speed is NOT servoed)
 and the wheel speed the firmware sees is the command, not the wheel.  The gearbox has play: inside
 `backlash_deg` the motor side spins up on its own inertia and no torque reaches the wheel; once the teeth meet it
@@ -56,18 +56,20 @@ TT_EXTRA = dict(
 )
 
 
+DEADBAND_RAMP = 0.06             # lib/motor_math
+
+
 def dc_duty(a_cmd, v_target_mm_s, kp_motor_dc, deadband_dc, v_full_mm_s):
-    """lib/motor_math dc_duty: acceleration term + speed feed-forward + deadband compensation, clamped to [-1, 1]."""
-    d = kp_motor_dc * a_cmd
+    """lib/motor_math dc_duty: command = acceleration term + speed / v_full; duty = deadband + (1 - deadband) x
+    command (the offset fades in over the first DEADBAND_RAMP of command), signed, at most 1."""
+    c = kp_motor_dc * a_cmd
     if v_full_mm_s > 0:
-        d += v_target_mm_s / v_full_mm_s
-    if d > 1e-3:
-        d += deadband_dc
-    elif d < -1e-3:
-        d -= deadband_dc
-    else:
-        d = 0.0
-    return max(-1.0, min(1.0, d))
+        c += v_target_mm_s / v_full_mm_s
+    m = min(abs(c), 1.0)
+    db = min(max(deadband_dc, 0.0), 0.95)
+    k = 1.0 if m >= DEADBAND_RAMP else m / DEADBAND_RAMP
+    d = db * k + (1.0 - db) * m
+    return -d if c < 0 else d
 
 
 class FlamyDcSim(_flamy.FlamySim):

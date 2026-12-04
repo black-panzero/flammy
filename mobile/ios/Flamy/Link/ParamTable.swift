@@ -60,7 +60,7 @@ struct ParamSpec: Sendable, Identifiable, Hashable {
         .init(id: 22, name: "invert_right", defaultValue: 1, min: 0, max: 1, unit: "", group: .hardware),
         .init(id: 23, name: "max_turn_mrad_s", defaultValue: 3000, min: 100, max: 10000, unit: "mrad/s", group: .limits),
         .init(id: 24, name: "kp_motor_dc", defaultValue: 0.8, min: 0, max: 10, unit: "", group: .dcMotor),
-        .init(id: 25, name: "deadband_dc", defaultValue: 0.06, min: 0, max: 0.5, unit: "duty", group: .dcMotor),
+        .init(id: 25, name: "deadband_dc", defaultValue: 0.06, min: 0, max: 0.9, unit: "duty", group: .dcMotor),
         .init(id: 26, name: "stand_rest_deg", defaultValue: 45, min: 1, max: 60, unit: "deg", group: .stand),
         .init(id: 27, name: "stand_auto", defaultValue: 1, min: 0, max: 1, unit: "", group: .stand),
         .init(id: 28, name: "getup_enable", defaultValue: 1, min: 0, max: 1, unit: "", group: .stand),

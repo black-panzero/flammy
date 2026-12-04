@@ -17,27 +17,29 @@ inline float steps_to_mm(float steps, float wheel_diameter_mm, float steps_per_r
   return steps_per_rev > 0.0f ? steps / steps_per_rev * PI_F * wheel_diameter_mm : 0.0f;
 }
 
-// DC duty (PROTOCOL.md step 4): duty = kp_motor_dc*a_cmd + feedforward + deadband.
-//   feedforward = v_target / v_full  (v_full: wheel speed at 100 % duty, no load)
-//   deadband    = sign(duty) * deadband_dc, added only when |duty| > eps so a
-//                 zero command really is zero.
-// Result clamped to [-1, 1].
+// DC duty (PROTOCOL.md step 4): command = kp_motor_dc*a_cmd + v_target / v_full, then the dead zone is taken out.
+//   v_full      = wheel speed at 100 % duty
+//   deadband_dc = the duty at which the motors start to turn (measured: Studio > Live > Motor start test).
+//   duty        = sign * (deadband_dc + (1 - deadband_dc) * |command|)
+// so the whole command range lands on the part of the duty range where the motors do something, and a full command
+// is full duty. (Until 0.9.3 the deadband was added on top: with the 0.6 these TT motors need on an L298N every
+// command above 0.4 was already full duty.) A zero command is zero duty.
+// The offset fades in over the first DEADBAND_RAMP of command, so a sign change is a steep ramp, not a step. Keep
+// deadband_dc a little UNDER the measured start duty: the steep part then lies where the motors do not move yet.
+// History: added in full at any nonzero command, every reversal jumped the duty by 2 x deadband and kicked the
+// gearbox backlash (recordings 20261116-1416.. -1418).
+constexpr float DEADBAND_RAMP = 0.06f;
 inline float dc_duty(float a_cmd_m_s2, float v_target_mm_s, float kp_motor_dc,
                      float deadband_dc, float v_full_mm_s) {
-  float d = kp_motor_dc * a_cmd_m_s2;
-  if (v_full_mm_s > 0.0f) d += v_target_mm_s / v_full_mm_s;
-  // The deadband offset fades in over the first DEADBAND_RAMP of command. Added in full at any nonzero command,
-  // every sign change jumped the duty by 2 x deadband (0.3 on the L298N build): a kick through the gearbox
-  // backlash at each reversal while balancing.
-  // 0.04 was still close to a step: with both wheels gripping, the 2 x 0.28 jump at each sign change kept a
-  // 5-6 Hz chatter going (recordings 20261116-1416.. -1418: duty swinging +-0.9, 11 reversals a second).
-  const float DEADBAND_RAMP = 0.15f;
-  const float m = d < 0.0f ? -d : d;
+  float c = kp_motor_dc * a_cmd_m_s2;
+  if (v_full_mm_s > 0.0f) c += v_target_mm_s / v_full_mm_s;
+  float m = c < 0.0f ? -c : c;
+  if (m > 1.0f) m = 1.0f;
+  if (deadband_dc < 0.0f) deadband_dc = 0.0f;
+  if (deadband_dc > 0.95f) deadband_dc = 0.95f;
   const float k = m >= DEADBAND_RAMP ? 1.0f : m / DEADBAND_RAMP;
-  d += (d < 0.0f ? -deadband_dc : deadband_dc) * k;
-  if (d > 1.0f) d = 1.0f;
-  if (d < -1.0f) d = -1.0f;
-  return d;
+  const float d = deadband_dc * k + (1.0f - deadband_dc) * m;
+  return c < 0.0f ? -d : d;
 }
 
 }  // namespace motor_math

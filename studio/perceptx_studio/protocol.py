@@ -81,7 +81,7 @@ PARAMS: Dict[int, Tuple[str, float, float, float]] = {
     22: ("invert_right", 1, 0, 1),
     23: ("max_turn_mrad_s", 3000, 100, 10000),
     24: ("kp_motor_dc", 0.8, 0, 10),
-    25: ("deadband_dc", 0.06, 0, 0.5),
+    25: ("deadband_dc", 0.06, 0, 0.9),
     26: ("stand_rest_deg", 45, 1, 60),
     27: ("stand_auto", 1, 0, 1),
     28: ("getup_enable", 1, 0, 1),

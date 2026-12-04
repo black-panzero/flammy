@@ -70,6 +70,7 @@ ACK_OK, ACK_REFUSED, ACK_BAD_PAYLOAD, ACK_NOT_OWNER, ACK_UNKNOWN_SKILL = 0, 1, 2
 UPRIGHT_DEG = 5.0
 PARK_WINDOW_DEG = 2.5
 ARM_UPRIGHT_MS = 500
+ARM_SELF_START_DEG = 45.0  # ARMED_WAIT -> BALANCING within this of the trim (lib/safety)
 REARM_UPRIGHT_MS = 1000
 PHONE_PRIORITY_MS = 1000
 LOW_BATT_HOLD_MS = 2000
@@ -81,6 +82,10 @@ MAX_TTL_MS = 1000
 SPEED_LOOP_DECIMATION = 4
 YAW_TI_S = 0.1             # controller.h: integral time of the turn-rate loop
 YAW_I_MAX_RAD_S = 3.0      # controller.h: the integral term is limited to this much turn rate
+DIRECT_MAX_LEAN_DEG = 12.0  # controller.h, direct law: authority of the speed regulation over the target lean
+DIRECT_RATE_TAU_S = 0.025   # low-pass of the gyro rate in the D term
+DIRECT_V_EST_TAU_S = 0.3    # low-pass of the duty -> speed estimate
+DIRECT_YAW_I_LEAK_S = 1.0   # the turn integral drains at this rate with no turn command
 STEPPER_TRACK_ACCEL_STEPS_S2 = 120000.0
 STEPPER_MIN_SPEED_STEPS_S = 2.0
 STEPPER_MAX_SPEED_STEPS_S = 40000.0
@@ -189,10 +194,14 @@ class BalanceController:
         self.tick = 0
         self.a_cmd = 0.0
         self.yaw_i = 0.0
+        self.duty_lp = 0.0        # direct law: low-passed duty (speed estimate / v_full)
+        self.rate_lp = 0.0        # direct law: low-passed pitch rate for the D term
 
     def step(self, g: dict, pitch, pitch_rate, yaw_rate_dps, v_meas, cmd_v, cmd_w_mrad, dt):
         if not dt > 0:
             dt = 0.005
+        if g.get("bal_mode", 0.0) >= 0.5 and g.get("v_full_mm_s", 0.0) > 1.0:
+            return self.step_direct(g, pitch, pitch_rate, yaw_rate_dps, cmd_v, cmd_w_mrad, dt)
         max_tilt = abs(g["max_tilt_deg"])
         vmax = abs(g["max_speed_mm_s"])
         self.speed_dt_acc += dt
@@ -238,6 +247,55 @@ class BalanceController:
         else:
             self.yaw_i = yaw_i
         return (clampf(self.v_wheel - dv, -vmax, vmax), clampf(self.v_wheel + dv, -vmax, vmax))
+
+
+    def step_direct(self, g: dict, pitch, pitch_rate, yaw_rate_dps, cmd_v, cmd_w_mrad, dt):
+        """control::BalanceController::step_direct (param bal_mode = 1, DC motors without encoders): PID on the
+        tilt -> duty; the speed regulation (speed estimated from the duty) sets the target lean and is the one path
+        from the drive command to the wheels.  g["v_full_mm_s"] = wheel speed at 100 % duty."""
+        vf = g["v_full_mm_s"]
+        v_err = self.duty_lp * vf - cmd_v
+        if g["ki_speed"] > 0:
+            raw = g["kp_speed"] * v_err + g["ki_speed"] * self.speed_i
+            if not ((raw >= DIRECT_MAX_LEAN_DEG and v_err > 0) or (raw <= -DIRECT_MAX_LEAN_DEG and v_err < 0)):
+                self.speed_i += v_err * dt
+            lim = DIRECT_MAX_LEAN_DEG / g["ki_speed"]
+            self.speed_i = clampf(self.speed_i, -lim, lim)
+        else:
+            self.speed_i = 0.0
+        reg = clampf(g["kp_speed"] * v_err + g["ki_speed"] * self.speed_i, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG)
+        self.target_pitch = g["pitch_trim_deg"] - reg
+        e = pitch - self.target_pitch
+        self.rate_lp += (pitch_rate - self.rate_lp) * clampf(dt / DIRECT_RATE_TAU_S, 0.0, 1.0)
+        pd = g["bal_kp"] * e + g["bal_kd"] * self.rate_lp
+        if g["bal_ki"] > 0:
+            raw = pd + g["bal_ki"] * self.pitch_i
+            if not ((raw >= 1.0 and e > 0) or (raw <= -1.0 and e < 0)):
+                self.pitch_i += e * dt
+            lim = 1.0 / g["bal_ki"]
+            self.pitch_i = clampf(self.pitch_i, -lim, lim)
+        else:
+            self.pitch_i = 0.0
+        duty = clampf(pd + g["bal_ki"] * self.pitch_i, -1.0, 1.0)
+        self.duty_lp += (duty - self.duty_lp) * clampf(dt / DIRECT_V_EST_TAU_S, 0.0, 1.0)
+        self.v_wheel = duty * vf
+        self.a_cmd = 0.0
+        err = cmd_w_mrad * 0.001 - math.radians(yaw_rate_dps)
+        yaw_i = 0.0
+        if g["kp_yaw"] > 0:
+            lim = YAW_I_MAX_RAD_S * YAW_TI_S / g["kp_yaw"]
+            yaw_i = clampf(self.yaw_i + err * dt, -lim, lim)
+        if cmd_w_mrad == 0:
+            yaw_i *= 1.0 - clampf(dt / DIRECT_YAW_I_LEAK_S, 0.0, 1.0)
+        dv = yaw_differential(g, cmd_w_mrad, yaw_rate_dps, yaw_i)
+        room = max(0.0, vf - abs(self.v_wheel))
+        if abs(dv) > room:
+            dv = clampf(dv, -room, room)
+            if yaw_i * err < 0 or abs(yaw_i) < abs(self.yaw_i):
+                self.yaw_i = yaw_i
+        else:
+            self.yaw_i = yaw_i
+        return (clampf(self.v_wheel - dv, -vf, vf), clampf(self.v_wheel + dv, -vf, vf))
 
 
 def yaw_differential(g, cmd_w_mrad, yaw_rate_dps, yaw_i=0.0):
@@ -681,14 +739,10 @@ class Supervisor:
         if self.state == S_ARMED_WAIT and c["getup_enable"] >= 0.5 and self.lying():
             self.start_getup()                    # armed while held but it fell back over: get up by itself
         elif self.state == S_ARMED_WAIT:
-            if upright:
-                if not self.upright_timing:
-                    self.upright_timing, self.upright_since = True, now
-                if now - self.upright_since >= ARM_UPRIGHT_MS:
-                    self.enter(S_BALANCING)
-                    self._ev("balancing")
-            else:
-                self.upright_timing = False
+            # within reach of the balance loop: start now, it rights the body itself (firmware 0.9.3)
+            if imu_ok and abs(pitch - c["pitch_trim_deg"]) <= min(ARM_SELF_START_DEG, c["fall_angle_deg"]):
+                self.enter(S_BALANCING)
+                self._ev("balancing")
         elif self.state == S_BALANCING:
             if abs(pitch) > c["fall_angle_deg"]:
                 self.faults |= F_TILT
@@ -1259,6 +1313,8 @@ class FlamySim:
         """One pass of control_task() (src/control.cpp)."""
         now = self._now_ms()
         cfg = self._cfg()
+        if "v_full_mm_s" in self.sim_cfg:      # DC plant (robots/flamy_dc/sim): lets bal_mode = 1 run the direct law
+            cfg["v_full_mm_s"] = self.sim_cfg["v_full_mm_s"]
         # 1. IMU + filter (accel in g, gyro deg/s, bias removed)
         acc, gyr = self._read_imu_true()
         acc = acc + self.rng.normal(0, self.sim_cfg["accel_noise"], 3)

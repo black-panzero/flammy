@@ -24,7 +24,8 @@ export function odometryView(canvas) {
     ctx.clearRect(0, 0, w, h);
     const s = tele.latest;
     const X = tele.trailX, Y = tele.trailY;
-    const rx = s ? s.x_mm / 1000 : 0, ry = s ? s.y_mm / 1000 : 0;
+    // no encoders (s.speed_est): the position is not measured, the robot stays at the origin
+    const rx = s && !s.speed_est ? s.x_mm / 1000 : 0, ry = s && !s.speed_est ? s.y_mm / 1000 : 0;
     // fit: keep the robot and recent trail in view; ease the camera
     let minx = rx, maxx = rx, miny = ry, maxy = ry;
     const from = Math.max(0, X.length - 600);

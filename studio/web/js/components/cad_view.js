@@ -413,7 +413,8 @@ export function cadView(ws) {
       if (q.j.type === 'fixed' || q.j.mimic) continue;
       if (q.wheel) {
         if (live) {
-          const v = (q.wheel.side === 'left' ? s.v_left : s.v_right) || 0;
+          // no encoders: the speed is only the motor command, so the wheels are not turned by it
+          const v = s.speed_est ? 0 : (q.wheel.side === 'left' ? s.v_left : s.v_right) || 0;
           if (Math.abs(v) > 2) { q.value += q.wheel.sign * (v / 1000) / q.wheel.r * dt; moving = true; poseChanged = true; }
         }
         continue;
@@ -431,11 +432,13 @@ export function cadView(ws) {
 
     // odometry: the world slides and turns under a centred robot
     if (live) {
-      const x = (s.x_mm || 0) / 1000, y = (s.y_mm || 0) / 1000, psi = (s.heading_deg || 0) * D2R;
+      // heading is the gyro (measured); position only with encoders, else the grid does not slide
+      const x = s.speed_est ? P.x : (s.x_mm || 0) / 1000, y = s.speed_est ? P.y : (s.y_mm || 0) / 1000;
+      const psi = (s.heading_deg || 0) * D2R;
       const dx = x - P.x, dy = y - P.y;
       if (Math.hypot(dx, dy) > 0.5) { P.x = x; P.y = y; } else { P.x = lowpass(P.x, x, ldt, 0.05); P.y = lowpass(P.y, y, ldt, 0.05); }
       P.psi = P.psi + lowpass(0, wrapPi(psi - P.psi), ldt, 0.05);
-      const sp = ((s.v_left || 0) + (s.v_right || 0)) / 2;
+      const sp = s.speed_est ? 0 : ((s.v_left || 0) + (s.v_right || 0)) / 2;
       if (Math.abs(sp) > 3 || Math.abs(s.yaw_rate_dps || 0) > 1) moving = true;
       S.gridOuter.rotation.z = -P.psi;
       const m = (a) => a - Math.floor(a / GRID) * GRID;
@@ -462,7 +465,7 @@ export function cadView(ws) {
       R.roll.parentElement.hidden = !hasRoll;
       if (hasRoll) setText(R.roll, `${sfmt(s.roll_deg, 1)}°`);
       setText(R.heading, `${Math.round(s.heading_deg || 0)}°`);
-      setText(R.speed, `${(((s.v_left || 0) + (s.v_right || 0)) / 2000).toFixed(2)} m/s`);
+      setText(R.speed, s.speed_est ? 'not measured' : `${(((s.v_left || 0) + (s.v_right || 0)) / 2000).toFixed(2)} m/s`);
     }
 
     if (S.dirty) { S.dirty = false; S.renderer.render(S.scene, S.camera); }

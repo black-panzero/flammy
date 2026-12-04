@@ -23,7 +23,9 @@ S_BALANCING = 3
 IDS = ("flamy", "flamy_dc", "flamy_shell", "flamy_shell_mag")
 RATE_TOL = 0.10
 HEADING_TOL = 0.02
-POS_TOL = {"flamy": 0.05, "flamy_dc": 0.12, "flamy_shell": 0.12, "flamy_shell_mag": 0.12}
+# DC robots without encoders: the odometry is the command, and the sim now runs the firmware's own duty map
+# (the deadband offset fades in over the first 6 % of command), so slow wheels lag their command a little more
+POS_TOL = {"flamy": 0.05, "flamy_dc": 0.12, "flamy_shell": 0.14, "flamy_shell_mag": 0.14}
 SPOT_MM = 25.0
 
 

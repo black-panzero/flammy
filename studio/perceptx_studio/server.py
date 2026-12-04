@@ -1402,6 +1402,8 @@ class Studio:
             await self._tilt_test(bool(msg.get("on")))
         elif t == "wheel_check":   # bench check: each wheel alone, forward then back, see _wheel_loop
             await self._tilt_test(True, wheels=True)
+        elif t == "motor_start":   # measure the duty at which each wheel starts to turn, see _motor_start_loop
+            await self._tilt_test(bool(msg.get("on", True)), start=True)
         elif t == "trim_here":     # "this is upright" (step 1) / "this is leaning forward" (step 2): IMU mounting
             await self._trim_here(ws, 2 if msg.get("forward") else 1)
         elif t == "robot_reset":   # reboot the board over the USB cable (clears latched faults)
@@ -1864,7 +1866,7 @@ class Studio:
         except Exception as e:  # a report must never break Studio
             log.warning("run report for %s failed: %s", path, e)
 
-    async def _tilt_test(self, on: bool, wheels: bool = False) -> None:
+    async def _tilt_test(self, on: bool, wheels: bool = False, start: bool = False) -> None:
         """Tilt test (bench, wheels in the air): the wheels turn at a speed proportional to the lean from the
         upright point, nothing integrates, so they stop when you hold it upright. It checks the signs the
         balance loop relies on: lean forward -> both wheels forward. Runs in the wheels-test mode; ARM is
@@ -1903,9 +1905,10 @@ class Studio:
                             "studio")
             self.broadcast({"type": "tilt_test", "on": False})
             return
-        self._tilt_task = asyncio.create_task(self._wheel_loop() if wheels else self._tilt_loop())
+        self._tilt_task = asyncio.create_task(self._motor_start_loop() if start else
+                                              self._wheel_loop() if wheels else self._tilt_loop())
         self.broadcast({"type": "tilt_test", "on": True})
-        if not wheels:
+        if not wheels and not start:
             self.logbuf.add("info", "tilt test: lean the robot forward and back; the wheels follow the lean", "studio")
 
     async def _wheel_loop(self) -> None:
@@ -1942,6 +1945,110 @@ class Studio:
         self.robot_mode("balance")
         self.broadcast({"type": "tilt_test", "on": False})
         self.broadcast({"type": "wheel_check", "step": 0, "of": len(steps), "name": "done"})
+
+    async def _motor_start_loop(self) -> None:
+        """Motor start test (DC motors, robot on the floor resting on its body): the duty at which each wheel starts
+        to turn, forward and back. A DC gear motor does nothing below that duty, and the firmware takes it out of
+        every command (`deadband_dc`: duty = deadband + (1 - deadband) x command). Set too low, a balancing robot
+        rocks and does not answer forward / back (Flamy 3, BRINGUP_LOG 2026-12-04: 0.60-0.65 real, 0.20 set).
+        How: one wheel gets a small fixed command, the other is held at zero, and `deadband_dc` is raised in small
+        steps; with a small command the duty is the deadband plus a little. The first step at which the gyro sees
+        the robot move (it pivots on the other wheel) is that wheel's start duty. At the end `deadband_dc` is set a
+        little under the lowest of the four (not saved: Tune > Save keeps it)."""
+        V, STEP, STEP_S, D0, D1 = 50.0, 0.01, 0.12, 0.08, 0.90     # the driven wheel is asked for 2 V mm/s
+        MOVE_YAW_DPS, MOVE_PITCH_DEG, UNDER = 4.0, 1.5, 0.93
+        try:
+            pid = registry.resolve_param("deadband_dc", self.schema)
+        except (KeyError, ValueError):
+            pid = None
+        old = self.link.params.get(pid) if pid is not None else None
+        track = float(self.link.params.get(registry.resolve_param("track_mm", self.schema), 150.0)) or 150.0
+        w = V / (track * 0.5) * 1000.0
+        steps = [("Left wheel forward", "duty_l", V, -w), ("Left wheel back", "duty_l", -V, w),
+                 ("Right wheel forward", "duty_r", V, w), ("Right wheel back", "duty_r", -V, -w)]
+        found: Dict[str, Optional[float]] = {}
+        say = lambda step, name, **kw: self.broadcast({"type": "motor_start", "step": step, "of": len(steps),
+                                                       "name": name, **kw})
+        state = lambda: self.last_state or {}
+
+        async def settle(sec: float) -> bool:
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < sec:
+                if state().get("state_name") != "wheels_test":
+                    return False
+                self.link.drive(0.0, 0.0)
+                await asyncio.sleep(0.04)
+            return True
+
+        async def one(key: str, v: float, wz: float) -> Optional[float]:
+            """Raise the deadband until the robot moves. Returns the duty then, None if it never moved."""
+            self.robot_param_set(pid, D0)
+            if not await settle(0.8):
+                raise RuntimeError("left")
+            p0, db, hits = float(state().get("pitch_deg", 0.0)), D0, 0
+            while db <= D1 + 1e-6:
+                self.robot_param_set(pid, db)
+                t0 = time.monotonic()
+                while time.monotonic() - t0 < STEP_S:
+                    st = state()
+                    if st.get("state_name") != "wheels_test":
+                        raise RuntimeError("left")
+                    self.link.drive(v, wz)
+                    moved = abs(float(st.get("yaw_rate_dps", 0.0))) > MOVE_YAW_DPS or \
+                        abs(float(st.get("pitch_deg", p0)) - p0) > MOVE_PITCH_DEG
+                    hits = hits + 1 if moved else 0
+                    if hits >= 2:                             # two samples in a row: not a single noisy reading
+                        duty = abs(float((self.last_telem.get("actuators") or {}).get(key, 0.0))) or db
+                        self.link.drive(0.0, 0.0)
+                        return round(min(duty, db + 0.1), 3)
+                    await asyncio.sleep(0.03)
+                db += STEP
+            self.link.drive(0.0, 0.0)
+            return None
+
+        ok = False
+        try:
+            if pid is None or old is None:
+                self.logbuf.add("warn", "motor start test: this robot has no deadband_dc setting (DC motors only)", "studio")
+            else:
+                self.logbuf.add("info", "motor start test: robot on the floor, resting on its body, hands off. "
+                                "Each wheel is nudged until it just moves", "studio")
+                for i, (name, key, v, wz) in enumerate(steps):
+                    say(i + 1, name)
+                    found[name] = await one(key, v, wz)
+                    self.logbuf.add("info", f"motor start test {i + 1}/4: {name}: " + (
+                        f"starts at duty {found[name]:.2f}" if found[name] is not None else
+                        f"no movement seen up to duty {D1:.2f}"), "studio")
+                ok = True
+        except RuntimeError:
+            self.logbuf.add("warn", "motor start test stopped: the robot left the wheels test", "studio")
+        except asyncio.CancelledError:           # stopped from the UI: _tilt_test(False) disarms
+            self.link.stop_drive()
+            if pid is not None and old is not None:
+                self.robot_param_set(pid, float(old))
+            raise
+        self.link.stop_drive()
+        vals = [v for v in found.values() if v is not None]
+        new = None
+        if ok and len(vals) == len(steps):
+            new = round(max(0.0, min(0.9, UNDER * min(vals))), 2)
+            self.robot_param_set(pid, new)
+            spread = max(vals) - min(vals)
+            self.logbuf.add("info" if spread < 0.12 else "warn",
+                            f"motor start test done: wheels start at duty {min(vals):.2f} to {max(vals):.2f}"
+                            + ("" if spread < 0.12 else " (uneven: check the weaker wheel, its wires and its driver channel)")
+                            + f". deadband_dc set to {new:.2f} (was {float(old):.2f}); Tune > Save keeps it", "studio")
+        elif pid is not None and old is not None:
+            self.robot_param_set(pid, float(old))
+            if ok:
+                self.logbuf.add("warn", "motor start test: not every wheel moved, deadband_dc left at "
+                                f"{float(old):.2f}. The robot must stand on the floor (it has to pivot for the gyro "
+                                "to see a wheel start); if it did, that motor has no power", "studio")
+        self._tilt_task = None
+        self.robot_arm(False)
+        self.robot_mode("balance")
+        self.broadcast({"type": "tilt_test", "on": False})
+        say(0, "done", start=found, deadband=new, was=(float(old) if old is not None else None))
 
     async def _tilt_loop(self) -> None:
         K_MM_S_PER_DEG, DEADBAND_DEG, V_MAX = 40.0, 1.0, 400.0

@@ -1,0 +1,35 @@
+{
+  "version": "0.9.4",
+  "env": "flamy_shell_esp32dev",
+  "chip": "esp32",
+  "built": "2026-12-04T18:32:22+03:00",
+  "git_commit": "cbc56b8e89cf87eceabf1b8796d6a4bc087b4916",
+  "git_dirty_files": [
+    "robots/flamy/firmware/lib/controller/src/controller.cpp",
+    "robots/flamy/firmware/lib/controller/src/controller.h",
+    "robots/flamy/firmware/lib/motor_math/src/motor_math.h",
+    "robots/flamy/firmware/lib/params/src/param_table.cpp",
+    "robots/flamy/firmware/lib/safety/src/safety.cpp",
+    "robots/flamy/firmware/lib/safety/src/safety.h",
+    "robots/flamy/firmware/src/control.cpp",
+    "robots/flamy/firmware/src/flamy_config.h",
+    "robots/flamy/firmware/test/test_controller/test_controller.cpp",
+    "robots/flamy_shell/firmware/platformio.ini"
+  ],
+  "source_patch": "source.patch: apply on git_commit to get the exact sources",
+  "flash_offsets": {
+    "bootloader.bin": "0x1000",
+    "partitions.bin": "0x8000",
+    "boot_app0.bin": "0xe000",
+    "firmware.bin": "0x10000"
+  },
+  "sha256": {
+    "boot_app0.bin": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+    "bootloader.bin": "f7ec7b7d9026e12dd3616bf79cee0e78974a2605afbc2863fcfb0ac9aeb159d4",
+    "firmware.bin": "97267001e87997663aa049a56cca0c6fe78d7469e360747340b51c5f5e5571f9",
+    "firmware.elf": "a7cd4465d048b52e4f95545a2d8b3e4040cef40d6b87b5677d2c1a236797eba0",
+    "partitions.bin": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7",
+    "source.patch": "8aa2bb574606b6703c2943183355e8b0573d2ae03c6172c1f76c5861f0f8ad52"
+  },
+  "flashed": []
+}

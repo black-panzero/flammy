@@ -30,7 +30,7 @@ const Def TABLE[COUNT] = {
     {22, "invert_right", 1.0f, 0.0f, 1.0f},
     {23, "max_turn_mrad_s", 3000.0f, 100.0f, 10000.0f},
     {24, "kp_motor_dc", 0.8f, 0.0f, 10.0f},
-    {25, "deadband_dc", 0.06f, 0.0f, 0.5f},
+    {25, "deadband_dc", 0.06f, 0.0f, 0.9f},
     {26, "stand_rest_deg", 45.0f, 1.0f, 60.0f},
     {27, "stand_auto", 1.0f, 0.0f, 1.0f},
     {28, "getup_enable", 1.0f, 0.0f, 1.0f},
@@ -84,8 +84,8 @@ const Override PROFILE[] = {
     {4, 0.0258f},   // kp_speed
     {5, 0.0011f},   // ki_speed
     {8, -3.5f},      // pitch_trim_deg
-    {11, 700.0f},    // max_speed_mm_s: 54 % of full duty, the rest is kept for balancing (2026-12-04)
-    {12, 1200.0f},   // max_accel_mm_s2: forward to back in about 1 s (300 took 2.3 s; needs the FF low-pass)
+    {11, 500.0f},    // max_speed_mm_s
+    {12, 300.0f},    // max_accel_mm_s2: what a lean of about 10 deg can follow with the weight at the axle (0.9.4)
     {15, 100.0f},    // wheel_diameter_mm
     {16, 149.0f},    // track_mm
     {19, 6600.0f},   // vbat_low_mv

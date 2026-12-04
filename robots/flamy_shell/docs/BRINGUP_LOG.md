@@ -342,6 +342,101 @@ now), Tilt test for wheel directions, then the first floor run. Tune `bal_kp`, t
   set max_accel_mm_s2 back to 300 first if only the old firmware is wanted.
 - Floor test to do: forward full stick 3 s, back 1 s, release; then back; read the recording.
 
+## 2026-12-04 (evening): why forward / back never worked: read of every recording since 15 Nov
+
+- Read: all recordings 20261115 to 20261204 (state frames, robot time `t_ms`), firmware `step_direct`,
+  `motor_math::dc_duty`, `motors_dc.cpp`. No firmware or setting changed.
+- 1. The motors do nothing below about 0.60-0.65 PWM, in both directions, in every run since 15 Nov. Measured from
+  the body's reaction (tilt acceleration against the PWM sent, 20 000 samples a run): 0 deg/s2 up to 0.6, then
+  -2000 to -4500 deg/s2 at 0.7-0.9. `deadband_dc` compensates 0.20 (it was 0.15, then 0.28). As built the robot has
+  an L298N (about 2 V lost of 7.4 V), not the DRV8833 in BUILD.md: 3 V to start a loaded TT motor is 0.6 of what is
+  left. Only 0.6-1.0 of the PWM range does anything.
+- 2. That dead zone is the standing rocking (+-8 deg, 0.7-1.2 s): the body rolls over with the wheels locked until
+  the command passes 0.6, the motors then kick it back at 130 deg/s, and it rolls the other way.
+- 3. A drive command does not reach the wheels. 0.9.2, full stick (20261204-173447, 10-18 s): forward 700 mm/s
+  asked, feedforward +0.54, PWM sent swung -0.7..+0.8 with mean +0.19; back 700 asked, mean PWM -0.08. The tilt
+  integral holds the body at the commanded lean and cancels the feedforward (as found on 17 Nov); the body leaned
+  +10 / -5 deg and the wheels stayed inside the dead zone.
+- 4. Lean cannot move this robot: its weight is at the axle (battery on the floor, below it). The gravity term
+  fitted from motors-idle samples is under about 20 /s2 and changes sign between runs (a 10 cm pendulum: 98).
+  "Lean to go" (hoverboard order) needs the weight well above the axle.
+- 5. The robot has no speed measurement. `v_left` / `v_right`, `x_mm` / `y_mm` are the command integrated
+  (`motors_dc.cpp`: est = command). The "556 mm in 2.6 s" in the entry above is that number, not travel.
+- 6. Turning works because it is closed on the gyro: the yaw integral winds up until the wheels really turn, and
+  nothing in the balance loop opposes it. Even so it gives about a third of the rate asked (39 of 120 deg/s).
+- 7. Other: forward turned the robot in 20261204-163133 (-104 to -121 deg/s with no turn asked; one wheel weaker,
+  as on 16 and 17 Nov). Battery sense reads 572 mV (not wired: no low-battery check). 154125 / 160942 and the runs
+  after 17:43 are full duty with the body still (wheels in the air or no motor power): nothing stops that.
+  Wi-Fi: 99 telemetry gaps over 0.3 s in 165103, longest 6.4 s.
+- What would fix it, in order: fit the DRV8833 (or TB6612) the design names; move the battery up; add wheel
+  encoders, then the cascade law already in `step()` applies. Firmware alone: try `DC_PWM_HZ` 200-500 instead of
+  20 000 (pulses that break the stiction), measure each wheel's start-up PWM, and a drive mode on the tail
+  (three points on the floor, wheels driven directly).
+
+## 2026-12-04 (18:00): arming self-starts; stall cutoff; Studio shows only measured motion (fw 0.9.3)
+
+- Arming bug: ARM went to ARMED_WAIT and waited for the body within 5 deg of upright for 0.5 s. The shell rests
+  on its body at about +-27 deg, so it only started once someone lifted it (recording 20261204-173447: armed at
+  -26 deg, 14 s in ARMED_WAIT until it was picked up).
+- "Fails to arm" now (17:43 on): it did arm and balance, but the wheels had no power. From 532 s in 173447 and in
+  -174426, -174523, -174923 the duty sat at +-1 for minutes with the pitch still to 0.1 deg. Confirmed by Darell:
+  a power problem on the motors. With no encoders the firmware could not tell, and Studio showed the duty-derived
+  speed as motion (1291 mm/s, odometry tens of metres).
+- Firmware 0.9.3 (lib/safety):
+  - ARMED_WAIT -> BALANCING on the next tick when |pitch - trim| <= 45 deg (capped at fall_angle_deg). Further over
+    it waits as before (get-up skills unchanged).
+  - Stall cutoff: DC duty (signed mean of both wheels) >= 0.95 for 2 s while the body moves < 3 deg -> motors off,
+    disarmed, warning "wheels not moving at full power: motors off (check the motor battery and wires)". A body
+    swinging up from rest at full duty is not a stall; a spin on the spot is not either.
+  - Tests: test_arm_self_starts_from_rest, test_stall_disarms; test_boot_to_idle_and_arm_wait updated. Sim twin
+    (robots/flamy/sim/flamy_sim.py) has the same arming rule.
+  - Flashed over USB at 17:55 (`release.py flash 0.9.3`). Not yet seen reporting 0.9.3: the robot was off Wi-Fi
+    and then unplugged right after. Roll back: `release.py flash 0.9.2`.
+- Studio: with a DC robot without encoders (INFO caps bit 0x04 clear) the CAD view no longer spins the wheels or
+  slides the grid, the odometry map keeps the robot at the origin with no trail, and the speed readouts say
+  "not measured" / "(cmd)". Pitch, roll and heading are IMU values and stay live.
+- To check: from rest on its body, ARM -> it should stand up by itself. If the TT motors cannot lift it from
+  27 deg the stall cutoff disarms it after 2 s with the warning; then the reach (ARM_SELF_START_DEG) is the knob.
+
+## 2026-12-04 (18:40): forward / back, the code side: new drive law, motor start duty, start test (fw 0.9.4)
+
+Everything in the evening entry above that code can fix, on the hardware as it is. Not yet on the robot: it was
+unplugged (motor power fault) when this was built. Checked in unit tests and on a model fitted to the recordings
+only; the floor test is still to do.
+
+- Motor map (lib/motor_math `dc_duty`): was duty = command + deadband, clipped. Now duty = deadband + (1 - deadband)
+  x command: the whole command range lands on the range in which the motor turns, and full command is full duty.
+  The offset fades in over the first 6 % of command (was 15 %). `deadband_dc` range is now 0..0.9 (was 0..0.5:
+  the real 0.60-0.65 could not even be entered).
+- Drive law (`step_direct`): the command no longer adds a feedforward duty or its own lean. One speed loop sets the
+  lean: lean = -(kp_speed x (speed - command) + ki_speed x integral), limited to 12 deg, integral held at the limit.
+  Removed: the feedforward (the tilt integral cancelled it), the command lean, and the rule "never lean back while
+  a command is held". With that rule the old law fell on forward-stop-back-stop in the model even with ideal motors.
+- Limits for this body (shell profile and defaults): max_speed 500 mm/s, max_accel 300 mm/s2 (0.9.2's 1200 was
+  checked on a body with its weight 10 cm up; this one can follow about 300). Studio full stick stays 0.35 m/s.
+- Studio > Live > "Motor start test": robot on the floor on its body, hands off. Nudges each wheel, forward and
+  back, raising the duty until the gyro sees the robot move; reports the four start duties and sets `deadband_dc`
+  to 0.93 x the lowest (Tune > Save keeps it). Uneven wheels (> 0.12 apart) are flagged.
+- Build `flamy_shell_esp32dev_pwm500`: the same firmware with the motor PWM at 500 Hz instead of 20 kHz, to try.
+  Low-frequency PWM usually starts these gear motors at a much lower duty (they whine). Compare the start test
+  on both builds; keep the one with the lower start duty.
+- Model (weight at the axle, motors dead below 0.60), stand 4 s, forward 6 s, stop, back 6 s, stop:
+  - 0.9.3 as it was (deadband 0.20 added): rocks 24 deg peak to peak standing, +17 mm/s forward. Matches the robot.
+  - 0.9.4 with deadband 0.56-0.60: rocks 3-7 deg, drives 1.3-1.6 m forward and 1.5-1.9 m back, worst tilt 8 deg.
+  - The result depends on the deadband being close: 0.56 set against a real 0.65 rocks 15 deg and drives about half
+    as far. Hence the start test, and repeat it when the battery is low or the driver changes.
+- Tests: 70 native (new: test_direct_forward_stop_back_stop, test_direct_drives_the_shell_as_built, the duty map),
+  studio/tests/test_motor_start.py. The sims (flamy_sim.py, flamy_dc_sim.py) run the same law and duty map.
+- On the robot, in this order:
+  1. Motor power fixed. `python3 release.py flash 0.9.4` (USB). Roll back: `release.py flash 0.9.3`.
+  2. Live > Motor start test, on the floor. Expect about 0.60; deadband_dc becomes about 0.56.
+  3. Tune: max_speed_mm_s 500, max_accel_mm_s2 300, kp_speed 0.015, ki_speed 0.004 (the robot's saved values
+     override the new defaults). Save.
+  4. Arm, stand, then forward and back at half stick.
+  5. Optional: `release.py flash 0.9.4 --env flamy_shell_esp32dev_pwm500`, start test again, compare.
+- Still hardware: no speed sensing (speed and odometry stay "not measured"), the L298N, the weight at the axle,
+  vbat not wired. Expect slow, soft forward / back (a few 100 mm/s), not a hoverboard.
+
 ## Open
 
 - Try the arrows on the restored drive law; check standing and pushes are as before.

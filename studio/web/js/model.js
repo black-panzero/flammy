@@ -346,7 +346,8 @@ function onState(s) {
   tele.yaw.push(s.yaw_rate_dps || 0); tele.cmd_w.push((s.cmd_w || 0) * 0.0573); // mrad/s → deg/s
   const x = s.x_mm || 0, y = s.y_mm || 0;
   const L = tele.trailX.length;
-  if (!L || Math.hypot(x - tele.trailX[L - 1], y - tele.trailY[L - 1]) > 8) {
+  s.speed_est = !speedMeasured();
+  if (s.speed_est) { /* no measured position: no trail */ } else if (!L || Math.hypot(x - tele.trailX[L - 1], y - tele.trailY[L - 1]) > 8) {
     tele.trailX.push(x); tele.trailY.push(y);
     if (tele.trailX.length > 3000) { tele.trailX.splice(0, 500); tele.trailY.splice(0, 500); }
   }
@@ -373,6 +374,16 @@ function mergeHistory(d) {
     list.sort((a, b) => (b.t || 0) - (a.t || 0));
     store.set('missions', list);
   }
+}
+
+// Wheel speed / position are measured only with encoders (INFO caps bit 0x04) or steppers. A DC robot without
+// encoders (the shell Flamys) reports speeds worked out from the motor command: they say "moving" when the wheels
+// have no power, are held or slip. Views use this to show only what was measured (pitch, heading: IMU).
+const CAP_ENCODERS = 0x04;
+export function speedMeasured() {
+  const i = store.get('info');
+  if (!i || i.motor !== 'dc' || typeof i.caps !== 'number') return true;
+  return (i.caps & CAP_ENCODERS) !== 0;
 }
 
 export function resetTrail() { tele.trailX.length = 0; tele.trailY.length = 0; }

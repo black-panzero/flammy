@@ -131,7 +131,7 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 22 | invert_right | 1 | 0 | 1 | |
 | 23 | max_turn_mrad_s | 3000 | 100 | 10000 | |
 | 24 | kp_motor_dc | 0.8 | 0 | 10 | DC only: wheel accel cmd → PWM duty |
-| 25 | deadband_dc | 0.06 | 0 | 0.5 | DC only: PWM duty deadband |
+| 25 | deadband_dc | 0.06 | 0 | 0.9 | DC only: the PWM duty at which the motors start to turn. duty = deadband + (1 - deadband) x command, so the command range covers the part of the duty range that moves the wheels. Measure it (Studio: Live > Motor start test) and set it a little under |
 | 26 | stand_rest_deg | 45 | 1 | 60 | body angle from the ground when resting on the kickstand (90 = upright) |
 | 27 | stand_auto | 1 | 0 | 1 | 1: firmware deploys the stand on a fall / disarm and stows it when balancing |
 | 28 | getup_enable | 1 | 0 | 1 | 1: ARM while RESTING / FALLEN runs the get_up skill |
@@ -180,7 +180,9 @@ BALANCING --ARM(0), stand_auto--> LOWERING(rest_down: stand to the ground, lean 
 RESTING | FALLEN | IDLE-lying --ARM(1) or SKILL get_up, getup_enable--> GETTING_UP(get_up) --> BALANCING (stand stows)
 GETTING_UP --fails getup_max_tries times--> FALLEN (+ LOG warn, disarmed)
 ESTOP (any state) --> motors off, stand goes to / stays DEPLOYED (the safe state), latched until ARM(1)
-IDLE --ARM(1), upright--> ARMED_WAIT --upright 0.5 s--> BALANCING   (as before)
+IDLE --ARM(1)--> ARMED_WAIT --within 45 deg (or fall_angle_deg) of upright, next tick--> BALANCING   (fw 0.9.3: the
+                                        balance loop rights the body itself; no lifting or wheel spin)
+BALANCING --DC duty saturated, body still (< 3 deg) for 2 s--> IDLE, disarmed ("wheels not moving at full power")
 ```
 
 **Parking leg (Flamy 1, 2 and 3 as built: the stand servo is an MG90S).** An MG90S cannot lift the body or stop a

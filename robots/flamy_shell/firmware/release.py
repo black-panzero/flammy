@@ -39,7 +39,7 @@ DEFAULT_ENV = "flamy_shell_esp32dev"
 # ESP32 (classic) layout; the S3 bootloader sits at 0x0
 OFFSETS = {"esp32": {"bootloader.bin": 0x1000, "partitions.bin": 0x8000, "boot_app0.bin": 0xE000, "firmware.bin": 0x10000},
            "esp32s3": {"bootloader.bin": 0x0, "partitions.bin": 0x8000, "boot_app0.bin": 0xE000, "firmware.bin": 0x10000}}
-CHIP = {"flamy_shell_esp32dev": "esp32", "flamy_shell_esp32s3": "esp32s3"}
+CHIP = {"flamy_shell_esp32dev": "esp32", "flamy_shell_esp32dev_pwm500": "esp32", "flamy_shell_esp32s3": "esp32s3"}
 
 
 def version() -> str:

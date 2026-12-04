@@ -37,17 +37,20 @@ left / right = duty -+ yaw differential (unchanged PI on the gyro turn rate)
   (recording 20261115-024237, 11 episodes).
 - **Bench behaviour.** Held away from its upright point the integral winds the wheels up to full speed. That is
   inherent to a law that can balance. Use the Tilt test on the bench; arm on the floor.
-- **Deadband.** `deadband_dc` is added to any nonzero duty by the motor backend, as before.
+- **Deadband.** From 0.9.4 the motor backend maps the command onto the range in which the motor turns:
+  duty = `deadband_dc` + (1 - `deadband_dc`) x command. `deadband_dc` must be close to the real start duty
+  (Flamy 3 on the L298N: 0.60-0.65); Studio > Live > Motor start test measures and sets it.
 - **Speed regulation.** The stored upright point is never exactly the balance point, and the tilt integral turns
   a fraction of a degree into full throttle (recording 20261115-031108: +0.7 deg, 16 % to 100 % duty in 3 s).
   The PI on the estimated speed leans the target against the motion and trims the upright point by itself. On the
   pendulum model with a 1 to 3 deg wrong upright point it stops within 0.2-0.5 m; without it, it runs away.
   Values on the robot: `kp_speed` 0.0258 (profile default), `ki_speed` 0.008 (set by hand; the profile default
   0.0011 is stable but slow).
-- **Driving.** DRIVE leans the target into the travel (0.015 deg per mm/s, up to 6 deg), adds the commanded
-  speed to the duty, and is the speed the regulation holds: while under speed its integral grows the lean until
-  the body tips into the travel and the wheels follow. A held command never leans the target back against the
-  travel. Two other forms were tried on 2026-11-17 and drove worse (BRINGUP_LOG.md).
+- **Driving (from 0.9.4).** DRIVE is only the speed the regulation holds: lean = -(kp_speed x (speed - command)
+  + ki_speed x integral), limited to 12 deg, in both directions at any time. No feedforward duty (the tilt integral
+  cancelled it) and no separate command lean. The earlier forms (command lean + feedforward + "never lean back
+  while a command is held") fell on forward-stop-back-stop in the model and never drove the robot
+  (BRINGUP_LOG.md, 2026-12-04).
 - **Fall cut-off, arming, parking tail, skills:** unchanged (the supervisor is untouched).
 
 ## Parameters (new, ids 38-41)

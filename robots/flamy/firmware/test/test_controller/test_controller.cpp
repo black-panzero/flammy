@@ -533,49 +533,132 @@ static void test_direct_holds_position_with_a_wrong_upright_point(void) {
   TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 30.0f, 1.0f) > 30.0f || g_pend_travel_m > 5.0f);
 }
 
-static void test_direct_drive_command_sets_the_speed(void) {
-  const control::Gains g = direct_gains();
-  TEST_ASSERT_TRUE(direct_pendulum(g, 0.0f, 15.0f, 0.5f, 300.0f) < 10.0f);
-  // 300 mm/s commanded: it drives near that, balanced (the speed is set by the feedforward, not regulated)
-  TEST_ASSERT_FLOAT_WITHIN(0.05, 0.30f, g_pend_speed_m_s);
-}
-
-// The controller's forward push, then a quick back push, at the shell's ramp and top speed (2026-12-04 recordings:
-// a 1 s back push after forward never reached zero at 300 mm/s2). With the wheel feedforward straight on, the
-// body went over on the reversal at any ramp above 300 mm/s2; through the low-pass it holds.
-static void test_direct_quick_reversal_at_full_speed(void) {
-  control::Gains g = direct_gains();
-  // the values saved on the robot (BRINGUP_LOG: 2026-11-15 smoothing, 2026-11-16 15:00)
-  g.bal_kp = 0.06f;
-  g.bal_ki = 0.3f;
-  g.bal_kd = 0.002f;
-  g.kp_speed = 0.008f;
-  g.ki_speed = 0.004f;
+// Driving on the direct law. Plant: l·θ'' = grav·θ - a with l = 0.10 m; `grav` is the lean authority (speed gained
+// per rad of lean per second): 9.81 with the weight 10 cm above the axle, about 1.6 on the shell Flamy as built
+// (weight at the axle; fitted from the recordings of 2026-12-04). Motors: a speed source with a short lag that does
+// nothing below `dead` duty (TT motors on the L298N: 0.60-0.65), driven through motor_math::dc_duty with
+// `deadband` as the firmware's compensation. Script: stand 4 s, forward 6 s, stop 3 s, back 6 s, stop 3 s.
+struct DriveRun {
+  bool fell = false;
+  float stand_rock_deg = 0;   // peak to peak, 1-4 s
+  float fwd_m = 0, back_m = 0;  // travel in the forward / back part
+  float fwd_v = 0, back_v = 0;  // mean speed over the last 2 s of each [m/s]
+  float stop_v = 0;             // |speed| 3 s after the last stop
+  float worst_deg = 0;
+  float overshoot_v = 0;        // fastest it ran the WRONG way in the 3 s after the forward part [m/s]
+};
+static DriveRun drive_run(control::Gains g, float grav, float dead, float deadband, float vmax, float accel,
+                          bool old_map = false) {
   control::BalanceController c;
   c.reset();
-  const float dt = 0.005f, len = 0.10f, grav = 9.81f, lag = 0.05f, vmax = 700.0f, accel = 1200.0f;
-  float th = 0, om = 0, v = 0, cmd = 0, top = 0, worst = 0, back_at = -1;
-  for (int i = 0; i < 1800; ++i) {
+  DriveRun r;
+  const float dt = 0.005f, len = 0.10f, lag = 0.05f;
+  float th = 0, om = 0, v = 0, cmd = 0, x = 0, pmin = 99, pmax = -99, x4 = 0, x10 = 0, x13 = 0, x19 = 0;
+  int nf = 0, nb = 0;
+  for (int i = 0; i < 4400; ++i) {
     const float t = i * dt;
-    const float want = t < 1 ? 0 : t < 5 ? vmax : t < 6 ? -vmax : 0;   // stand, forward 4 s, back 1 s, let go
+    const float want = t < 4 ? 0 : t < 10 ? vmax : t < 13 ? 0 : t < 19 ? -vmax : 0;
     cmd = cmd < want ? fminf(cmd + accel * dt, want) : fmaxf(cmd - accel * dt, want);
     control::Input in;
-    in.pitch_deg = th / control::DEG2RAD + 0.5f;
+    in.pitch_deg = th / control::DEG2RAD + 0.5f;              // the stored upright point is half a degree off
     in.pitch_rate_dps = om / control::DEG2RAD;
     in.cmd_v_mm_s = cmd;
     const control::Output o = c.step(g, in, dt);
-    const float a = (o.v_wheel_mm_s * 0.001f - v) / lag;
+    float duty;
+    if (old_map) {                                            // 0.9.3: the deadband added on top
+      duty = o.v_wheel_mm_s / g.v_full_mm_s;
+      const float m = fabsf(duty);
+      duty = control::clampf(duty + (duty < 0 ? -deadband : deadband) * (m >= 0.15f ? 1.0f : m / 0.15f), -1, 1);
+    } else {
+      duty = motor_math::dc_duty(0, o.v_wheel_mm_s, 0, deadband, g.v_full_mm_s);
+    }
+    const float moved = fabsf(duty) > dead ? (fabsf(duty) - dead) / (1.0f - dead) : 0.0f;   // the real motor
+    const float vt = (duty < 0 ? -moved : moved) * g.v_full_mm_s * 0.001f;
+    const float a = (vt - v) / lag;
     v += a * dt;
+    x += v * dt;
     om += (grav * th - a) / len * dt;
     th += om * dt;
-    TEST_ASSERT_TRUE(fabsf(th) < 1.0f);                       // never falls
-    if (t > 4.0f && t < 5.0f && v > top) top = v;
-    if (back_at < 0 && t > 5.0f && v < 0.0f) back_at = t - 5.0f;
-    if (fabsf(th / control::DEG2RAD) > worst) worst = fabsf(th / control::DEG2RAD);
+    if (fabsf(th) > 1.0f) { r.fell = true; return r; }
+    const float deg = th / control::DEG2RAD;
+    if (fabsf(deg) > r.worst_deg) r.worst_deg = fabsf(deg);
+    if (t >= 1 && t < 4) { pmin = fminf(pmin, deg); pmax = fmaxf(pmax, deg); }
+    if (i == 800) x4 = x;
+    if (i == 2000) x10 = x;
+    if (i == 2600) x13 = x;
+    if (i == 3800) x19 = x;
+    if (t >= 8 && t < 10) { r.fwd_v += v; ++nf; }
+    if (t >= 17 && t < 19) { r.back_v += v; ++nb; }
+    if (t >= 10 && t < 13 && -v > r.overshoot_v) r.overshoot_v = -v;
   }
-  TEST_ASSERT_TRUE(top > 0.6f);                               // reaches its top speed
-  TEST_ASSERT_TRUE(back_at > 0.0f && back_at < 1.5f);         // moving back within 1.5 s of the back push
-  TEST_ASSERT_TRUE(worst < 25.0f);
+  r.stand_rock_deg = pmax - pmin;
+  r.fwd_m = x10 - x4;
+  r.back_m = x19 - x13;
+  r.fwd_v /= nf;
+  r.back_v /= nb;
+  r.stop_v = fabsf(v);
+  return r;
+}
+
+// the shell robot's values (BRINGUP_LOG: 2026-11-16 15:00, and kp_speed from the 0.9.4 entry)
+static control::Gains shell_gains() {
+  control::Gains g = direct_gains();
+  g.bal_kp = 0.06f;
+  g.bal_ki = 0.3f;
+  g.bal_kd = 0.002f;
+  g.kp_speed = 0.015f;
+  g.ki_speed = 0.004f;
+  return g;
+}
+
+static void test_direct_drive_command_sets_the_speed(void) {
+  const control::Gains g = direct_gains();
+  TEST_ASSERT_TRUE(direct_pendulum(g, 0.0f, 15.0f, 0.5f, 300.0f) < 10.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.03, 0.30f, g_pend_speed_m_s);   // regulated to the commanded speed, balanced
+  TEST_ASSERT_TRUE(direct_pendulum(g, 0.0f, 15.0f, 0.5f, -300.0f) < 10.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.03, 0.30f, g_pend_speed_m_s);
+}
+
+// Forward, stop, back, stop with ideal motors, from a body with its weight well up (9.81) to the shell as built
+// (1.6) and below. Until 0.9.3 this run fell at every one of these, at the stop or on the way back.
+static void test_direct_forward_stop_back_stop(void) {
+  for (float grav : {9.81f, 4.0f, 1.6f}) {
+    for (float accel : {300.0f, 1200.0f}) {
+      for (float vmax : {350.0f, 500.0f}) {
+        const DriveRun r = drive_run(shell_gains(), grav, 0.0f, 0.0f, vmax, accel);
+        TEST_ASSERT_FALSE(r.fell);
+        TEST_ASSERT_TRUE(r.fwd_m > 0.8f);                     // it went forward
+        TEST_ASSERT_TRUE(r.back_m < -0.8f);                   // and back
+        TEST_ASSERT_TRUE(r.fwd_v > 0.6f * vmax * 0.001f && r.back_v < -0.6f * vmax * 0.001f);
+        TEST_ASSERT_TRUE(r.worst_deg < 20.0f);
+        TEST_ASSERT_TRUE(r.stop_v < 0.3f);                    // and comes to a stand after the last stop
+      }
+    }
+  }
+  // the stick let go: it brakes while the command ramps down, not in one lurch at the end that reverses it
+  const DriveRun r = drive_run(shell_gains(), 9.81f, 0.0f, 0.0f, 500.0f, 300.0f);
+  TEST_ASSERT_TRUE(r.overshoot_v < 0.25f);
+}
+
+// The shell Flamy as built: weight at the axle, motors that do nothing below 0.6 duty.
+static void test_direct_drives_the_shell_as_built(void) {
+  const float grav = 1.6f, dead = 0.6f;
+  // compensated a little under the real start duty (what Studio's motor start test sets): calm, and it drives
+  for (float deadband : {0.54f, 0.56f, 0.60f}) {
+    const DriveRun r = drive_run(shell_gains(), grav, dead, deadband, 350.0f, 300.0f);
+    TEST_ASSERT_FALSE(r.fell);
+    TEST_ASSERT_TRUE(r.stand_rock_deg < 12.0f);
+    TEST_ASSERT_TRUE(r.fwd_m > 0.6f && r.fwd_v > 0.15f);
+    TEST_ASSERT_TRUE(r.back_m < -0.6f && r.back_v < -0.15f);
+    TEST_ASSERT_TRUE(r.worst_deg < 20.0f);
+  }
+  // what was on the robot until 2026-12-04 (0.20 added on top): it rocks hard standing, as recorded (+-8 deg)
+  const DriveRun was = drive_run(shell_gains(), grav, dead, 0.20f, 350.0f, 300.0f, true);
+  TEST_ASSERT_TRUE(was.fell || was.stand_rock_deg > 15.0f);
+  // a start duty that has halved (better driver, lower PWM frequency) with the compensation following it
+  const DriveRun half = drive_run(shell_gains(), grav, 0.3f, 0.28f, 350.0f, 300.0f);
+  TEST_ASSERT_FALSE(half.fell);
+  TEST_ASSERT_TRUE(half.stand_rock_deg < 5.0f && half.fwd_m > 0.6f && half.back_m < -0.6f);
 }
 
 static void test_direct_drive_command_leans_the_target(void) {
@@ -585,40 +668,28 @@ static void test_direct_drive_command_leans_the_target(void) {
   control::Input in;
   in.cmd_v_mm_s = 100.0f;
   const control::Output o = c.step(g, in, 0.005f);
-  TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);  // lean forward to go: 0.015 deg per mm/s
-  {  // driving never leans the body against the travel, even when it runs faster than commanded
+  // lean forward to go: kp_speed deg per mm/s under the commanded speed (the integral adds to it with time)
+  TEST_ASSERT_FLOAT_WITHIN(0.02, g.kp_speed * 100.0f, o.target_pitch_deg);
+  {  // over the commanded speed it leans back at once, also while a command is held (braking, reversals)
     control::BalanceController d;
     d.reset();
     control::Input id;
     id.cmd_v_mm_s = 100.0f;
     id.pitch_deg = 20.0f;                                     // held forward: the duty (speed estimate) saturates
     float lowest = 99.0f;
-    for (int k = 0; k < 2000; ++k) {
-      const float t = d.step(g, id, 0.005f).target_pitch_deg;
-      if (t < lowest) lowest = t;
-    }
-    TEST_ASSERT_TRUE(lowest >= g.pitch_trim_deg - 1e-4f);
-    id.cmd_v_mm_s = -100.0f;
-    id.pitch_deg = -20.0f;
-    float highest = -99.0f;
-    for (int k = 0; k < 2000; ++k) {
-      const float t = d.step(g, id, 0.005f).target_pitch_deg;
-      if (t > highest) highest = t;
-    }
-    TEST_ASSERT_TRUE(highest <= g.pitch_trim_deg + 1e-4f);
+    for (int k = 0; k < 2000; ++k) lowest = fminf(lowest, d.step(g, id, 0.005f).target_pitch_deg);
+    TEST_ASSERT_TRUE(lowest < g.pitch_trim_deg - 5.0f);
+    TEST_ASSERT_TRUE(lowest >= g.pitch_trim_deg - control::DIRECT_MAX_LEAN_DEG - 1e-3f);   // within its limit
   }
-  {  // the commanded lean still applies when the speed regulation is at its limit
+  {  // the speed integral does not wind past the limit: it comes off the limit as soon as the error turns
     control::BalanceController s2;
     s2.reset();
     control::Gains g2 = direct_gains();
     control::Input i2;
     i2.pitch_deg = 30.0f;                                     // held far forward: duty and the regulation saturate
     for (int k = 0; k < 4000; ++k) s2.step(g2, i2, 0.005f);
-    const float base = s2.step(g2, i2, 0.005f).target_pitch_deg;
-    i2.cmd_v_mm_s = 200.0f;
-    // (the regulation alone holds the target 12 deg back; a forward command brings it at least to upright)
-    TEST_ASSERT_TRUE(base < -11.0f);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, g2.pitch_trim_deg, s2.step(g2, i2, 0.005f).target_pitch_deg);
+    TEST_ASSERT_TRUE(s2.step(g2, i2, 0.005f).target_pitch_deg < -11.0f);
+    TEST_ASSERT_TRUE(fabsf(g2.ki_speed * s2.speed_integral()) <= control::DIRECT_MAX_LEAN_DEG + 1e-3f);
   }
   {  // take_speed_trim moves the learned angle into the upright point without changing the target
     control::BalanceController s3;
@@ -634,22 +705,16 @@ static void test_direct_drive_command_leans_the_target(void) {
     g3.pitch_trim_deg += c;
     TEST_ASSERT_FLOAT_WITHIN(0.15f, before, s3.step(g3, i3, 0.005f).target_pitch_deg);
   }
-  // the command also drives the wheels: at the upright point with no error, a back command gives backward duty,
-  // through the feedforward low-pass (hoverboard order: the lean moves at once, the wheels follow)
-  {
+  {  // the command reaches the wheels through the lean only
     control::BalanceController d;
     d.reset();
     control::Gains gd = direct_gains();
-    gd.bal_ki = 0.0f;                                         // the feedforward alone (no integral at a held lean)
-    gd.kp_speed = gd.ki_speed = 0.0f;
     control::Input id;
-    id.pitch_deg = gd.pitch_trim_deg + control::DIRECT_CMD_LEAN_DEG_PER_MM_S * -200.0f;  // already at the target lean
     id.cmd_v_mm_s = -200.0f;
     const control::Output first = d.step(gd, id, 0.005f);
-    TEST_ASSERT_TRUE(first.v_wheel_mm_s < 0.0f && first.v_wheel_mm_s > -20.0f);  // starts backward, not a jump
-    control::Output od = first;
-    for (int k = 0; k < 800; ++k) od = d.step(gd, id, 0.005f);              // 4 s = 5 time constants
-    TEST_ASSERT_FLOAT_WITHIN(5.0f, -200.0f, od.v_wheel_mm_s);
+    TEST_ASSERT_TRUE(first.target_pitch_deg < 0.0f);          // leans back to go back
+    TEST_ASSERT_TRUE(first.v_wheel_mm_s > 0.0f);              // the wheels first step forward, under the lean
+    TEST_ASSERT_TRUE(first.v_wheel_mm_s < 0.5f * gd.v_full_mm_s);
   }
   TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, o.a_cmd);
   in.cmd_w_mrad_s = 1000.0f;                                  // turning: right wheel faster
@@ -859,12 +924,17 @@ static void test_motor_math(void) {
   // 90 mm wheel, 3200 steps/rev: 282.74 mm per rev
   TEST_ASSERT_FLOAT_WITHIN(0.01, 3200.0, motor_math::mm_s_to_steps_s(282.743f, 90.0f, 3200.0f));
   TEST_ASSERT_FLOAT_WITHIN(0.01, 282.743, motor_math::steps_to_mm(3200.0f, 90.0f, 3200.0f));
-  // DC duty: zero is zero (no deadband kick), deadband added with sign
+  // DC duty: zero is zero; the command range lands on [deadband, 1], signed; a full command is full duty
   TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, motor_math::dc_duty(0, 0, 0.8f, 0.06f, 1500));
-  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.8f * 0.5f + 0.06f, motor_math::dc_duty(0.5f, 0, 0.8f, 0.06f, 1500));
-  TEST_ASSERT_FLOAT_WITHIN(1e-5, -(0.8f * 0.5f + 0.06f), motor_math::dc_duty(-0.5f, 0, 0.8f, 0.06f, 1500));
-  TEST_ASSERT_FLOAT_WITHIN(1e-5, 750.0f / 1500.0f + 0.06f, motor_math::dc_duty(0, 750, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.06f + 0.94f * 0.4f, motor_math::dc_duty(0.5f, 0, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, -(0.06f + 0.94f * 0.4f), motor_math::dc_duty(-0.5f, 0, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.06f + 0.94f * 0.5f, motor_math::dc_duty(0, 750, 0.8f, 0.06f, 1500));
   TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0, motor_math::dc_duty(10, 0, 0.8f, 0.06f, 1500));
+  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.6f + 0.4f * 0.5f, motor_math::dc_duty(0, 750, 0, 0.6f, 1500));   // TT on an L298N
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0, motor_math::dc_duty(0, 1500, 0, 0.6f, 1500));
+  TEST_ASSERT_TRUE(motor_math::dc_duty(0, 1400, 0, 0.6f, 1500) < 1.0f);                        // no early saturation
+  // a sign change is a ramp, not a step: half the fade-in gives half the offset
+  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.3f + 0.4f * 0.03f, motor_math::dc_duty(0, 0.03f * 1500, 0, 0.6f, 1500));
 }
 
 // ------------------------------------------------------------ params
@@ -931,7 +1001,8 @@ int main(int, char**) {
   RUN_TEST(test_arm_self_starts_from_rest);
   RUN_TEST(test_stall_disarms);
   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
-  RUN_TEST(test_direct_quick_reversal_at_full_speed);
+  RUN_TEST(test_direct_forward_stop_back_stop);
+  RUN_TEST(test_direct_drives_the_shell_as_built);
   RUN_TEST(test_drive_clamps_and_ttl_cap);
   RUN_TEST(test_drive3_maps_vx_and_w_ignores_vy);
   RUN_TEST(test_estop_latches_until_arm);

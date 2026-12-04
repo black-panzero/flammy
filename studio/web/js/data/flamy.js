@@ -25,7 +25,7 @@ export const PARAMS = [
   [21, 'invert_left', 0, 0, 1, '', 'hardware', 'Invert left', 1],
   [22, 'invert_right', 1, 0, 1, '', 'hardware', 'Invert right', 1],
   [24, 'kp_motor_dc', 0.8, 0, 10, '', 'hardware', 'DC motor gain', 0.01],
-  [25, 'deadband_dc', 0.06, 0, 0.5, 'duty', 'hardware', 'DC deadband', 0.005],
+  [25, 'deadband_dc', 0.06, 0, 0.9, 'duty', 'hardware', 'DC motor start duty', 0.01],
   [14, 'comp_alpha', 0.9938, 0.5, 0.999, '', 'filters', 'Gyro weight α', 0.001],
   [20, 'telem_hz', 50, 5, 100, 'Hz', 'filters', 'Telemetry rate', 1],
   // kickstand + get-up (docs/FLAMY_SKILLS_PLAN.md §3.2)
