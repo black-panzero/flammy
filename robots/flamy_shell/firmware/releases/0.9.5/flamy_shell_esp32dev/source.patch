@@ -1,0 +1,870 @@
+diff --git a/robots/flamy/firmware/lib/controller/src/controller.cpp b/robots/flamy/firmware/lib/controller/src/controller.cpp
+index 2e287e0..17e13d3 100644
+--- a/robots/flamy/firmware/lib/controller/src/controller.cpp
++++ b/robots/flamy/firmware/lib/controller/src/controller.cpp
+@@ -25,30 +25,34 @@ void BalanceController::reset(float v_wheel_mm_s) {
+ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt) {
+   Output o;
+   const float v_full = g.v_full_mm_s > 1.0f ? g.v_full_mm_s : 1.0f;
+-  // Speed regulation (PI on the speed error -> target lean). There are no encoders, so the speed is estimated
+-  // from the duty. Without it nothing stops the robot: the stored upright point is never exactly where it
+-  // balances, and the tilt integral turns that fraction of a degree into full throttle. The integral part
+-  // trims the upright point by itself; the drive command is simply the speed it regulates to.
++  // Speed regulation (PI on the speed error -> target lean): the one path from the drive command to the wheels.
++  // There are no encoders, so the speed is estimated from the duty. Standing, it is what stops the robot (the
++  // stored upright point is never exactly where it balances, and the tilt integral turns that fraction of a
++  // degree into full throttle); its integral trims the upright point by itself. Driving, the command is the
++  // speed it regulates to: under speed it leans the body into the travel, over speed (the stick let go, or a
++  // reversal) it leans it back, at once. This is the hoverboard order: the lean comes first and the wheels follow
++  // it, because a balancing body only gains speed while it leans (speed gained = lean authority x lean x time).
++  //
++  // What was here until 0.9.3 and why it went (pendulum models, test_controller.cpp):
++  //   - a lean proportional to the command and a wheel feedforward on top. The tilt integral cancels a
++  //     feedforward (recording 20261204-173447: 700 mm/s asked, mean duty +0.19 forward and -0.08 back), and the
++  //     extra lean kept accelerating the robot past the commanded speed;
++  //   - "never lean back against the travel while a command is held". With the stick let go the command ramps
++  //     down for a second or two, the robot kept its speed, the speed integral wound up, and the stop came as
++  //     one lurch that reversed the robot (it fell on a forward, stop, back, stop run even with ideal motors).
+   const float v_err = duty_lp_ * v_full - in.cmd_v_mm_s;
+-  speed_i_ += v_err * dt;
+   if (g.ki_speed > 0.0f) {
++    // anti-windup: the integral holds while the regulation is at its limit in that direction
++    const float raw = g.kp_speed * v_err + g.ki_speed * speed_i_;
++    if (!((raw >= DIRECT_MAX_LEAN_DEG && v_err > 0.0f) || (raw <= -DIRECT_MAX_LEAN_DEG && v_err < 0.0f)))
++      speed_i_ += v_err * dt;
+     const float i_lim = DIRECT_MAX_LEAN_DEG / g.ki_speed;
+     speed_i_ = clampf(speed_i_, -i_lim, i_lim);
+   } else {
+     speed_i_ = 0;
+   }
+-  // The drive command leans the target with its own gain, and the regulation's integral works on the difference
+-  // to the commanded speed: while the robot is under speed the lean keeps growing until the body tips into the
+-  // travel and the wheels follow. This is the law of 2026-11-16 (recording 20261116-141811: +32 % mean duty at
+-  // 350 mm/s). Two rewrites of it were tried and were worse: regulating only the speed difference (v0.9.1, +11 %)
+-  // and holding the regulation while driving (2026-11-17, 0 %): the tilt integral simply cancels a feedforward
+-  // when nothing makes the body lean further.
+-  const float reg = clampf(g.kp_speed * duty_lp_ * v_full + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG,
+-                           DIRECT_MAX_LEAN_DEG);
+-  float lean = clampf(DIRECT_CMD_LEAN_DEG_PER_MM_S * in.cmd_v_mm_s, -DIRECT_CMD_LEAN_MAX_DEG, DIRECT_CMD_LEAN_MAX_DEG) - reg;
+-  // while a drive command is held the body is not leaned back against the travel; that is for stopping
+-  if (fabsf(in.cmd_v_mm_s) > DIRECT_DRIVE_MIN_MM_S && (in.cmd_v_mm_s > 0.0f ? lean < 0.0f : lean > 0.0f)) lean = 0.0f;
+-  target_pitch_ = g.pitch_trim_deg + lean;
++  const float reg = clampf(g.kp_speed * v_err + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
++  target_pitch_ = g.pitch_trim_deg - reg;
+   o.target_pitch_deg = target_pitch_;
+ 
+   const float e = in.pitch_deg - target_pitch_;
+@@ -56,20 +60,16 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
+   // D term fed it straight back to the motors (recording 20261115-043744: 12 duty reversals a second).
+   rate_lp_ += (in.pitch_rate_dps - rate_lp_) * clampf(dt / DIRECT_RATE_TAU_S, 0.0f, 1.0f);
+   const float pd = g.bal_kp * e + g.bal_kd * rate_lp_;
+-  // Drive command straight onto the wheels, like the turn: the duty that runs them at the commanded speed. Lean
+-  // alone did not move this robot (recording 20261115-052816: 4 deg of lean held for 6 s, mean duty under 10 %):
+-  // its weight sits low, so a lean gives less torque than the gearbox friction holds.
+-  const float ff = DIRECT_CMD_FF * in.cmd_v_mm_s / v_full;
+   if (g.bal_ki > 0.0f) {
+     // anti-windup: the integral may use the full duty range, and stops growing while the output is saturated
+-    const float raw = pd + g.bal_ki * pitch_i_ + ff;
++    const float raw = pd + g.bal_ki * pitch_i_;
+     if (!((raw >= 1.0f && e > 0.0f) || (raw <= -1.0f && e < 0.0f))) pitch_i_ += e * dt;
+     const float i_lim = 1.0f / g.bal_ki;
+     pitch_i_ = clampf(pitch_i_, -i_lim, i_lim);
+   } else {
+     pitch_i_ = 0;
+   }
+-  const float duty = clampf(pd + g.bal_ki * pitch_i_ + ff, -1.0f, 1.0f);
++  const float duty = clampf(pd + g.bal_ki * pitch_i_, -1.0f, 1.0f);
+   duty_lp_ += (duty - duty_lp_) * clampf(dt / DIRECT_V_EST_TAU_S, 0.0f, 1.0f);
+   v_wheel_ = duty * v_full;
+   o.a_cmd = 0.0f;
+diff --git a/robots/flamy/firmware/lib/controller/src/controller.h b/robots/flamy/firmware/lib/controller/src/controller.h
+index 9f551de..1778cfd 100644
+--- a/robots/flamy/firmware/lib/controller/src/controller.h
++++ b/robots/flamy/firmware/lib/controller/src/controller.h
+@@ -16,9 +16,9 @@
+ // DIRECT law (Gains.direct, param bal_mode = 1): for DC gear motors WITHOUT encoders (TT motors), where the
+ // law above has no speed measurement and runs away (robots/flamy_shell/docs/DIRECT_BALANCE_PLAN.md):
+ //       v_err  = v_est - cmd_v,  v_est = low-passed duty * v_full (no encoders)
+-//       target = pitch_trim - clamp(kp_speed*v_est - DIRECT_CMD_LEAN*cmd_v + ki_speed*∫v_err, ±DIRECT_MAX_LEAN_DEG)
+-//       duty   = bal_kp*(pitch - target) + bal_ki*∫(pitch - target) + bal_kd*pitch_rate + DIRECT_CMD_FF*cmd_v/v_full
+-//                (clamped to ±1)
++//       target = pitch_trim - clamp(kp_speed*v_err + ki_speed*∫v_err, ±DIRECT_MAX_LEAN_DEG)
++//       duty   = bal_kp*(pitch - target) + bal_ki*∫(pitch - target) + bal_kd*pitch_rate      (clamped to ±1)
++//   The drive command acts through the target lean only (hoverboard order: lean first, the wheels follow).
+ //   The integral is what balances (a geared DC motor is a speed source; see controller.cpp): bal_ki must exceed
+ //   g / v_full per rad·s, about 0.13 duty/(deg·s) here. Held off its upright point (bench, hand) the integral
+ //   winds the wheels up: that is inherent. The outputs are still "wheel speeds":
+@@ -39,12 +39,8 @@ constexpr float DEG2RAD = 0.017453292519943295f;
+ constexpr float YAW_TI_S = 0.1f;          // integral time of the turn-rate loop (integral gain = kp_yaw / YAW_TI_S)
+ constexpr float YAW_I_MAX_RAD_S = 3.0f;   // the integral term may add at most this much turn rate
+ constexpr float DIRECT_MAX_LEAN_DEG = 12.0f;     // authority of the speed regulation over the target
+-constexpr float DIRECT_CMD_LEAN_MAX_DEG = 6.0f;  // largest lean a drive command asks for
+-constexpr float DIRECT_CMD_LEAN_DEG_PER_MM_S = 0.015f;  // target lean per mm/s of drive command
+-constexpr float DIRECT_CMD_FF = 1.0f;            // share of the commanded speed added straight to the duty
+ constexpr float DIRECT_RATE_TAU_S = 0.025f;      // low-pass of the gyro rate in the D term (about 6 Hz)
+ constexpr float DIRECT_V_EST_TAU_S = 0.3f;       // low-pass of the duty -> speed estimate
+-constexpr float DIRECT_DRIVE_MIN_MM_S = 20.0f;    // a drive command above this switches to the driving behaviour
+ constexpr float DIRECT_YAW_I_LEAK_S = 1.0f;      // the turn integral drains at this rate with no turn command
+ 
+ struct Gains {
+diff --git a/robots/flamy/firmware/lib/motor_math/src/motor_math.h b/robots/flamy/firmware/lib/motor_math/src/motor_math.h
+index 0e15fe3..eeb444a 100644
+--- a/robots/flamy/firmware/lib/motor_math/src/motor_math.h
++++ b/robots/flamy/firmware/lib/motor_math/src/motor_math.h
+@@ -17,27 +17,55 @@ inline float steps_to_mm(float steps, float wheel_diameter_mm, float steps_per_r
+   return steps_per_rev > 0.0f ? steps / steps_per_rev * PI_F * wheel_diameter_mm : 0.0f;
+ }
+ 
+-// DC duty (PROTOCOL.md step 4): duty = kp_motor_dc*a_cmd + feedforward + deadband.
+-//   feedforward = v_target / v_full  (v_full: wheel speed at 100 % duty, no load)
+-//   deadband    = sign(duty) * deadband_dc, added only when |duty| > eps so a
+-//                 zero command really is zero.
+-// Result clamped to [-1, 1].
++// DC duty (PROTOCOL.md step 4): command = kp_motor_dc*a_cmd + v_target / v_full, then the dead zone is taken out.
++//   v_full      = wheel speed at 100 % duty
++//   deadband_dc = the duty at which the motors start to turn (measured: Studio > Live > Motor start test).
++//   duty        = sign * (deadband_dc + (1 - deadband_dc) * |command|)
++// so the whole command range lands on the part of the duty range where the motors do something, and a full command
++// is full duty. (Until 0.9.3 the deadband was added on top: with the 0.6 these TT motors need on an L298N every
++// command above 0.4 was already full duty.) A zero command is zero duty.
++// The offset fades in over the first DEADBAND_RAMP of command, so a sign change is a steep ramp, not a step. Keep
++// deadband_dc a little UNDER the measured start duty: the steep part then lies where the motors do not move yet.
++// History: added in full at any nonzero command, every reversal jumped the duty by 2 x deadband and kicked the
++// gearbox backlash (recordings 20261116-1416.. -1418).
++constexpr float DEADBAND_RAMP = 0.06f;
+ inline float dc_duty(float a_cmd_m_s2, float v_target_mm_s, float kp_motor_dc,
+                      float deadband_dc, float v_full_mm_s) {
+-  float d = kp_motor_dc * a_cmd_m_s2;
+-  if (v_full_mm_s > 0.0f) d += v_target_mm_s / v_full_mm_s;
+-  // The deadband offset fades in over the first DEADBAND_RAMP of command. Added in full at any nonzero command,
+-  // every sign change jumped the duty by 2 x deadband (0.3 on the L298N build): a kick through the gearbox
+-  // backlash at each reversal while balancing.
+-  // 0.04 was still close to a step: with both wheels gripping, the 2 x 0.28 jump at each sign change kept a
+-  // 5-6 Hz chatter going (recordings 20261116-1416.. -1418: duty swinging +-0.9, 11 reversals a second).
+-  const float DEADBAND_RAMP = 0.15f;
+-  const float m = d < 0.0f ? -d : d;
++  float c = kp_motor_dc * a_cmd_m_s2;
++  if (v_full_mm_s > 0.0f) c += v_target_mm_s / v_full_mm_s;
++  float m = c < 0.0f ? -c : c;
++  if (m > 1.0f) m = 1.0f;
++  if (deadband_dc < 0.0f) deadband_dc = 0.0f;
++  if (deadband_dc > 0.95f) deadband_dc = 0.95f;
+   const float k = m >= DEADBAND_RAMP ? 1.0f : m / DEADBAND_RAMP;
+-  d += (d < 0.0f ? -deadband_dc : deadband_dc) * k;
+-  if (d > 1.0f) d = 1.0f;
+-  if (d < -1.0f) d = -1.0f;
+-  return d;
++  const float d = deadband_dc * k + (1.0f - deadband_dc) * m;
++  return c < 0.0f ? -d : d;
+ }
+ 
++// Small commands as pulses (param dc_pulse_band, 0.9.5). These motors give no torque below their start duty and
++// about the same torque at any duty above it (fitted from recording 20261205-004734: body tilt acceleration about
++// -2000 deg/s2 from 0.65 to 0.9 duty, half that at 0.60, nothing below). A small command therefore cannot be a small
++// duty: through dc_duty it became a full kick every tick, and the balance loop banged between two kicks at 4-5 Hz
++// (the standing "dance", +-2 to 3 deg). Below `band` the command is sent as whole pulses of `band` (which dc_duty
++// puts above the start duty), as many per second as make the average equal to the command (first-order
++// sigma-delta at the control rate). The body averages the pulses; the loop sees a linear actuator again.
++// band <= 0: off, the command passes unchanged (0.9.4 behaviour). One per wheel.
++struct PulseDuty {
++  float acc = 0.0f;
++  // c: command as a fraction of full speed (signed). Returns the command to send this tick.
++  float step(float c, float band) {
++    const float m = c < 0.0f ? -c : c;
++    if (!(band > 0.0f) || m >= band) {
++      acc = 0.0f;
++      return c;
++    }
++    acc += m / band;
++    if (acc >= 1.0f) {
++      acc -= 1.0f;
++      return c < 0.0f ? -band : band;
++    }
++    return 0.0f;
++  }
++};
++
+ }  // namespace motor_math
+diff --git a/robots/flamy/firmware/lib/params/src/param_table.cpp b/robots/flamy/firmware/lib/params/src/param_table.cpp
+index d6a09d7..394ffd3 100644
+--- a/robots/flamy/firmware/lib/params/src/param_table.cpp
++++ b/robots/flamy/firmware/lib/params/src/param_table.cpp
+@@ -30,7 +30,7 @@ const Def TABLE[COUNT] = {
+     {22, "invert_right", 1.0f, 0.0f, 1.0f},
+     {23, "max_turn_mrad_s", 3000.0f, 100.0f, 10000.0f},
+     {24, "kp_motor_dc", 0.8f, 0.0f, 10.0f},
+-    {25, "deadband_dc", 0.06f, 0.0f, 0.5f},
++    {25, "deadband_dc", 0.06f, 0.0f, 0.9f},
+     {26, "stand_rest_deg", 45.0f, 1.0f, 60.0f},
+     {27, "stand_auto", 1.0f, 0.0f, 1.0f},
+     {28, "getup_enable", 1.0f, 0.0f, 1.0f},
+@@ -48,6 +48,7 @@ const Def TABLE[COUNT] = {
+     {40, "bal_ki", 0.5f, 0.0f, 5.0f},
+     {41, "bal_kd", 0.0025f, 0.0f, 0.1f},
+     {42, "imu_cal", 0.0f, 0.0f, 2.0f},
++    {43, "dc_pulse_band", 0.0f, 0.0f, 0.5f},
+ };
+ 
+ namespace {
+@@ -85,12 +86,14 @@ const Override PROFILE[] = {
+     {5, 0.0011f},   // ki_speed
+     {8, -3.5f},      // pitch_trim_deg
+     {11, 500.0f},    // max_speed_mm_s
+-    {12, 300.0f},    // max_accel_mm_s2
++    {12, 300.0f},    // max_accel_mm_s2: what a lean of about 10 deg can follow with the weight at the axle (0.9.4)
+     {15, 100.0f},    // wheel_diameter_mm
+     {16, 149.0f},    // track_mm
+     {19, 6600.0f},   // vbat_low_mv
+     {24, 0.3f},      // kp_motor_dc: duty per m/s2 of wheel acceleration (about m r / 2 T_stall for this robot)
+     {32, 0.0f},      // front_stand_enable
++    {39, 0.04f},     // bal_kp: with the pulses the motors follow small commands; 0.06 was tuned against the kick (0.9.5)
++    {43, 0.25f},     // dc_pulse_band: commands under 25 % as pulses (0.9.5, BRINGUP_LOG 2026-12-05)
+ };
+ // SHELL-END
+ constexpr uint8_t N_PROFILE = sizeof(PROFILE) / sizeof(PROFILE[0]);
+diff --git a/robots/flamy/firmware/lib/params/src/param_table.h b/robots/flamy/firmware/lib/params/src/param_table.h
+index 00c2dab..5b9f01c 100644
+--- a/robots/flamy/firmware/lib/params/src/param_table.h
++++ b/robots/flamy/firmware/lib/params/src/param_table.h
+@@ -56,9 +56,11 @@ enum Id : uint8_t {
+   // command (like the neck params): 1 = "this pose is upright", 2 = "it now leans forward"; the firmware learns
+   // the IMU mounting from gravity and sets it back to 0 (imu_math frame_set_up / frame_set_forward)
+   IMU_CAL = 42,
++  // DC motors: commands under this fraction of full speed are sent as pulses (motor_math::PulseDuty); 0 = off
++  DC_PULSE_BAND = 43,
+ };
+ 
+-constexpr uint8_t COUNT = 42;
++constexpr uint8_t COUNT = 43;
+ constexpr uint8_t ALL = 0xFF;
+ 
+ struct Def {
+diff --git a/robots/flamy/firmware/lib/safety/src/safety.cpp b/robots/flamy/firmware/lib/safety/src/safety.cpp
+index 929b41f..15110e0 100644
+--- a/robots/flamy/firmware/lib/safety/src/safety.cpp
++++ b/robots/flamy/firmware/lib/safety/src/safety.cpp
+@@ -39,6 +39,7 @@ void Supervisor::enter(uint8_t st) {
+   if (st == state_) return;
+   state_ = st;
+   upright_timing_ = false;
++  stall_timing_ = false;
+   skill_req_ = SK_NONE;
+   if (st == ST_BALANCING) reset_req_ = true;
+   if (st != ST_BALANCING && st != ST_WHEELS_TEST) {
+@@ -523,17 +524,32 @@ void Supervisor::tick(const TickIn& in) {
+     case ST_ARMED_WAIT:
+       if (cfg_.getup_enable && lying()) {  // armed while held, but it fell back over: get up by itself
+         start_getup();
+-      } else if (upright) {
+-        if (!upright_timing_) { upright_timing_ = true; upright_since_ = now; }
+-        if (since(now, upright_since_) >= (int32_t)ARM_UPRIGHT_MS) {
+-          enter(ST_BALANCING);
+-          event("balancing");
+-        }
+-      } else {
+-        upright_timing_ = false;
++      } else if (imu_valid && tilt_from_trim <= fminf(ARM_SELF_START_DEG, cfg_.fall_angle_deg)) {
++        // within reach of the balance loop: start now, it rights the body itself (no lifting, no wheel spin)
++        enter(ST_BALANCING);
++        event("balancing");
+       }
+       break;
+     case ST_BALANCING:
++      if (in.duty >= 0.0f && fabsf(in.duty) >= STALL_DUTY) {
++        if (!stall_timing_) {
++          stall_timing_ = true;
++          stall_since_ = now;
++          stall_pmin_ = stall_pmax_ = in.pitch_deg;
++        }
++        stall_pmin_ = fminf(stall_pmin_, in.pitch_deg);
++        stall_pmax_ = fmaxf(stall_pmax_, in.pitch_deg);
++        if (stall_pmax_ - stall_pmin_ > STALL_PITCH_DEG) {  // the body moves: the wheels are doing something
++          stall_since_ = now;
++          stall_pmin_ = stall_pmax_ = in.pitch_deg;
++        } else if (since(now, stall_since_) >= (int32_t)STALL_MS) {
++          disarm_to(ST_IDLE);
++          event("wheels not moving at full power: motors off (check the motor battery and wires)", EVENT_WARN);
++          break;
++        }
++      } else {
++        stall_timing_ = false;
++      }
+       if (fabsf(in.pitch_deg) > cfg_.fall_angle_deg) {
+         faults_ |= F_TILT;
+         if (cfg_.stand_auto) {
+diff --git a/robots/flamy/firmware/lib/safety/src/safety.h b/robots/flamy/firmware/lib/safety/src/safety.h
+index d85ae7c..1282069 100644
+--- a/robots/flamy/firmware/lib/safety/src/safety.h
++++ b/robots/flamy/firmware/lib/safety/src/safety.h
+@@ -1,7 +1,10 @@
+ // Supervisor: state machine, control ownership and safety rules from
+ // protocol/PROTOCOL.md ("Control ownership & safety").
+ //
+-//   BOOT -> IDLE -(ARM)-> ARMED_WAIT -(|pitch-trim|<5° for 0.5 s)-> BALANCING
++//   BOOT -> IDLE -(ARM)-> ARMED_WAIT -(|pitch-trim| within reach, next tick)-> BALANCING
++//     "within reach" = ARM_SELF_START_DEG (capped at fall_angle_deg): the balance loop rights the body by itself,
++//     nobody has to lift it, tilt it or spin a wheel. Further over (lying flat) ARMED_WAIT waits, as before.
++//   BALANCING -(DC duty saturated and the body not moving for STALL_MS)-> IDLE (disarmed: the wheels do nothing)
+ //   BALANCING -(|pitch|>fall_angle)-> FALLEN -(armed, upright 1 s)-> BALANCING
+ //   any -(ESTOP from anyone)-> ESTOP (latched; only ARM(1) leaves it)
+ //   MODE 2 + armed -> WHEELS_TEST (robot on a stand, open loop, no tilt cutoff)
+@@ -33,7 +36,14 @@ namespace safety {
+ 
+ constexpr float UPRIGHT_DEG = 5.0f;
+ constexpr float PARK_WINDOW_DEG = 2.5f;     // parked on the tail = within this of Config.park_pitch_deg
+-constexpr uint32_t ARM_UPRIGHT_MS = 500;    // ARMED_WAIT -> BALANCING
++constexpr uint32_t ARM_UPRIGHT_MS = 500;    // (unused since 0.9.3: ARMED_WAIT starts balancing at once)
++constexpr float ARM_SELF_START_DEG = 45.0f; // ARMED_WAIT -> BALANCING when |pitch - trim| is within this
++// Stall: full duty and the body does not move. The shell Flamys have no encoders, so a dead motor supply looked
++// like full-speed driving (recordings 20261204-173447 from 532 s, -174426, -174523: duty -1 for minutes, pitch
++// still to 0.1 deg). Motors off and disarm instead of spinning on.
++constexpr float STALL_DUTY = 0.95f;
++constexpr float STALL_PITCH_DEG = 3.0f;    // the body moved less than this
++constexpr uint32_t STALL_MS = 2000;
+ constexpr uint32_t REARM_UPRIGHT_MS = 1000; // FALLEN -> BALANCING
+ constexpr uint32_t PHONE_PRIORITY_MS = 1000;
+ constexpr uint32_t LOW_BATT_HOLD_MS = 2000;
+@@ -77,6 +87,8 @@ struct TickIn {
+   bool imu_ok = true;
+   float vbat_mv = 0.0f;
+   bool motor_ok = true;
++  // |mean wheel duty| of the previous tick, -1 = not known (no stall check: steppers, encoders)
++  float duty = -1.0f;
+ };
+ 
+ struct RxResult {
+@@ -180,6 +192,9 @@ class Supervisor {
+   bool high_timing_ = false;
+   uint32_t high_since_ = 0;
+   uint32_t now_ = 0;
++  bool stall_timing_ = false;
++  uint32_t stall_since_ = 0;
++  float stall_pmin_ = 0, stall_pmax_ = 0;
+ 
+   float pitch_ = 0;
+   uint8_t skill_req_ = 0;
+diff --git a/robots/flamy/firmware/src/control.cpp b/robots/flamy/firmware/src/control.cpp
+index 8608df4..78d0842 100644
+--- a/robots/flamy/firmware/src/control.cpp
++++ b/robots/flamy/firmware/src/control.cpp
+@@ -233,6 +233,10 @@ void control_task(void*) {
+   uint32_t run_epoch = 0;
+   uint8_t run_req = 0;
+   float direct_v = 0, prev_l = 0, prev_r = 0;
++  float last_duty = -1.0f;
++#if defined(FLAMY_MOTOR_DC)
++  motor_math::PulseDuty pulse_l, pulse_r;  // dc_pulse_band, per wheel
++#endif  // |mean wheel duty| of the previous tick for the supervisor's stall check (DC only)
+ 
+   uint32_t prof_ms = 0, prof_long = 0;
+   for (;;) {
+@@ -275,6 +279,7 @@ void control_task(void*) {
+     tin.imu_ok = imu_ok;
+     tin.vbat_mv = g_vbat_mv;
+     tin.motor_ok = g_motor_ok;
++    tin.duty = last_duty;
+     uint8_t state, faults, owner, skill_req, stand_override, front_override;
+     float cmd_v, cmd_w, stand_rest_override, front_rest_override;
+     int16_t skill_arg;
+@@ -479,6 +484,14 @@ void control_task(void*) {
+       out_l = o.v_left_mm_s;
+       out_r = o.v_right_mm_s;
+       a_out = o.a_cmd;
++#if defined(FLAMY_MOTOR_DC)
++      // small commands as pulses above the motors' start duty (motor_math::PulseDuty, param dc_pulse_band)
++      if (g.direct && a_out == 0.0f) {
++        const float band = P(params::DC_PULSE_BAND);
++        out_l = pulse_l.step(out_l / g.v_full_mm_s, band) * g.v_full_mm_s;
++        out_r = pulse_r.step(out_r / g.v_full_mm_s, band) * g.v_full_mm_s;
++      }
++#endif
+       on = true;
+     } else if (skill_state && have_act &&
+                (act.wheels == skills::W_HOLD || act.wheels == skills::W_ACCEL || act.wheels == skills::W_SPEED)) {
+@@ -524,6 +537,9 @@ void control_task(void*) {
+     } else {
+       prev_l = prev_r = 0;
+     }
++#if defined(FLAMY_MOTOR_DC)
++    last_duty = fabsf(0.5f * (duty_l + duty_r));  // signed mean: a spin on the spot is not a stall
++#endif
+ 
+     sec_mark(S_CTRL);
+     // 4b. Kickstand servo
+diff --git a/robots/flamy/firmware/src/flamy_config.h b/robots/flamy/firmware/src/flamy_config.h
+index 973c893..5c10634 100644
+--- a/robots/flamy/firmware/src/flamy_config.h
++++ b/robots/flamy/firmware/src/flamy_config.h
+@@ -1,7 +1,12 @@
+ // Build-wide configuration for the Flamy firmware.
+ #pragma once
+ 
+-#define FLAMY_FW_VERSION "0.1.0"
++// Firmware version: the robot reports it in INFO (16 chars max) and the Studio shows it. Bump it for every build
++// that goes onto a robot: robots/flamy_shell/firmware/release.py archives each version once (binaries, source
++// patch, manifest) under releases/<version>/ and refuses to overwrite one, so any flashed build can be put back.
++#ifndef FLAMY_FW_VERSION
++#define FLAMY_FW_VERSION "0.9.5"
++#endif
+ 
+ #if defined(FLAMY_MOTOR_STEPPER) && defined(FLAMY_MOTOR_DC)
+ #error "Define only one of FLAMY_MOTOR_STEPPER / FLAMY_MOTOR_DC"
+diff --git a/robots/flamy/firmware/test/test_controller/test_controller.cpp b/robots/flamy/firmware/test/test_controller/test_controller.cpp
+index cd86203..d20bb00 100644
+--- a/robots/flamy/firmware/test/test_controller/test_controller.cpp
++++ b/robots/flamy/firmware/test/test_controller/test_controller.cpp
+@@ -184,6 +184,7 @@ struct Rig {
+   safety::Supervisor s;
+   uint32_t now = 1000;
+   float pitch = 0.0f;
++  float duty = -1.0f;  // previous tick's |mean duty|, -1 = not known
+   float vbat = 12000.0f;
+   bool imu_ok = true;
+   uint8_t seq = 0;
+@@ -215,6 +216,7 @@ struct Rig {
+       in.pitch_deg = pitch;
+       in.imu_ok = imu_ok;
+       in.vbat_mv = vbat;
++      in.duty = duty;
+       s.tick(in);
+     }
+   }
+@@ -240,25 +242,81 @@ static void test_boot_to_idle_and_arm_wait(void) {
+   Rig r;
+   TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
+   TEST_ASSERT_FALSE(r.s.motors_enabled());
+-  r.pitch = 20.0f;  // lying on its back
++  r.pitch = 60.0f;  // lying on its back, out of the balance loop's reach
+   auto res = r.u8(SRC_PHONE, T_ARM, 1);
+   TEST_ASSERT_TRUE(res.ack);
+   TEST_ASSERT_EQUAL_INT(ACK_OK, res.status);
+   TEST_ASSERT_EQUAL_INT(SRC_PHONE, r.s.owner());
+   TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
+   r.tick_alive(SRC_PHONE, 400);
+-  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());  // not upright: keep waiting
++  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());  // too far over: keep waiting
+   TEST_ASSERT_FALSE(r.s.motors_enabled());
+-  r.pitch = 2.0f;
+-  r.tick_alive(SRC_PHONE, 90);  // 450 ms
+-  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, r.s.state());
+-  r.tick_alive(SRC_PHONE, 12);  // > 500 ms
++  r.pitch = 30.0f;  // within reach (<= fall_angle 40): balancing on the next tick, nobody lifts it upright
++  r.tick_alive(SRC_PHONE, 1);
+   TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
+   TEST_ASSERT_TRUE(r.s.motors_enabled());
+   TEST_ASSERT_TRUE(r.s.take_reset_request());
+   TEST_ASSERT_FALSE(r.s.take_reset_request());
+ }
+ 
++// ARM on a robot resting on its body (the shell rests at about +-27 deg): balancing at once, no lift or wheel spin
++static void test_arm_self_starts_from_rest(void) {
++  for (float rest : {-27.0f, 27.0f, 3.6f}) {
++    Rig r;
++    safety::Config c = r.s.config();
++    c.fall_angle_deg = 180.0f;  // the shell's saved value: the self-start reach stays 45 deg
++    r.s.set_config(c);
++    r.pitch = rest;
++    r.tick(10);
++    r.u8(SRC_STUDIO, T_ARM, 1);
++    r.tick_alive(SRC_STUDIO, 1);
++    TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
++  }
++  Rig f;
++  safety::Config c = f.s.config();
++  c.fall_angle_deg = 180.0f;
++  f.s.set_config(c);
++  f.pitch = 80.0f;  // flat on its back: wait
++  f.u8(SRC_STUDIO, T_ARM, 1);
++  f.tick_alive(SRC_STUDIO, 100);
++  TEST_ASSERT_EQUAL_INT(ST_ARMED_WAIT, f.s.state());
++}
++
++// Full duty and a body that does not move = the wheels do nothing (motor supply off): disarm after 2 s
++static void test_stall_disarms(void) {
++  Rig r;
++  r.arm_and_balance();
++  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
++  r.pitch = -2.5f;
++  r.duty = 1.0f;
++  r.tick_alive(SRC_PHONE, 390);  // 1.95 s
++  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
++  r.tick_alive(SRC_PHONE, 20);
++  TEST_ASSERT_EQUAL_INT(ST_IDLE, r.s.state());
++  TEST_ASSERT_FALSE(r.s.armed());
++  TEST_ASSERT_FALSE(r.s.motors_enabled());
++  // re-arm is allowed (supply back on)
++  r.duty = 0.2f;
++  r.u8(SRC_PHONE, T_ARM, 1);
++  r.tick_alive(SRC_PHONE, 1);
++  TEST_ASSERT_EQUAL_INT(ST_BALANCING, r.s.state());
++  // full duty while the body swings (righting itself): no stall
++  Rig m;
++  m.arm_and_balance();
++  m.duty = 1.0f;
++  for (int i = 0; i < 1000; ++i) {  // 5 s
++    m.pitch = 20.0f * sinf(i * 0.02f);
++    m.tick_alive(SRC_PHONE, 1);
++  }
++  TEST_ASSERT_EQUAL_INT(ST_BALANCING, m.s.state());
++  // duty not known (steppers): never
++  Rig n;
++  n.arm_and_balance();
++  n.duty = -1.0f;
++  n.tick_alive(SRC_PHONE, 1000);
++  TEST_ASSERT_EQUAL_INT(ST_BALANCING, n.s.state());
++}
++
+ static void test_drive_ttl_expiry_ramps_to_zero(void) {
+   Rig r;
+   r.arm_and_balance();
+@@ -475,11 +533,205 @@ static void test_direct_holds_position_with_a_wrong_upright_point(void) {
+   TEST_ASSERT_TRUE(direct_pendulum(g, 3.0f, 30.0f, 1.0f) > 30.0f || g_pend_travel_m > 5.0f);
+ }
+ 
++// Driving on the direct law. Plant: l·θ'' = grav·θ - a with l = 0.10 m; `grav` is the lean authority (speed gained
++// per rad of lean per second): 9.81 with the weight 10 cm above the axle, about 1.6 on the shell Flamy as built
++// (weight at the axle; fitted from the recordings of 2026-12-04). Motors: a speed source with a short lag that does
++// nothing below `dead` duty (TT motors on the L298N: 0.60-0.65), driven through motor_math::dc_duty with
++// `deadband` as the firmware's compensation. Script: stand 4 s, forward 6 s, stop 3 s, back 6 s, stop 3 s.
++struct DriveRun {
++  bool fell = false;
++  float stand_rock_deg = 0;   // peak to peak, 1-4 s
++  float fwd_m = 0, back_m = 0;  // travel in the forward / back part
++  float fwd_v = 0, back_v = 0;  // mean speed over the last 2 s of each [m/s]
++  float stop_v = 0;             // |speed| 3 s after the last stop
++  float worst_deg = 0;
++  float overshoot_v = 0;        // fastest it ran the WRONG way in the 3 s after the forward part [m/s]
++};
++static DriveRun drive_run(control::Gains g, float grav, float dead, float deadband, float vmax, float accel,
++                          bool old_map = false) {
++  control::BalanceController c;
++  c.reset();
++  DriveRun r;
++  const float dt = 0.005f, len = 0.10f, lag = 0.05f;
++  float th = 0, om = 0, v = 0, cmd = 0, x = 0, pmin = 99, pmax = -99, x4 = 0, x10 = 0, x13 = 0, x19 = 0;
++  int nf = 0, nb = 0;
++  for (int i = 0; i < 4400; ++i) {
++    const float t = i * dt;
++    const float want = t < 4 ? 0 : t < 10 ? vmax : t < 13 ? 0 : t < 19 ? -vmax : 0;
++    cmd = cmd < want ? fminf(cmd + accel * dt, want) : fmaxf(cmd - accel * dt, want);
++    control::Input in;
++    in.pitch_deg = th / control::DEG2RAD + 0.5f;              // the stored upright point is half a degree off
++    in.pitch_rate_dps = om / control::DEG2RAD;
++    in.cmd_v_mm_s = cmd;
++    const control::Output o = c.step(g, in, dt);
++    float duty;
++    if (old_map) {                                            // 0.9.3: the deadband added on top
++      duty = o.v_wheel_mm_s / g.v_full_mm_s;
++      const float m = fabsf(duty);
++      duty = control::clampf(duty + (duty < 0 ? -deadband : deadband) * (m >= 0.15f ? 1.0f : m / 0.15f), -1, 1);
++    } else {
++      duty = motor_math::dc_duty(0, o.v_wheel_mm_s, 0, deadband, g.v_full_mm_s);
++    }
++    const float moved = fabsf(duty) > dead ? (fabsf(duty) - dead) / (1.0f - dead) : 0.0f;   // the real motor
++    const float vt = (duty < 0 ? -moved : moved) * g.v_full_mm_s * 0.001f;
++    const float a = (vt - v) / lag;
++    v += a * dt;
++    x += v * dt;
++    om += (grav * th - a) / len * dt;
++    th += om * dt;
++    if (fabsf(th) > 1.0f) { r.fell = true; return r; }
++    const float deg = th / control::DEG2RAD;
++    if (fabsf(deg) > r.worst_deg) r.worst_deg = fabsf(deg);
++    if (t >= 1 && t < 4) { pmin = fminf(pmin, deg); pmax = fmaxf(pmax, deg); }
++    if (i == 800) x4 = x;
++    if (i == 2000) x10 = x;
++    if (i == 2600) x13 = x;
++    if (i == 3800) x19 = x;
++    if (t >= 8 && t < 10) { r.fwd_v += v; ++nf; }
++    if (t >= 17 && t < 19) { r.back_v += v; ++nb; }
++    if (t >= 10 && t < 13 && -v > r.overshoot_v) r.overshoot_v = -v;
++  }
++  r.stand_rock_deg = pmax - pmin;
++  r.fwd_m = x10 - x4;
++  r.back_m = x19 - x13;
++  r.fwd_v /= nf;
++  r.back_v /= nb;
++  r.stop_v = fabsf(v);
++  return r;
++}
++
++// the shell robot's values (BRINGUP_LOG: 2026-11-16 15:00, and kp_speed from the 0.9.4 entry)
++static control::Gains shell_gains() {
++  control::Gains g = direct_gains();
++  g.bal_kp = 0.06f;
++  g.bal_ki = 0.3f;
++  g.bal_kd = 0.002f;
++  g.kp_speed = 0.015f;
++  g.ki_speed = 0.004f;
++  return g;
++}
++
+ static void test_direct_drive_command_sets_the_speed(void) {
+   const control::Gains g = direct_gains();
+   TEST_ASSERT_TRUE(direct_pendulum(g, 0.0f, 15.0f, 0.5f, 300.0f) < 10.0f);
+-  // 300 mm/s commanded: it drives near that, balanced (the speed is set by the feedforward, not regulated)
+-  TEST_ASSERT_FLOAT_WITHIN(0.05, 0.30f, g_pend_speed_m_s);
++  TEST_ASSERT_FLOAT_WITHIN(0.03, 0.30f, g_pend_speed_m_s);   // regulated to the commanded speed, balanced
++  TEST_ASSERT_TRUE(direct_pendulum(g, 0.0f, 15.0f, 0.5f, -300.0f) < 10.0f);
++  TEST_ASSERT_FLOAT_WITHIN(0.03, 0.30f, g_pend_speed_m_s);
++}
++
++// Forward, stop, back, stop with ideal motors, from a body with its weight well up (9.81) to the shell as built
++// (1.6) and below. Until 0.9.3 this run fell at every one of these, at the stop or on the way back.
++static void test_direct_forward_stop_back_stop(void) {
++  for (float grav : {9.81f, 4.0f, 1.6f}) {
++    for (float accel : {300.0f, 1200.0f}) {
++      for (float vmax : {350.0f, 500.0f}) {
++        const DriveRun r = drive_run(shell_gains(), grav, 0.0f, 0.0f, vmax, accel);
++        TEST_ASSERT_FALSE(r.fell);
++        TEST_ASSERT_TRUE(r.fwd_m > 0.8f);                     // it went forward
++        TEST_ASSERT_TRUE(r.back_m < -0.8f);                   // and back
++        TEST_ASSERT_TRUE(r.fwd_v > 0.6f * vmax * 0.001f && r.back_v < -0.6f * vmax * 0.001f);
++        TEST_ASSERT_TRUE(r.worst_deg < 20.0f);
++        TEST_ASSERT_TRUE(r.stop_v < 0.3f);                    // and comes to a stand after the last stop
++      }
++    }
++  }
++  // the stick let go: it brakes while the command ramps down, not in one lurch at the end that reverses it
++  const DriveRun r = drive_run(shell_gains(), 9.81f, 0.0f, 0.0f, 500.0f, 300.0f);
++  TEST_ASSERT_TRUE(r.overshoot_v < 0.25f);
++}
++
++// The shell Flamy as built: weight at the axle, motors that do nothing below 0.6 duty.
++static void test_direct_drives_the_shell_as_built(void) {
++  const float grav = 1.6f, dead = 0.6f;
++  // compensated a little under the real start duty (what Studio's motor start test sets): calm, and it drives
++  for (float deadband : {0.54f, 0.56f, 0.60f}) {
++    const DriveRun r = drive_run(shell_gains(), grav, dead, deadband, 350.0f, 300.0f);
++    TEST_ASSERT_FALSE(r.fell);
++    TEST_ASSERT_TRUE(r.stand_rock_deg < 12.0f);
++    TEST_ASSERT_TRUE(r.fwd_m > 0.6f && r.fwd_v > 0.15f);
++    TEST_ASSERT_TRUE(r.back_m < -0.6f && r.back_v < -0.15f);
++    TEST_ASSERT_TRUE(r.worst_deg < 20.0f);
++  }
++  // what was on the robot until 2026-12-04 (0.20 added on top): it rocks hard standing, as recorded (+-8 deg)
++  const DriveRun was = drive_run(shell_gains(), grav, dead, 0.20f, 350.0f, 300.0f, true);
++  TEST_ASSERT_TRUE(was.fell || was.stand_rock_deg > 15.0f);
++  // a start duty that has halved (better driver, lower PWM frequency) with the compensation following it
++  const DriveRun half = drive_run(shell_gains(), grav, 0.3f, 0.28f, 350.0f, 300.0f);
++  TEST_ASSERT_FALSE(half.fell);
++  TEST_ASSERT_TRUE(half.stand_rock_deg < 5.0f && half.fwd_m > 0.6f && half.back_m < -0.6f);
++}
++
++
++// Small commands as pulses (0.9.5, motor_math::PulseDuty): off = unchanged; below the band the average equals the
++// command and every pulse is the band itself; above the band the command passes.
++static void test_pulse_duty(void) {
++  motor_math::PulseDuty p;
++  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.1f, p.step(0.1f, 0.0f));
++  TEST_ASSERT_FLOAT_WITHIN(1e-6, -0.4f, p.step(-0.4f, 0.25f));
++  for (float c : {0.02f, 0.1f, -0.15f, 0.24f}) {
++    motor_math::PulseDuty q;
++    float sum = 0;
++    for (int i = 0; i < 1000; ++i) {
++      const float o = q.step(c, 0.25f);
++      TEST_ASSERT_TRUE(o == 0.0f || fabsf(fabsf(o) - 0.25f) < 1e-6f);
++      TEST_ASSERT_TRUE(o * c >= 0.0f);
++      sum += o;
++    }
++    TEST_ASSERT_FLOAT_WITHIN(0.002f, c, sum / 1000.0f);
++  }
++}
++
++// Standing on the plant fitted to recording 20261205-004734 (shell, fw 0.9.4): the motors give no torque below
++// 0.55 duty and the same torque (-2000 deg/s2 of body tilt acceleration) above 0.65, 25 ms late, torque building over
++// 10 ms; weight at the axle. 0.9.4 (no pulses, bal_kp 0.06) shakes at about 4 Hz with the duty pinned above the
++// start duty, as the robot did (30 ms late in all); 0.9.5 (pulses under 0.25, bal_kp 0.04) stands within a fraction of a degree.
++static float shell_standing_std(float kp, float band, float push_dps = 0.0f, float* worst = nullptr) {
++  control::Gains g = shell_gains();
++  g.bal_kp = kp;
++  control::BalanceController c;
++  c.reset();
++  motor_math::PulseDuty pl;
++  const float dt = 0.005f;
++  float th = 0.05f, om = 0, ul = 0, s = 0, s2 = 0, w = 0;
++  int n = 0;
++  float q[6] = {0, 0, 0, 0, 0, 0};  // 30 ms
++  for (int i = 0; i < 2400; ++i) {
++    if (push_dps != 0.0f && i == 1400) om += push_dps * control::DEG2RAD;
++    control::Input in;
++    in.pitch_deg = th / control::DEG2RAD + 0.5f;
++    in.pitch_rate_dps = om / control::DEG2RAD;
++    const control::Output o = c.step(g, in, dt);
++    const float cmd = pl.step(o.v_wheel_mm_s / g.v_full_mm_s, band);
++    const float duty = motor_math::dc_duty(0, cmd * g.v_full_mm_s, 0, 0.56f, g.v_full_mm_s);
++    const float d = q[0];
++    for (int k = 0; k < 5; ++k) q[k] = q[k + 1];
++    q[5] = duty;
++    const float m = fabsf(d);
++    const float u = (m <= 0.55f ? 0.0f : m >= 0.65f ? 1.0f : (m - 0.55f) / 0.1f) * (d < 0 ? -1.0f : 1.0f);
++    ul += (u - ul) * dt / 0.01f;  // torque builds over 10 ms
++    const float alpha = (-2000.0f * ul - 20.0f * om / control::DEG2RAD + 16.0f * th / control::DEG2RAD) * control::DEG2RAD;
++    om += alpha * dt;
++    th += om * dt;
++    const float deg = th / control::DEG2RAD;
++    if (fabsf(deg) > w && i >= 400) w = fabsf(deg);
++    if (i >= 400 && i < 1400) { s += deg; s2 += deg * deg; ++n; }
++  }
++  if (worst) *worst = w;
++  const float mean = s / n;
++  return sqrtf(fmaxf(0.0f, s2 / n - mean * mean));
++}
++
++static void test_shell_stands_still_with_pulses(void) {
++  const float was = shell_standing_std(0.06f, 0.0f);   // 0.9.4 on the robot
++  const float now = shell_standing_std(0.04f, 0.25f);  // 0.9.5 shell profile
++  printf("shell standing std: 0.9.4 %.2f deg, 0.9.5 %.2f deg\n", was, now);
++  TEST_ASSERT_TRUE(was > 1.5f);
++  TEST_ASSERT_TRUE(now < 0.5f);
++  float w_was = 0, w_now = 0;  // a 200 deg/s shove
++  shell_standing_std(0.06f, 0.0f, 200.0f, &w_was);
++  shell_standing_std(0.04f, 0.25f, 200.0f, &w_now);
++  printf("shell 200 deg/s shove, worst: 0.9.4 %.1f deg, 0.9.5 %.1f deg\n", w_was, w_now);
++  TEST_ASSERT_TRUE(w_now < 15.0f && w_now < w_was);
+ }
+ 
+ static void test_direct_drive_command_leans_the_target(void) {
+@@ -489,40 +741,28 @@ static void test_direct_drive_command_leans_the_target(void) {
+   control::Input in;
+   in.cmd_v_mm_s = 100.0f;
+   const control::Output o = c.step(g, in, 0.005f);
+-  TEST_ASSERT_FLOAT_WITHIN(0.01, 1.5f, o.target_pitch_deg);  // lean forward to go: 0.015 deg per mm/s
+-  {  // driving never leans the body against the travel, even when it runs faster than commanded
++  // lean forward to go: kp_speed deg per mm/s under the commanded speed (the integral adds to it with time)
++  TEST_ASSERT_FLOAT_WITHIN(0.02, g.kp_speed * 100.0f, o.target_pitch_deg);
++  {  // over the commanded speed it leans back at once, also while a command is held (braking, reversals)
+     control::BalanceController d;
+     d.reset();
+     control::Input id;
+     id.cmd_v_mm_s = 100.0f;
+     id.pitch_deg = 20.0f;                                     // held forward: the duty (speed estimate) saturates
+     float lowest = 99.0f;
+-    for (int k = 0; k < 2000; ++k) {
+-      const float t = d.step(g, id, 0.005f).target_pitch_deg;
+-      if (t < lowest) lowest = t;
+-    }
+-    TEST_ASSERT_TRUE(lowest >= g.pitch_trim_deg - 1e-4f);
+-    id.cmd_v_mm_s = -100.0f;
+-    id.pitch_deg = -20.0f;
+-    float highest = -99.0f;
+-    for (int k = 0; k < 2000; ++k) {
+-      const float t = d.step(g, id, 0.005f).target_pitch_deg;
+-      if (t > highest) highest = t;
+-    }
+-    TEST_ASSERT_TRUE(highest <= g.pitch_trim_deg + 1e-4f);
++    for (int k = 0; k < 2000; ++k) lowest = fminf(lowest, d.step(g, id, 0.005f).target_pitch_deg);
++    TEST_ASSERT_TRUE(lowest < g.pitch_trim_deg - 5.0f);
++    TEST_ASSERT_TRUE(lowest >= g.pitch_trim_deg - control::DIRECT_MAX_LEAN_DEG - 1e-3f);   // within its limit
+   }
+-  {  // the commanded lean still applies when the speed regulation is at its limit
++  {  // the speed integral does not wind past the limit: it comes off the limit as soon as the error turns
+     control::BalanceController s2;
+     s2.reset();
+     control::Gains g2 = direct_gains();
+     control::Input i2;
+     i2.pitch_deg = 30.0f;                                     // held far forward: duty and the regulation saturate
+     for (int k = 0; k < 4000; ++k) s2.step(g2, i2, 0.005f);
+-    const float base = s2.step(g2, i2, 0.005f).target_pitch_deg;
+-    i2.cmd_v_mm_s = 200.0f;
+-    // (the regulation alone holds the target 12 deg back; a forward command brings it at least to upright)
+-    TEST_ASSERT_TRUE(base < -11.0f);
+-    TEST_ASSERT_FLOAT_WITHIN(0.01f, g2.pitch_trim_deg, s2.step(g2, i2, 0.005f).target_pitch_deg);
++    TEST_ASSERT_TRUE(s2.step(g2, i2, 0.005f).target_pitch_deg < -11.0f);
++    TEST_ASSERT_TRUE(fabsf(g2.ki_speed * s2.speed_integral()) <= control::DIRECT_MAX_LEAN_DEG + 1e-3f);
+   }
+   {  // take_speed_trim moves the learned angle into the upright point without changing the target
+     control::BalanceController s3;
+@@ -538,17 +778,16 @@ static void test_direct_drive_command_leans_the_target(void) {
+     g3.pitch_trim_deg += c;
+     TEST_ASSERT_FLOAT_WITHIN(0.15f, before, s3.step(g3, i3, 0.005f).target_pitch_deg);
+   }
+-  // the command also drives the wheels directly: at the upright point with no error, a back command gives
+-  // backward duty at once (and forward a forward one), before any lean builds up
+-  {
++  {  // the command reaches the wheels through the lean only
+     control::BalanceController d;
+     d.reset();
+     control::Gains gd = direct_gains();
+     control::Input id;
+-    id.pitch_deg = gd.pitch_trim_deg + control::DIRECT_CMD_LEAN_DEG_PER_MM_S * -200.0f;  // already at the target lean
+     id.cmd_v_mm_s = -200.0f;
+-    const control::Output od = d.step(gd, id, 0.005f);
+-    TEST_ASSERT_FLOAT_WITHIN(2.0f, -200.0f, od.v_wheel_mm_s);
++    const control::Output first = d.step(gd, id, 0.005f);
++    TEST_ASSERT_TRUE(first.target_pitch_deg < 0.0f);          // leans back to go back
++    TEST_ASSERT_TRUE(first.v_wheel_mm_s > 0.0f);              // the wheels first step forward, under the lean
++    TEST_ASSERT_TRUE(first.v_wheel_mm_s < 0.5f * gd.v_full_mm_s);
+   }
+   TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0f, o.a_cmd);
+   in.cmd_w_mrad_s = 1000.0f;                                  // turning: right wheel faster
+@@ -758,12 +997,17 @@ static void test_motor_math(void) {
+   // 90 mm wheel, 3200 steps/rev: 282.74 mm per rev
+   TEST_ASSERT_FLOAT_WITHIN(0.01, 3200.0, motor_math::mm_s_to_steps_s(282.743f, 90.0f, 3200.0f));
+   TEST_ASSERT_FLOAT_WITHIN(0.01, 282.743, motor_math::steps_to_mm(3200.0f, 90.0f, 3200.0f));
+-  // DC duty: zero is zero (no deadband kick), deadband added with sign
++  // DC duty: zero is zero; the command range lands on [deadband, 1], signed; a full command is full duty
+   TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.0, motor_math::dc_duty(0, 0, 0.8f, 0.06f, 1500));
+-  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.8f * 0.5f + 0.06f, motor_math::dc_duty(0.5f, 0, 0.8f, 0.06f, 1500));
+-  TEST_ASSERT_FLOAT_WITHIN(1e-5, -(0.8f * 0.5f + 0.06f), motor_math::dc_duty(-0.5f, 0, 0.8f, 0.06f, 1500));
+-  TEST_ASSERT_FLOAT_WITHIN(1e-5, 750.0f / 1500.0f + 0.06f, motor_math::dc_duty(0, 750, 0.8f, 0.06f, 1500));
++  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.06f + 0.94f * 0.4f, motor_math::dc_duty(0.5f, 0, 0.8f, 0.06f, 1500));
++  TEST_ASSERT_FLOAT_WITHIN(1e-5, -(0.06f + 0.94f * 0.4f), motor_math::dc_duty(-0.5f, 0, 0.8f, 0.06f, 1500));
++  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.06f + 0.94f * 0.5f, motor_math::dc_duty(0, 750, 0.8f, 0.06f, 1500));
+   TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0, motor_math::dc_duty(10, 0, 0.8f, 0.06f, 1500));
++  TEST_ASSERT_FLOAT_WITHIN(1e-5, 0.6f + 0.4f * 0.5f, motor_math::dc_duty(0, 750, 0, 0.6f, 1500));   // TT on an L298N
++  TEST_ASSERT_FLOAT_WITHIN(1e-6, 1.0, motor_math::dc_duty(0, 1500, 0, 0.6f, 1500));
++  TEST_ASSERT_TRUE(motor_math::dc_duty(0, 1400, 0, 0.6f, 1500) < 1.0f);                        // no early saturation
++  // a sign change is a ramp, not a step: half the fade-in gives half the offset
++  TEST_ASSERT_FLOAT_WITHIN(1e-4, 0.3f + 0.4f * 0.03f, motor_math::dc_duty(0, 0.03f * 1500, 0, 0.6f, 1500));
+ }
+ 
+ // ------------------------------------------------------------ params
+@@ -827,7 +1071,13 @@ int main(int, char**) {
+   RUN_TEST(test_yaw_integral_closes_the_turn_rate_error);
+   RUN_TEST(test_controller_is_deterministic);
+   RUN_TEST(test_boot_to_idle_and_arm_wait);
++  RUN_TEST(test_arm_self_starts_from_rest);
++  RUN_TEST(test_stall_disarms);
+   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
++  RUN_TEST(test_direct_forward_stop_back_stop);
++  RUN_TEST(test_direct_drives_the_shell_as_built);
++  RUN_TEST(test_pulse_duty);
++  RUN_TEST(test_shell_stands_still_with_pulses);
+   RUN_TEST(test_drive_clamps_and_ttl_cap);
+   RUN_TEST(test_drive3_maps_vx_and_w_ignores_vy);
+   RUN_TEST(test_estop_latches_until_arm);
+diff --git a/robots/flamy_shell/firmware/platformio.ini b/robots/flamy_shell/firmware/platformio.ini
+index 88e15ee..7039576 100644
+--- a/robots/flamy_shell/firmware/platformio.ini
++++ b/robots/flamy_shell/firmware/platformio.ini
+@@ -9,6 +9,12 @@
+ ;
+ ;   pio run -e flamy_shell_esp32s3 -t upload     (ESP32-S3-DevKitC-1 N16R8)
+ ;   pio run -e flamy_shell_esp32dev -t upload    (ESP32 DevKit V1)
++;
++; Versioned flashing (use this, not a bare upload, for anything that goes onto a robot): bump FLAMY_FW_VERSION in
++; ../../flamy/firmware/src/flamy_config.h, then
++;   python3 release.py build            archive releases/<version>/<env>/ (binaries, source.patch, manifest)
++;   python3 release.py flash <version>  write that archive over USB; rollback = flash an older version
++;   python3 release.py list
+ 
+ [platformio]
+ default_envs = flamy_shell_esp32s3
+@@ -51,3 +57,16 @@ board_build.partitions = min_spiffs.csv
+ build_flags =
+     ${env.build_flags}
+     -DFLAMY_BROWNOUT_DET_OFF
++
++; ---------------------------------------------------------------- the same board, motor PWM at 500 Hz
++; To try, not the default: the TT motors on the L298N do nothing below 0.60-0.65 duty at 20 kHz (BRINGUP_LOG
++; 2026-12-04). At a few hundred Hz every pulse reaches the full motor current and breaks the gearbox friction, which
++; on these motors usually starts them at a much lower duty (they whine at the PWM frequency). Flash this build, run
++; Studio > Live > Motor start test, and compare its numbers with the 20 kHz build:
++;   python3 release.py build --env flamy_shell_esp32dev_pwm500
++;   python3 release.py flash <version> --env flamy_shell_esp32dev_pwm500
++[env:flamy_shell_esp32dev_pwm500]
++extends = env:flamy_shell_esp32dev
++build_flags =
++    ${env:flamy_shell_esp32dev.build_flags}
++    -DDC_PWM_HZ=500

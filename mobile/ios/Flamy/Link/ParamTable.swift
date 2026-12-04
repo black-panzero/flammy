@@ -78,6 +78,7 @@ struct ParamSpec: Sendable, Identifiable, Hashable {
         .init(id: 40, name: "bal_ki", defaultValue: 0.5, min: 0, max: 5, unit: "duty/deg·s", group: .balance),
         .init(id: 41, name: "bal_kd", defaultValue: 0.0025, min: 0, max: 0.1, unit: "duty/(deg/s)", group: .balance),
         .init(id: 42, name: "imu_cal", defaultValue: 0, min: 0, max: 2, unit: "", group: .balance),
+        .init(id: 43, name: "dc_pulse_band", defaultValue: 0, min: 0, max: 0.5, unit: "", group: .balance),
     ]
 
     static let byID: [UInt8: ParamSpec] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })

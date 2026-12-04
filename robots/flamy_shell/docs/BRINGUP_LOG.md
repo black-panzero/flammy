@@ -484,6 +484,36 @@ Ways out, for the next step (to try on the fitted model first, then the robot; o
 5. Hardware (the real cure, as in the evening entry): a DRV8833 / TB6612 driver instead of the L298N, wheel encoders,
    gear motors with less backlash, weight higher above the axle.
 
+## 2026-12-05 (01:15): smoother standing: small commands as pulses (fw 0.9.5)
+
+- Recording 20261205-004734 (fw 0.9.4, same settings as the 22:10 milestone): the same shake as 220959. Standing
+  4-18 s: +-4 deg, +-130 deg/s, duty above 0.55 in 71-84 % of samples. Fell backwards at 48 s (-92 deg), disarmed.
+- New in this read (fit of the body's tilt acceleration against the duty sent, both runs, 20-30 ms later):
+  | duty | tilt acceleration |
+  |---|---|
+  | under 0.55 | about 0 |
+  | 0.60 | -1000 to -1400 deg/s2 |
+  | 0.65 to 0.9 | about -2000 deg/s2, the same at any of these |
+  So above its start duty a motor gives about the same push whatever the duty: the actuator is a switch, not a
+  dial. No setting of the duty map can make a small push.
+- Model: the fitted plant (switch-like motor, 25-30 ms late, torque building over 10 ms, weight at the axle). With
+  0.9.4's settings it shakes as the robot does (std 2.0-2.8 deg, 3-4 Hz, duty above the start 85-88 %), and with
+  0.9.2's deadband 0.2 it rocks slowly and wide, as 0.9.2 did. Gain changes alone: best std 1.4 deg (bal_kp 0.03).
+- Fix (0.9.5): a command under `dc_pulse_band` (new param 43; shell profile 0.25) is sent as whole pulses of 0.25
+  (duty 0.67, above the start duty), as many per second as average to the command (sigma-delta at 200 Hz,
+  `motor_math::PulseDuty`, per wheel, balance law only). Above the band nothing changes, so driving is the 0.9.4 law.
+  With it bal_kp 0.04 (was 0.06, tuned against the kick). `dc_pulse_band` 0 = exactly 0.9.4.
+- Model results, std while standing (ten plant variants: start duty 0.50-0.70, push 1200-3000 deg/s2, gravity
+  -20..60, delays 20-30 ms, gyro noise): 0.9.4 0.8-3.6 deg (mean 2.2), 0.9.5 0.2-0.6 deg (mean 0.35); duty above
+  the start 5-9 % of the time. A 200 deg/s shove: worst 25 deg -> 12 deg. Forward / back travel unchanged.
+  Weak spot: if the real start duty were above 0.67 the pulses would not turn the wheels (then raise the band).
+- Tests: test_pulse_duty, test_shell_stands_still_with_pulses (fitted plant: 0.9.4 std 2.05, 0.9.5 0.24 deg).
+- On the robot: flashed over Wi-Fi 01:14 (espota, archived 0.9.5 firmware.bin), reports fw 0.9.5, dc_pulse_band
+  0.25; bal_kp set 0.06 -> 0.04 and saved. Roll back: flash 0.9.4 and set bal_kp 0.06 (or dc_pulse_band 0 to
+  turn the pulses off without flashing). Restart Studio to see the new param in Tune.
+- To check: stand 20 s hands off (expect under +-1 deg, no buzz), push lightly, then forward / back with the keys.
+  The motors will make a ticking sound at low command: that is the pulses.
+
 ## Open
 
 - Try the arrows on the restored drive law; check standing and pushes are as before.

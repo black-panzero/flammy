@@ -1,0 +1,42 @@
+{
+  "version": "0.9.5",
+  "env": "flamy_shell_esp32dev",
+  "chip": "esp32",
+  "built": "2026-12-05T01:09:38+03:00",
+  "git_commit": "cbc56b8e89cf87eceabf1b8796d6a4bc087b4916",
+  "git_dirty_files": [
+    "robots/flamy/firmware/lib/controller/src/controller.cpp",
+    "robots/flamy/firmware/lib/controller/src/controller.h",
+    "robots/flamy/firmware/lib/motor_math/src/motor_math.h",
+    "robots/flamy/firmware/lib/params/src/param_table.cpp",
+    "robots/flamy/firmware/lib/params/src/param_table.h",
+    "robots/flamy/firmware/lib/safety/src/safety.cpp",
+    "robots/flamy/firmware/lib/safety/src/safety.h",
+    "robots/flamy/firmware/src/control.cpp",
+    "robots/flamy/firmware/src/flamy_config.h",
+    "robots/flamy/firmware/test/test_controller/test_controller.cpp",
+    "robots/flamy_shell/firmware/platformio.ini"
+  ],
+  "source_patch": "source.patch: apply on git_commit to get the exact sources",
+  "flash_offsets": {
+    "bootloader.bin": "0x1000",
+    "partitions.bin": "0x8000",
+    "boot_app0.bin": "0xe000",
+    "firmware.bin": "0x10000"
+  },
+  "sha256": {
+    "boot_app0.bin": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0",
+    "bootloader.bin": "f7ec7b7d9026e12dd3616bf79cee0e78974a2605afbc2863fcfb0ac9aeb159d4",
+    "firmware.bin": "479d1c5efdca2d5db4b39a09e1edf2a4c3548b262fd458eda87d6abeb14ae3cd",
+    "firmware.elf": "77f902c779c4e485dc3e3a36124e4f6f1f6733b34854856b4cf5fc737831a532",
+    "partitions.bin": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7",
+    "source.patch": "6de61e02d36dd666b6e4aa034cccf360d2cce399f163a5ec88081843c6b1c8c3"
+  },
+  "flashed": [
+    {
+      "at": "2026-12-05T01:14:37+03:00",
+      "port": "ota 192.168.0.101 (espota, Wi-Fi)"
+    }
+  ],
+  "notes": "Standing smoothness: small commands as pulses (dc_pulse_band 0.25), bal_kp 0.04 on the shell. Robot settings changed after the flash: bal_kp 0.06 -> 0.04 (saved). Roll back: flash 0.9.4 and set bal_kp 0.06."
+}

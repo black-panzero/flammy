@@ -149,6 +149,7 @@ UDP: one frame per datagram. BLE: one frame per write / notification. Serial: CO
 | 40 | bal_ki | 0.5 | 0 | 5 | direct law: duty per degree·second. The term that balances (a geared DC motor is a speed source): must exceed about 0.13 |
 | 41 | bal_kd | 0.0025 | 0 | 0.1 | direct law: duty per degree/second |
 | 42 | imu_cal | 0 | 0 | 2 | command, disarmed and still: 1 = this pose is upright (the firmware learns the IMU mounting from gravity, any orientation; pitch reads 0 here and `pitch_trim_deg` becomes 0), 2 = it now leans forward ≥ 8° (fixes which way is forward). Stored in NVS; reads back 0 |
+| 43 | dc_pulse_band | 0 | 0 | 0.5 | DC motors, direct law: a command under this fraction of full speed is sent as pulses of this size (sigma-delta at the control rate), so a small correction is a few short kicks above the motors' start duty rather than one full kick every tick. 0 = off (0.9.4 behaviour); shell profile 0.25 |
 
 ## Control law (firmware and sim-robot must match)
 

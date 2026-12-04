@@ -42,4 +42,30 @@ inline float dc_duty(float a_cmd_m_s2, float v_target_mm_s, float kp_motor_dc,
   return c < 0.0f ? -d : d;
 }
 
+// Small commands as pulses (param dc_pulse_band, 0.9.5). These motors give no torque below their start duty and
+// about the same torque at any duty above it (fitted from recording 20261205-004734: body tilt acceleration about
+// -2000 deg/s2 from 0.65 to 0.9 duty, half that at 0.60, nothing below). A small command therefore cannot be a small
+// duty: through dc_duty it became a full kick every tick, and the balance loop banged between two kicks at 4-5 Hz
+// (the standing "dance", +-2 to 3 deg). Below `band` the command is sent as whole pulses of `band` (which dc_duty
+// puts above the start duty), as many per second as make the average equal to the command (first-order
+// sigma-delta at the control rate). The body averages the pulses; the loop sees a linear actuator again.
+// band <= 0: off, the command passes unchanged (0.9.4 behaviour). One per wheel.
+struct PulseDuty {
+  float acc = 0.0f;
+  // c: command as a fraction of full speed (signed). Returns the command to send this tick.
+  float step(float c, float band) {
+    const float m = c < 0.0f ? -c : c;
+    if (!(band > 0.0f) || m >= band) {
+      acc = 0.0f;
+      return c;
+    }
+    acc += m / band;
+    if (acc >= 1.0f) {
+      acc -= 1.0f;
+      return c < 0.0f ? -band : band;
+    }
+    return 0.0f;
+  }
+};
+
 }  // namespace motor_math

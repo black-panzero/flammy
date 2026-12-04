@@ -48,6 +48,7 @@ const Def TABLE[COUNT] = {
     {40, "bal_ki", 0.5f, 0.0f, 5.0f},
     {41, "bal_kd", 0.0025f, 0.0f, 0.1f},
     {42, "imu_cal", 0.0f, 0.0f, 2.0f},
+    {43, "dc_pulse_band", 0.0f, 0.0f, 0.5f},
 };
 
 namespace {
@@ -91,6 +92,8 @@ const Override PROFILE[] = {
     {19, 6600.0f},   // vbat_low_mv
     {24, 0.3f},      // kp_motor_dc: duty per m/s2 of wheel acceleration (about m r / 2 T_stall for this robot)
     {32, 0.0f},      // front_stand_enable
+    {39, 0.04f},     // bal_kp: with the pulses the motors follow small commands; 0.06 was tuned against the kick (0.9.5)
+    {43, 0.25f},     // dc_pulse_band: commands under 25 % as pulses (0.9.5, BRINGUP_LOG 2026-12-05)
 };
 // SHELL-END
 constexpr uint8_t N_PROFILE = sizeof(PROFILE) / sizeof(PROFILE[0]);

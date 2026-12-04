@@ -233,7 +233,10 @@ void control_task(void*) {
   uint32_t run_epoch = 0;
   uint8_t run_req = 0;
   float direct_v = 0, prev_l = 0, prev_r = 0;
-  float last_duty = -1.0f;  // |mean wheel duty| of the previous tick for the supervisor's stall check (DC only)
+  float last_duty = -1.0f;
+#if defined(FLAMY_MOTOR_DC)
+  motor_math::PulseDuty pulse_l, pulse_r;  // dc_pulse_band, per wheel
+#endif  // |mean wheel duty| of the previous tick for the supervisor's stall check (DC only)
 
   uint32_t prof_ms = 0, prof_long = 0;
   for (;;) {
@@ -481,6 +484,14 @@ void control_task(void*) {
       out_l = o.v_left_mm_s;
       out_r = o.v_right_mm_s;
       a_out = o.a_cmd;
+#if defined(FLAMY_MOTOR_DC)
+      // small commands as pulses above the motors' start duty (motor_math::PulseDuty, param dc_pulse_band)
+      if (g.direct && a_out == 0.0f) {
+        const float band = P(params::DC_PULSE_BAND);
+        out_l = pulse_l.step(out_l / g.v_full_mm_s, band) * g.v_full_mm_s;
+        out_r = pulse_r.step(out_r / g.v_full_mm_s, band) * g.v_full_mm_s;
+      }
+#endif
       on = true;
     } else if (skill_state && have_act &&
                (act.wheels == skills::W_HOLD || act.wheels == skills::W_ACCEL || act.wheels == skills::W_SPEED)) {

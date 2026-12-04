@@ -661,6 +661,79 @@ static void test_direct_drives_the_shell_as_built(void) {
   TEST_ASSERT_TRUE(half.stand_rock_deg < 5.0f && half.fwd_m > 0.6f && half.back_m < -0.6f);
 }
 
+
+// Small commands as pulses (0.9.5, motor_math::PulseDuty): off = unchanged; below the band the average equals the
+// command and every pulse is the band itself; above the band the command passes.
+static void test_pulse_duty(void) {
+  motor_math::PulseDuty p;
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, 0.1f, p.step(0.1f, 0.0f));
+  TEST_ASSERT_FLOAT_WITHIN(1e-6, -0.4f, p.step(-0.4f, 0.25f));
+  for (float c : {0.02f, 0.1f, -0.15f, 0.24f}) {
+    motor_math::PulseDuty q;
+    float sum = 0;
+    for (int i = 0; i < 1000; ++i) {
+      const float o = q.step(c, 0.25f);
+      TEST_ASSERT_TRUE(o == 0.0f || fabsf(fabsf(o) - 0.25f) < 1e-6f);
+      TEST_ASSERT_TRUE(o * c >= 0.0f);
+      sum += o;
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.002f, c, sum / 1000.0f);
+  }
+}
+
+// Standing on the plant fitted to recording 20261205-004734 (shell, fw 0.9.4): the motors give no torque below
+// 0.55 duty and the same torque (-2000 deg/s2 of body tilt acceleration) above 0.65, 25 ms late, torque building over
+// 10 ms; weight at the axle. 0.9.4 (no pulses, bal_kp 0.06) shakes at about 4 Hz with the duty pinned above the
+// start duty, as the robot did (30 ms late in all); 0.9.5 (pulses under 0.25, bal_kp 0.04) stands within a fraction of a degree.
+static float shell_standing_std(float kp, float band, float push_dps = 0.0f, float* worst = nullptr) {
+  control::Gains g = shell_gains();
+  g.bal_kp = kp;
+  control::BalanceController c;
+  c.reset();
+  motor_math::PulseDuty pl;
+  const float dt = 0.005f;
+  float th = 0.05f, om = 0, ul = 0, s = 0, s2 = 0, w = 0;
+  int n = 0;
+  float q[6] = {0, 0, 0, 0, 0, 0};  // 30 ms
+  for (int i = 0; i < 2400; ++i) {
+    if (push_dps != 0.0f && i == 1400) om += push_dps * control::DEG2RAD;
+    control::Input in;
+    in.pitch_deg = th / control::DEG2RAD + 0.5f;
+    in.pitch_rate_dps = om / control::DEG2RAD;
+    const control::Output o = c.step(g, in, dt);
+    const float cmd = pl.step(o.v_wheel_mm_s / g.v_full_mm_s, band);
+    const float duty = motor_math::dc_duty(0, cmd * g.v_full_mm_s, 0, 0.56f, g.v_full_mm_s);
+    const float d = q[0];
+    for (int k = 0; k < 5; ++k) q[k] = q[k + 1];
+    q[5] = duty;
+    const float m = fabsf(d);
+    const float u = (m <= 0.55f ? 0.0f : m >= 0.65f ? 1.0f : (m - 0.55f) / 0.1f) * (d < 0 ? -1.0f : 1.0f);
+    ul += (u - ul) * dt / 0.01f;  // torque builds over 10 ms
+    const float alpha = (-2000.0f * ul - 20.0f * om / control::DEG2RAD + 16.0f * th / control::DEG2RAD) * control::DEG2RAD;
+    om += alpha * dt;
+    th += om * dt;
+    const float deg = th / control::DEG2RAD;
+    if (fabsf(deg) > w && i >= 400) w = fabsf(deg);
+    if (i >= 400 && i < 1400) { s += deg; s2 += deg * deg; ++n; }
+  }
+  if (worst) *worst = w;
+  const float mean = s / n;
+  return sqrtf(fmaxf(0.0f, s2 / n - mean * mean));
+}
+
+static void test_shell_stands_still_with_pulses(void) {
+  const float was = shell_standing_std(0.06f, 0.0f);   // 0.9.4 on the robot
+  const float now = shell_standing_std(0.04f, 0.25f);  // 0.9.5 shell profile
+  printf("shell standing std: 0.9.4 %.2f deg, 0.9.5 %.2f deg\n", was, now);
+  TEST_ASSERT_TRUE(was > 1.5f);
+  TEST_ASSERT_TRUE(now < 0.5f);
+  float w_was = 0, w_now = 0;  // a 200 deg/s shove
+  shell_standing_std(0.06f, 0.0f, 200.0f, &w_was);
+  shell_standing_std(0.04f, 0.25f, 200.0f, &w_now);
+  printf("shell 200 deg/s shove, worst: 0.9.4 %.1f deg, 0.9.5 %.1f deg\n", w_was, w_now);
+  TEST_ASSERT_TRUE(w_now < 15.0f && w_now < w_was);
+}
+
 static void test_direct_drive_command_leans_the_target(void) {
   control::BalanceController c;
   c.reset();
@@ -1003,6 +1076,8 @@ int main(int, char**) {
   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
   RUN_TEST(test_direct_forward_stop_back_stop);
   RUN_TEST(test_direct_drives_the_shell_as_built);
+  RUN_TEST(test_pulse_duty);
+  RUN_TEST(test_shell_stands_still_with_pulses);
   RUN_TEST(test_drive_clamps_and_ttl_cap);
   RUN_TEST(test_drive3_maps_vx_and_w_ignores_vy);
   RUN_TEST(test_estop_latches_until_arm);

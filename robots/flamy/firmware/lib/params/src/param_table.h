@@ -56,9 +56,11 @@ enum Id : uint8_t {
   // command (like the neck params): 1 = "this pose is upright", 2 = "it now leans forward"; the firmware learns
   // the IMU mounting from gravity and sets it back to 0 (imu_math frame_set_up / frame_set_forward)
   IMU_CAL = 42,
+  // DC motors: commands under this fraction of full speed are sent as pulses (motor_math::PulseDuty); 0 = off
+  DC_PULSE_BAND = 43,
 };
 
-constexpr uint8_t COUNT = 42;
+constexpr uint8_t COUNT = 43;
 constexpr uint8_t ALL = 0xFF;
 
 struct Def {
