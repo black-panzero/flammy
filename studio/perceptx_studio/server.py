@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, Optional, Set
+from typing import Any, Callable, Deque, Dict, Optional, Set, Tuple
 
 from websockets.asyncio.server import ServerConnection, broadcast, serve
 
@@ -24,6 +24,7 @@ from .link import RobotLink, parse_wifi_status, serial_port_of
 from . import run_report
 from .logs import LogBuffer
 from .missions import MissionRunner, Places
+from .pathplan import Geometry, Odometer, PathError, Paths, calibrated_scale, plan as plan_path
 from .pad_link import PadLink
 from .phone import PhoneLink
 from .recorder import Recorder
@@ -171,6 +172,10 @@ class Studio:
         self.places = Places(self.shared_dir)
         self.missions = MissionRunner(self, self.places, self._mission_emit)
         self.missions.history = self.active.mission_history()
+        # Missions map: saved paths + calibrated wheel odometry of the active robot (pathplan.py)
+        self.paths = Paths(self.active.path("paths.json"))
+        self.odom = Odometer(self._odom_saved().get("scale", 1.0))
+        self._last_ui_odom = 0.0
         self._switching = False
         self._saved_addr: Optional[str] = None
         self.direct = False             # user explicitly connected UDP → don't route via phone
@@ -403,6 +408,9 @@ class Studio:
         self._send_sim()
         self.broadcast(self.active.setup_message())
         self.broadcast(self.firmware_message())
+        self.broadcast(self.paths_message())
+        self.broadcast(self.pad_profile_message())
+        self.broadcast(self.odom_message())
 
     async def _reply(self, ws: Optional[ServerConnection], msg: Dict[str, Any]) -> None:
         if ws is None:
@@ -482,6 +490,8 @@ class Studio:
         self.trainer.bind(ws)
         self.arena.set_robot(robot_id)
         self.missions.history = ws.mission_history()
+        self.paths = Paths(ws.path("paths.json"))
+        self.odom = Odometer(self._odom_saved().get("scale", 1.0))
         self.last_state = self.last_info = self.last_joints = None
         self.last_telem = {}
         self._saved_addr = None
@@ -1018,6 +1028,9 @@ class Studio:
         msg = {k: v for k, v in d.items() if k not in ("seq", "src")}
         msg.update(type=kind, robot=self.robot_id, rx_hz=len(q))
         self.last_telem[kind] = msg
+        if kind == "imu" and isinstance(msg.get("ax"), (int, float)) and isinstance(msg.get("pitch"), (int, float)):
+            st = self.last_state or {}
+            self.odom.imu(msg["ax"], msg["pitch"], abs(st.get("v_left", 0)) + abs(st.get("v_right", 0)) < 4)
         self.recorder.event(kind, {k: v for k, v in msg.items() if k != "type"})
         self.broadcast(msg)
 
@@ -1039,6 +1052,11 @@ class Studio:
         while self._pitch_hist and now - self._pitch_hist[0][0] > 0.6:
             self._pitch_hist.popleft()
         self.recorder.state(d)
+        geom = self.path_geometry()
+        self.odom.update(d, geom.circumference_m, now)
+        if now - self._last_ui_odom >= 0.1:
+            self._last_ui_odom = now
+            self.broadcast(self.odom_message(geom))
         if now - self._last_ui_state >= 1.0 / UI_STATE_HZ - 0.002:
             self._last_ui_state = now
             self.broadcast(d)
@@ -1182,6 +1200,9 @@ class Studio:
     def mission_drive(self, v: float, w: float) -> None:
         self.robot_drive(v, w)
 
+    def mission_pose(self) -> Tuple[float, float, float]:
+        return self.odom.pose()
+
     def mission_arm_balance(self) -> None:
         self.robot_arm(True)
         if "balance" in (self.manifest().get("capabilities") or ["balance"]):
@@ -1289,6 +1310,9 @@ class Studio:
             self.face_displays_message(),
             {"type": "recording", **self.recorder.status()},
             self.places.message(),
+            self.paths_message(),
+            self.pad_profile_message(),
+            self.odom_message(),
         ]
         if self.last_info:
             out.append(self.last_info)
@@ -1430,6 +1454,12 @@ class Studio:
             await self._firmware(msg, ws)
         elif t == "mission":
             await self._mission(msg)
+        elif t == "path":        # Missions map: plan / run / save / delete a grid path (pathplan.py)
+            await self._path(msg, ws)
+        elif t == "odom":        # wheel odometry: zero, trip reset, distance calibration
+            self._odom_action(msg)
+        elif t == "pad_profile":  # the game controller's buttons, kept per robot
+            self._pad_profile(msg, ws)
         elif t == "place":
             pose = None
             if self.last_state:
@@ -2186,6 +2216,134 @@ class Studio:
             await result(True, f"connected over Wi-Fi at {ip}; Studio uses it from now on")
         else:
             raise ValueError(f"unknown wifi action {action!r}")
+
+    # ================================================================ Missions map (pathplan.py)
+    def path_geometry(self) -> Geometry:
+        """Wheel diameter and track: the robot's live parameters when it has them, else robot.yaml `physical`."""
+        phys = self.manifest().get("physical") or {}
+        if (self.manifest().get("drive") or {}).get("interface") == "holonomic":
+            return Geometry(None, None)             # legs, not wheels
+
+        def one(param: str, key: str) -> Tuple[Optional[float], bool]:
+            try:
+                v = self.link.params.get(registry.resolve_param(param, self.schema))
+            except KeyError:
+                v = None
+            if v:
+                return float(v) / 1000.0, True
+            m = phys.get(key)
+            return (float(m) / 1000.0, False) if isinstance(m, (int, float)) and m > 0 else (None, False)
+
+        d, live = one("wheel_diameter_mm", "wheel_diameter")
+        tr, _ = one("track_mm", "track")
+        return Geometry(d, tr, "robot" if live else "manifest")
+
+    def odom_measured(self) -> bool:
+        """False when the robot only estimates its wheel speed from the command (DC motors, no encoders)."""
+        i = self.last_info or {}
+        if i.get("motor") != "dc" or not isinstance(i.get("caps"), int):
+            return True
+        return bool(i["caps"] & 0x04)
+
+    def _odom_saved(self) -> Dict[str, Any]:
+        d = read_json(self.active.path("odometry.json"), {})
+        try:
+            d["scale"] = max(0.2, min(5.0, float(d.get("scale", 1.0))))
+        except (TypeError, ValueError):
+            d["scale"] = 1.0
+        return d
+
+    def odom_message(self, geom: Optional[Geometry] = None) -> Dict[str, Any]:
+        m = self.odom.message(geom or self.path_geometry(), self.odom_measured())
+        m["robot"] = self.robot_id
+        m["calibration"] = {k: v for k, v in self._odom_cal.items() if k != "scale"} if self._odom_cal else None
+        return m
+
+    @property
+    def _odom_cal(self) -> Dict[str, Any]:
+        if getattr(self, "_odom_cal_for", None) != self.robot_id:
+            self._odom_cal_for, self._odom_cal_d = self.robot_id, self._odom_saved()
+        return self._odom_cal_d
+
+    def _odom_action(self, msg: Dict[str, Any]) -> None:
+        action = msg.get("action")
+        if action == "zero":
+            if self.missions.busy:
+                raise ValueError("stop the mission before moving the map origin")
+            self.odom.zero()
+        elif action == "trip_reset":
+            self.odom.trip_reset()
+        elif action in ("calibrate", "scale"):
+            try:
+                if action == "calibrate":
+                    commanded, measured = float(msg.get("commanded_m")), float(msg.get("measured_m"))
+                    scale = calibrated_scale(self.odom.scale, commanded, measured)
+                    cal = {"scale": scale, "commanded_m": commanded, "measured_m": measured, "at": time.time()}
+                else:
+                    scale = max(0.2, min(5.0, float(msg.get("value"))))
+                    cal = {"scale": scale, "at": time.time()}
+            except (TypeError, ValueError, PathError) as e:
+                raise ValueError(f"distance calibration: {e}") from None
+            self.odom.scale = scale
+            write_json(self.active.path("odometry.json"), cal)
+            self._odom_cal_for = None
+            self.logbuf.add("info", f"{self.active.name} distance calibration x{scale:.3f}", "studio")
+        else:
+            raise ValueError(f"unknown odom action {action!r}")
+        self.broadcast(self.odom_message())
+
+    def paths_message(self) -> Dict[str, Any]:
+        return {"type": "paths", "robot": self.robot_id, "paths": self.paths.items}
+
+    def _plan_path(self, msg: Dict[str, Any]) -> Dict[str, Any]:
+        pose = self.odom.pose() if self.last_state else (0.0, 0.0, 0.0)
+        return plan_path(pose, msg.get("waypoints") or [], msg.get("blocked") or [], _num(msg.get("cell")) or 0.25,
+                         self.path_geometry(), bool(msg.get("loop")))
+
+    async def _path(self, msg: Dict[str, Any], ws: Optional[ServerConnection]) -> None:
+        action = msg.get("action")
+        if action == "plan":
+            await self._reply(ws, {"type": "path_plan", "robot": self.robot_id, "req": msg.get("req"),
+                                   **self._plan_path(msg)})
+        elif action == "run":
+            name = str(msg.get("name") or "").strip()[:40]
+            title = f"Follow {name}" if name else "Follow the path on the map"
+            if not await self._ensure_robot():
+                self.broadcast({"type": "mission", "id": self.missions.new_id(), "title": title, "status": "failed",
+                                "steps": [], "report": {"text": "no robot or simulation available",
+                                                        "verdict": "failure", "confidence": 1.0}})
+                return
+            self.missions.start_path(title, self._plan_path(msg))
+        elif action == "save":
+            try:
+                self.paths.save(msg)
+            except PathError as e:
+                raise ValueError(str(e)) from None
+            self.broadcast(self.paths_message())
+        elif action == "delete":
+            self.paths.delete(msg.get("id"))
+            self.broadcast(self.paths_message())
+        else:
+            raise ValueError(f"unknown path action {action!r}")
+
+    # ---- the game controller's buttons: one saved set per robot (data/workspaces/<id>/controller.json)
+    def pad_profile_message(self, robot_id: Optional[str] = None) -> Dict[str, Any]:
+        rid = robot_id or self.robot_id
+        prof = read_json(self.workspaces[rid].path("controller.json"), None) if rid in self.workspaces else None
+        return {"type": "pad_profile", "robot": rid, "profile": prof if isinstance(prof, dict) else None}
+
+    def _pad_profile(self, msg: Dict[str, Any], ws: Optional[ServerConnection]) -> None:
+        rid = str(msg.get("robot") or self.robot_id)
+        if rid not in self.workspaces:
+            raise ValueError(f"unknown robot {rid!r}")
+        if msg.get("action") == "save":
+            prof = msg.get("profile")
+            if not isinstance(prof, dict) or not isinstance(prof.get("bindings"), dict):
+                raise ValueError("pad_profile save needs a profile with bindings")
+            write_json(self.workspaces[rid].path("controller.json"), {**prof, "robot": rid, "saved_at": time.time()})
+            self.broadcast(self.pad_profile_message(rid), skip=ws)
+        else:
+            asyncio.ensure_future(self._reply(ws, self.pad_profile_message(rid)))
 
     async def _mission(self, msg: Dict[str, Any]) -> None:
         action = msg.get("action")

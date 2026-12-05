@@ -1,7 +1,7 @@
 // Shared live instruments: top-down odometry and wheel bars. Robot-specific drawings are plugins
 // (robots/<id>/ui/instrument.js).
 import { onFrame, fitCanvas, token } from '../frame.js';
-import { tele } from '../model.js';
+import { tele, odo } from '../model.js';
 import { store } from '../store.js';
 
 const D2R = Math.PI / 180;
@@ -11,25 +11,34 @@ function themeKey() { return document.documentElement.dataset.themeResolved || '
 
 // ---------------------------------------------------------------- odometry (top down)
 export function odometryView(canvas) {
-  let cx = 0, cy = 0, span = 3, lastV = -1, lastW = 0, lastTheme = '', lastT = 0;
+  let cx = 0, cy = 0, span = 3, lastV = -1, lastW = 0, lastTheme = '', lastT = 0, lastO = -1, lastR = '';
   return onFrame((t) => {
     // time-based easing so the camera converges regardless of frame rate
     const ease = 1 - Math.exp(-Math.min(1, (t - (lastT || t)) / 1000) * 5); lastT = t;
     if (!canvas.isConnected || canvas.offsetParent === null) return;
     const r = canvas.getBoundingClientRect();
-    if (tele.version === lastV && r.width === lastW && themeKey() === lastTheme) return;
-    lastV = tele.version; lastW = r.width; lastTheme = themeKey();
+    // the path being followed (a mission from the Missions map), else the path drawn there
+    const rid = store.get('robotId');
+    const run = (store.get('missions') || []).find(m => (m.robot || rid) === rid && m.path && (m.status === 'running' || m.status === 'queued'));
+    const draft = store.get('pathPlan');
+    const route = run ? run.path : draft?.ok && (!draft.robot || draft.robot === rid) ? draft : null;
+    const rk = route ? `${run ? run.id : draft.req}|${route.leg ?? ''}` : '';
+    if (tele.version === lastV && odo.version === lastO && rk === lastR && r.width === lastW && themeKey() === lastTheme) return;
+    lastV = tele.version; lastO = odo.version; lastR = rk; lastW = r.width; lastTheme = themeKey();
     const f = fitCanvas(canvas); if (!f) return;
     const { ctx, w, h } = f;
     ctx.clearRect(0, 0, w, h);
     const s = tele.latest;
-    const X = tele.trailX, Y = tele.trailY;
-    // no encoders (s.speed_est): the position is not measured, the robot stays at the origin
-    const rx = s && !s.speed_est ? s.x_mm / 1000 : 0, ry = s && !s.speed_est ? s.y_mm / 1000 : 0;
+    // Studio's calibrated odometry (`odom`: pose + the line driven, metres) when it is there, else the raw trail.
+    // No encoders (s.speed_est): the distance is the commanded one, so that line is drawn dashed (an estimate).
+    const o = odo.latest, est = !!(s && s.speed_est);
+    const X = o ? odo.track.map(p => p[0] * 1000) : tele.trailX, Y = o ? odo.track.map(p => p[1] * 1000) : tele.trailY;
+    const rx = o ? o.x : s && !est ? s.x_mm / 1000 : 0, ry = o ? o.y : s && !est ? s.y_mm / 1000 : 0;
     // fit: keep the robot and recent trail in view; ease the camera
     let minx = rx, maxx = rx, miny = ry, maxy = ry;
     const from = Math.max(0, X.length - 600);
     for (let i = from; i < X.length; i++) { const x = X[i] / 1000, y = Y[i] / 1000; if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y; }
+    for (const q of route?.route || []) { if (q[0] < minx) minx = q[0]; if (q[0] > maxx) maxx = q[0]; if (q[1] < miny) miny = q[1]; if (q[1] > maxy) maxy = q[1]; }
     const places = store.get('places') || [];
     const want = Math.max(2.4, (maxx - minx) * 1.35, (maxy - miny) * 1.35 * (w / h));
     const tx = (minx + maxx) / 2, ty = (miny + maxy) / 2;
@@ -58,9 +67,21 @@ export function odometryView(canvas) {
       ctx.fillStyle = token('--text-2'); ctx.textAlign = px > w - 90 ? 'right' : 'left';
       ctx.fillText(p.name, px + (px > w - 90 ? -9 : 9), py);
     }
+    // the path: legs still to drive dashed, legs done faint, waypoints as dots
+    if (route?.legs?.length) {
+      ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = token('--ember');
+      route.legs.forEach((lg, i) => {
+        const done = run && i < run.path.leg, now = run && i === run.path.leg;
+        ctx.globalAlpha = done ? 0.3 : 1; ctx.setLineDash(done || now ? [] : [6, 5]);
+        ctx.beginPath(); ctx.moveTo(SX(lg.from[0]), SY(lg.from[1])); ctx.lineTo(SX(lg.to[0]), SY(lg.to[1])); ctx.stroke();
+      });
+      ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.fillStyle = token('--ember');
+      for (const wp of route.waypoints || []) { ctx.beginPath(); ctx.arc(SX(wp[0]), SY(wp[1]), 3.5, 0, Math.PI * 2); ctx.fill(); }
+    }
     // trail, fading with age
     if (X.length > 1) {
       ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.setLineDash(est ? [4, 4] : []);
       const segs = 6, per = Math.ceil(X.length / segs);
       for (let sgi = 0; sgi < segs; sgi++) {
         const a = sgi * per, b = Math.min(X.length - 1, (sgi + 1) * per);
@@ -72,11 +93,11 @@ export function odometryView(canvas) {
         if (sgi === segs - 1) ctx.lineTo(SX(rx), SY(ry));
         ctx.stroke();
       }
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = 1; ctx.setLineDash([]);
     }
     // robot: track-width capsule with heading tick
     if (s) {
-      const hd = s.heading_deg * D2R, px = SX(rx), py = SY(ry);
+      const hd = (o ? o.heading_deg : s.heading_deg) * D2R, px = SX(rx), py = SY(ry);
       ctx.save(); ctx.translate(px, py); ctx.rotate(-hd);
       const tw = Math.max(10, 0.176 * k), bd = Math.max(6, 0.07 * k);
       ctx.fillStyle = token('--text');

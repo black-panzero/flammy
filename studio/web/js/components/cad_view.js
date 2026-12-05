@@ -19,13 +19,14 @@ import { h, setText, sfmt } from '../ui.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { onFrame, reducedMotion } from '../frame.js';
-import { tele } from '../model.js';
+import { tele, odo } from '../model.js';
 import { loadRobotModel } from '../cad/urdf.js';
 import { loadThree, makeCache, buildRobot, poseJoints, lowestZ, warmModel } from '../cad/robot3d.js';
 
 // Start fetching and preparing the model the moment this module loads (the robot is in the address, #/<id>/...),
 // and again whenever a view is about to need it: by the time the page has heard from Studio and laid out, the
 // expensive part (three.js, the meshes, their normals and edge lines) is already done or well under way.
+const TRACK_SEGS = 1500, ROUTE_SEGS = 256;   // floor ribbons: the driven line and the route
 const warming = new Map();   // urdf url -> Promise
 function warm(desc) {
   const id = desc?.id;
@@ -209,6 +210,27 @@ export function cadView(ws) {
     scene.add(shadow);
     disposables.push(gridGeo, gridMat, shadowGeo, shadowMat);
 
+    // ---- the path on the floor: the line the robot has driven, and the route it is following / the one drawn on
+    // the Missions map. They live in the world frame, so they slide and turn under the robot with the grid.
+    const pathG = new T.Group();
+    gridOuter.add(pathG);
+    const ribbonMesh = (segs, color, opacity, z) => {
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.BufferAttribute(new Float32Array(segs * 18), 3));
+      geo.setDrawRange(0, 0);
+      const mat = new T.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, side: T.DoubleSide });
+      const m = new T.Mesh(geo, mat);
+      m.frustumCulled = false; m.position.z = z; m.renderOrder = 2;
+      pathG.add(m); disposables.push(geo, mat);
+      return { geo, mat, segs };
+    };
+    const trackR = ribbonMesh(TRACK_SEGS, 0x16140f, 0.7, 0.0012);
+    const routeR = ribbonMesh(ROUTE_SEGS, 0xff5b1f, 0.95, 0.0009);
+    const doneR = ribbonMesh(ROUTE_SEGS, 0xff5b1f, 0.3, 0.0009);
+    const wpGeo = new T.CircleGeometry(1, 24), wpMat = new T.MeshBasicMaterial({ color: 0xff5b1f, depthWrite: false });
+    const wpG = new T.Group(); wpG.position.z = 0.0015; pathG.add(wpG);
+    disposables.push(wpGeo, wpMat);
+
     // ---- camera + controls
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
@@ -226,6 +248,7 @@ export function cadView(ws) {
 
     S = {
       T, renderer, scene, camera, controls, lift, attitude, joints, sampled, gridOuter, gridInner, grid, gridMat,
+      pathG, trackR, routeR, doneR, wpG, wpGeo, wpMat, trackV: -1, routeKey: null,
       shadowMat, key, rim, radius, size0, disposables, dirty: true, tween: null, view: 'iso',
       pose: { pitch: 0, roll: 0, x: 0, y: 0, psi: 0 }, home: null, interacted: false,
       snap: true,   // the first frame takes the telemetry pose at once and frames the camera on it
@@ -339,7 +362,51 @@ export function cadView(ws) {
     const ink = css.getPropertyValue('--cad-grid').trim() || '#16140F';
     S.gridMat.color.set(ink);
     S.gridMat.opacity = Number(css.getPropertyValue('--cad-grid-a')) || 0.5;
+    S.trackR.mat.color.set(ink);
+    const ember = getComputedStyle(document.documentElement).getPropertyValue('--ember').trim() || '#FF5B1F';
+    for (const m of [S.routeR.mat, S.doneR.mat, S.wpMat]) m.color.set(ember);
     S.shadowMat.opacity = Number(css.getPropertyValue('--cad-shadow-a')) || 0.14;
+    S.dirty = true;
+  }
+
+  // flat ribbons on the floor (WebGL lines are 1 px wide whatever the zoom)
+  function ribbon(R, pts, width) {
+    const a = R.geo.attributes.position.array, n = Math.min(R.segs, Math.max(0, pts.length - 1)), from = pts.length - 1 - n;
+    let k = 0, used = 0;
+    for (let i = 0; i < n; i++) {
+      const p = pts[from + i], q = pts[from + i + 1];
+      const dx = q[0] - p[0], dy = q[1] - p[1], L = Math.hypot(dx, dy);
+      if (L < 1e-5) continue;
+      const nx = -dy / L * width / 2, ny = dx / L * width / 2;
+      a[k++] = p[0] + nx; a[k++] = p[1] + ny; a[k++] = 0; a[k++] = p[0] - nx; a[k++] = p[1] - ny; a[k++] = 0; a[k++] = q[0] + nx; a[k++] = q[1] + ny; a[k++] = 0;
+      a[k++] = q[0] + nx; a[k++] = q[1] + ny; a[k++] = 0; a[k++] = p[0] - nx; a[k++] = p[1] - ny; a[k++] = 0; a[k++] = q[0] - nx; a[k++] = q[1] - ny; a[k++] = 0;
+      used++;
+    }
+    R.geo.setDrawRange(0, used * 6);
+    R.geo.attributes.position.needsUpdate = true;
+  }
+  function drawPath(o) {
+    const w = Math.max(0.006, S.radius * 0.035);
+    if (odo.version !== S.trackV) {
+      S.trackV = odo.version;
+      ribbon(S.trackR, o ? [...odo.track.slice(-TRACK_SEGS + 1), [o.x, o.y]] : [], w * 0.8);
+    }
+    const run = (store.get('missions') || []).find(m => (m.robot || id) === id && m.path && (m.status === 'running' || m.status === 'queued'));
+    const draft = store.get('pathPlan');
+    const route = run ? run.path : draft?.ok && (!draft.robot || draft.robot === id) ? draft : null;
+    const key = route ? `${run ? run.id : `d${draft.req}`}|${route.leg ?? ''}` : '';
+    if (key === S.routeKey) return;
+    S.routeKey = key;
+    const legs = route?.legs || [], at = run ? Math.max(0, run.path.leg) : 0;
+    const line = (ls) => (ls.length ? [ls[0].from, ...ls.map(l => l.to)] : []);
+    ribbon(S.doneR, line(legs.slice(0, at)), w);
+    ribbon(S.routeR, line(legs.slice(at)), w);
+    S.wpG.clear();
+    for (const wp of route?.waypoints || []) {
+      const d = new S.T.Mesh(S.wpGeo, S.wpMat);
+      d.position.set(wp[0], wp[1], 0); d.scale.setScalar(w * 1.9); d.renderOrder = 3;
+      S.wpG.add(d);
+    }
     S.dirty = true;
   }
 
@@ -432,9 +499,12 @@ export function cadView(ws) {
 
     // odometry: the world slides and turns under a centred robot
     if (live) {
-      // heading is the gyro (measured); position only with encoders, else the grid does not slide
-      const x = s.speed_est ? P.x : (s.x_mm || 0) / 1000, y = s.speed_est ? P.y : (s.y_mm || 0) / 1000;
-      const psi = (s.heading_deg || 0) * D2R;
+      // Studio's calibrated odometry (`odom`) when it is there: the floor, the driven line and the route move under
+      // the robot. Heading is the gyro (measured). Without encoders the distance is the commanded one (an estimate);
+      // without `odom` either, the grid does not slide.
+      const o = odo.latest;
+      const x = o ? o.x : s.speed_est ? P.x : (s.x_mm || 0) / 1000, y = o ? o.y : s.speed_est ? P.y : (s.y_mm || 0) / 1000;
+      const psi = (o ? o.heading_deg : s.heading_deg || 0) * D2R;
       const dx = x - P.x, dy = y - P.y;
       if (Math.hypot(dx, dy) > 0.5) { P.x = x; P.y = y; } else { P.x = lowpass(P.x, x, ldt, 0.05); P.y = lowpass(P.y, y, ldt, 0.05); }
       P.psi = P.psi + lowpass(0, wrapPi(psi - P.psi), ldt, 0.05);
@@ -443,7 +513,10 @@ export function cadView(ws) {
       S.gridOuter.rotation.z = -P.psi;
       const m = (a) => a - Math.floor(a / GRID) * GRID;
       S.gridInner.position.set(-m(P.x), -m(P.y), 0);
+      S.pathG.position.set(-P.x, -P.y, 0);
+      drawPath(o);
     }
+    S.pathG.visible = !!live;
     if (poseChanged || live) { groundLift(); S.dirty = true; }
     if (S.snap) {
       S.snap = false;

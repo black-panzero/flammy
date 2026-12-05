@@ -123,10 +123,14 @@ class Mission:
         self.report: Dict[str, Any] = {}
         self._plan: List[Step] = []
         self.task: Optional[asyncio.Task] = None
+        self.path: Optional[Dict[str, Any]] = None      # a map path being followed (pathplan.plan + "leg")
 
     def message(self) -> Dict[str, Any]:
-        return {"type": "mission", "id": self.id, "title": self.title, "status": self.status,
-                "steps": self.steps, "report": self.report}
+        m = {"type": "mission", "id": self.id, "title": self.title, "status": self.status,
+             "steps": self.steps, "report": self.report}
+        if self.path is not None:
+            m["path"] = self.path
+        return m
 
     def _send(self) -> None:
         self.emit(self.message())
@@ -141,6 +145,32 @@ class Mission:
             raise MissionFailed(f"I don't know how to do “{self.title}” without the phone")
         self._plan = plan
         self.steps = [{"label": lbl, "status": "pending"} for lbl, _ in plan]
+
+    def plan_path(self, plan: Dict[str, Any]) -> None:
+        """Follow a path drawn on the Missions map (pathplan.plan): per leg, turn to the next point, drive to it."""
+        if not plan.get("ok"):
+            raise MissionFailed(plan.get("error") or "no route")
+        self.path = {k: plan[k] for k in ("cell", "waypoints", "blocked", "route", "marks", "legs", "totals",
+                                          "geometry", "start", "loop")}
+        self.path["leg"] = -1
+        steps: List[Step] = [("Get ready", self._ensure_balancing)]
+        for i, leg in enumerate(plan["legs"]):
+            turn, d, wt = leg["turn_deg"], leg["distance_m"], leg.get("wheel_turns")
+            bits = []
+            if abs(turn) >= 3:
+                bits.append(f"turn {'left' if turn > 0 else 'right'} {abs(turn):.0f}°")
+            bits.append(f"drive {d:.2f} m" + (f" ({wt:.2f} wheel turns)" if wt is not None else ""))
+            steps.append((f"Leg {i + 1}: " + ", ".join(bits), lambda i=i, leg=leg: self._leg(i, leg)))
+        self._plan = steps
+        self.steps = [{"label": lbl, "status": "pending"} for lbl, _ in steps]
+
+    async def _leg(self, i: int, leg: Dict[str, Any]) -> None:
+        assert self.path is not None
+        self.path["leg"] = i
+        self._send()
+        tx, ty = leg["to"]
+        await self._face_point(tx, ty)
+        await self._drive_to(tx, ty)
 
     def _parse(self, c: str) -> List[Step]:
         if re.fullmatch(r"(please )?(stop|halt|freeze)", c):
@@ -187,6 +217,8 @@ class Mission:
                 self.steps[i]["status"] = "done"
                 self._send()
             self.status = "done"
+            if self.path is not None:
+                self.path["leg"] = len(self.path["legs"])
             x, y, h = self._pose()
             self.report = {"text": f"Done. Now at x={x:.2f} m, y={y:.2f} m, heading {math.degrees(h):.0f}°.",
                            "verdict": "success", "confidence": 1.0}
@@ -218,14 +250,20 @@ class Mission:
         return st
 
     def _pose(self) -> Tuple[float, float, float]:
-        return pose_of(self.io.latest_state() or {})
+        f = getattr(self.io, "mission_pose", None)      # Studio's calibrated odometry (pathplan.Odometer)
+        return f() if f else pose_of(self.io.latest_state() or {})
+
+    def _cur(self) -> Tuple[float, float, float]:
+        """Pose now; raises MissionFailed when the robot is down or silent."""
+        self._state()
+        return self._pose()
 
     async def _ensure_balancing(self) -> None:
         deadline = time.monotonic() + 8.0
         sent = 0.0
         while True:
             st = self.io.latest_state() or {}
-            if st.get("state_name") == "balancing":
+            if st.get("state_name") in ("balancing", "active"):   # "active": armed robots that do not balance
                 await self._settle(1.0)  # let the balance loop settle before moving
                 return
             if time.monotonic() > deadline:
@@ -245,14 +283,14 @@ class Mission:
             await asyncio.sleep(1 / HZ)
 
     async def _drive_by(self, d: float) -> None:
-        x0, y0, h0 = pose_of(self._state())
+        x0, y0, h0 = self._cur()
         await self._drive_line(x0, y0, h0, d)
 
     async def _drive_line(self, x0: float, y0: float, h0: float, d: float) -> None:
         deadline = time.monotonic() + abs(d) / 0.08 + 6.0
         v_cmd = 0.0
         while True:
-            x, y, h = pose_of(self._state())
+            x, y, h = self._cur()
             s = (x - x0) * math.cos(h0) + (y - y0) * math.sin(h0)
             err = d - s
             if abs(err) < 0.03:
@@ -269,11 +307,11 @@ class Mission:
         await self._settle()
 
     async def _turn_by(self, a: float) -> None:
-        _, _, h_prev = pose_of(self._state())
+        _, _, h_prev = self._cur()
         turned = 0.0
         deadline = time.monotonic() + abs(a) / 0.4 + 5.0
         while True:
-            _, _, h = pose_of(self._state())
+            _, _, h = self._cur()
             turned += wrap(h - h_prev)
             h_prev = h
             err = a - turned
@@ -289,17 +327,17 @@ class Mission:
         await self._settle()
 
     async def _turn_to(self, yaw: float) -> None:
-        _, _, h = pose_of(self._state())
+        _, _, h = self._cur()
         await self._turn_by(wrap(yaw - h))
 
     async def _face_point(self, tx: float, ty: float) -> None:
-        x, y, h = pose_of(self._state())
+        x, y, h = self._cur()
         if math.hypot(tx - x, ty - y) < 0.05:
             return
         await self._turn_by(wrap(math.atan2(ty - y, tx - x) - h))
 
     async def _drive_to(self, tx: float, ty: float) -> None:
-        x, y, _ = pose_of(self._state())
+        x, y, _ = self._cur()
         dist = math.hypot(tx - x, ty - y)
         if dist < 0.05:
             return
@@ -329,6 +367,21 @@ class MissionRunner:
         m = Mission(self.new_id(), text, self.io, self.places, self._emit)
         try:
             m.plan()
+        except MissionFailed as e:
+            m.status, m.report = "failed", {"text": str(e), "verdict": "failure", "confidence": 1.0}
+            self._emit(m.message())
+            return m
+        self.current = m
+        m._send()
+        m.task = asyncio.create_task(m.run())
+        return m
+
+    def start_path(self, title: str, plan: Dict[str, Any]) -> Mission:
+        if self.busy:
+            self.abort()
+        m = Mission(self.new_id(), title, self.io, self.places, self._emit)
+        try:
+            m.plan_path(plan)
         except MissionFailed as e:
             m.status, m.report = "failed", {"text": str(e), "verdict": "failure", "confidence": 1.0}
             self._emit(m.message())

@@ -158,6 +158,7 @@ store.on('robotId', (id) => {
   for (const k of RINGS) { if (st) { tele[k].a.set(st.rings[k].a); tele[k].i = st.rings[k].i; tele[k].len = st.rings[k].len; } else tele[k].clear(); }
   tele.trailX.length = 0; tele.trailY.length = 0;
   if (st) { tele.trailX.push(...st.trailX); tele.trailY.push(...st.trailY); }
+  odo.track.length = 0; odo.latest = null; odo.version++; store.set('odom', null); store.set('paths', []); store.set('pathPlan', null);
   tele.latest = st?.latest || null; tele.joints = st?.joints || null;
   for (const k of IMU_RINGS) imu[k].clear();
   imu.latest = null; imu.act = null; imu.version++; imu.actVersion++;
@@ -171,6 +172,9 @@ store.on('robotId', (id) => {
 });
 store.set('missions', []);
 store.set('places', []);
+store.set('paths', []);
+store.set('pathPlan', null);
+store.set('odom', null);
 store.set('speech', []);
 store.set('train', {});
 store.set('recordings', []);
@@ -308,6 +312,10 @@ export function handle(msg) {
       break;
     }
     case 'places': store.set('places', msg.places || []); break;
+    case 'paths': if (!msg.robot || msg.robot === activeId()) store.set('paths', msg.paths || []); break;   // Missions map
+    case 'path_plan': store.set('pathPlan', msg); break;
+    case 'odom': if (!msg.robot || msg.robot === activeId()) onOdom(msg); break;
+    case 'pad_profile': store.set('padProfile', msg); break;   // the controller's settings for one robot (gamepad.js)
     case 'recording': {
       const prev = store.get('recording');
       store.set('recording', msg);
@@ -386,5 +394,23 @@ export function speedMeasured() {
   return (i.caps & CAP_ENCODERS) !== 0;
 }
 
-export function resetTrail() { tele.trailX.length = 0; tele.trailY.length = 0; }
+// Calibrated wheel odometry from Studio (`odom`, 10 Hz): pose in the map frame, trip distance, wheel revolutions.
+// `odo.track` is the line the robot has driven (metres), drawn on the Missions map, the Live odometry and the CAD view.
+// On a robot without encoders the distance is the commanded one (odo.latest.measured === false); the heading is the gyro.
+export const odo = { latest: null, track: [], version: 0 };
+function onOdom(m) {
+  const T = odo.track, L = T.length;
+  if (L && Math.hypot(m.x - T[L - 1][0], m.y - T[L - 1][1]) > 0.5) T.length = 0;      // origin moved / robot restarted
+  if (!T.length || Math.hypot(m.x - T[T.length - 1][0], m.y - T[T.length - 1][1]) > 0.01) {
+    T.push([m.x, m.y]);
+    if (T.length > 4000) T.splice(0, 500);
+  }
+  odo.latest = m; odo.version++;
+  const p = store.get('odom');
+  if (!p || p.scale !== m.scale || p.measured !== m.measured || p.mm_per_rev !== m.mm_per_rev || p.track_mm !== m.track_mm
+    || JSON.stringify(p.calibration) !== JSON.stringify(m.calibration)) store.set('odom', m);
+}
+export function resetTrack() { odo.track.length = 0; odo.version++; }
+
+export function resetTrail() { tele.trailX.length = 0; tele.trailY.length = 0; resetTrack(); }
 export function rxHz() { return tele.latest?.rx_hz ?? tele.rxTimes.length; }

@@ -3,6 +3,9 @@ import { icon } from '../icons.js';
 import { store } from '../store.js';
 import { send } from '../ws.js';
 import { human } from './common.js';
+import { missionMap } from '../components/mission_map.js';
+import { odo } from '../model.js';
+import { storage } from '../ui.js';
 
 const SKILLS = {
   go_to: ['Go to', 'Go to the kitchen'], check_place: ['Check a place', 'Check if the front door is open'], come_here: ['Come here', 'Come back to me'],
@@ -93,8 +96,8 @@ export function missionsView(ws) {
   const addForm = h('form.place-add', { onsubmit: (e) => {
     e.preventDefault();
     const name = newName.value.trim(); if (!name) { newName.focus(); return; }
-    const s = store.get('robot');
-    send({ type: 'place', action: 'add', name, x: s ? s.x_mm / 1000 : 0, y: s ? s.y_mm / 1000 : 0 });
+    const o = odo.latest, s = store.get('robot');     // the map's pose (Studio's calibrated odometry) when there is one
+    send({ type: 'place', action: 'add', name, x: o ? o.x : s ? s.x_mm / 1000 : 0, y: o ? o.y : s ? s.y_mm / 1000 : 0 });
     newName.value = '';
   } }, newName, h('button.btn', { type: 'submit' }, icon('plus'), 'Save here'));
 
@@ -132,9 +135,26 @@ export function missionsView(ws) {
 
   const historyCard = h('section.card.history-card',
     h('div.card-head', h('h2', 'History'), histCount), history);
+  // ---------- two ways to give a mission: draw the path on the map, or ask in words
+  const map = missionMap(ws);
+  const askPanel = h('div.missions-panel', form, h('div.missions-grid', active, historyCard, placesCard));
+  const mapPanel = h('div.missions-panel', map.el);
+  const sub = h('p.muted');
+  const SUBS = { map: `Draw a path on the grid. ${D.name} follows it, counting wheel revolutions for distance and using the gyro for heading.`,
+    ask: `Tell ${D.name} what to do in plain words. It can use the skills below.` };
+  const seg = h('div.seg.seg-lg', { role: 'tablist', 'aria-label': 'Mission type' },
+    [['map', 'Path map'], ['ask', 'Ask']].map(([k, l]) => h('button', { type: 'button', role: 'tab', 'data-k': k, onclick: () => setTab(k) }, l)));
+  let tab = storage.get('missions.tab', 'map') === 'ask' ? 'ask' : 'map';
+  function setTab(k) {
+    tab = k; storage.set('missions.tab', k);
+    askPanel.hidden = k !== 'ask'; mapPanel.hidden = k !== 'map';
+    seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.k === k)));
+    setText(sub, SUBS[k]);
+    if (k === 'map') map.show();
+  }
   const root = h('div.view-inner.missions',
-    h('div.view-head', h('div.titles', h('h1', 'Missions'), h('p.muted', `Tell ${D.name} what to do in plain words. It can use the skills below.`))),
-    form,
-    h('div.missions-grid', active, historyCard, placesCard));
-  return { el: root, title: 'Missions', focus: () => input.focus() };
+    h('div.view-head', h('div.titles', h('h1', 'Missions'), sub), seg),
+    mapPanel, askPanel);
+  setTab(tab);
+  return { el: root, title: 'Missions', show: () => { if (tab === 'map') map.show(); }, focus: () => { setTab('ask'); input.focus(); }, destroy: () => map.destroy() };
 }

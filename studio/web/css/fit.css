@@ -569,3 +569,75 @@
 .fp-hint { margin: 0; font-size: var(--fs-115); }
 @media (max-height: 940px) { .fp-hint { display: none; } .face-panel { gap: 7px; } }
 .recovery-card .card-head .sub, .moves-card .card-head .sub, .tele-card .card-head .sub { white-space: nowrap; }
+
+/* ================================================================ Missions: path map (components/mission_map.js) */
+.missions-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.missions-panel[hidden] { display: none; }
+.missions-panel .ask { margin-bottom: var(--s-4); }
+.mm-grid { flex: 1; min-height: 0; display: grid; gap: var(--s-4); grid-template-columns: minmax(0, 1fr) clamp(330px, 27%, 430px); }
+.mm-map { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.mm-bar { gap: 8px; flex-wrap: wrap; }
+.mm-bar .mm-gap, .mm-cal .mm-gap { flex: 1; }
+.mm-lbl { font-size: var(--fs-12); }
+.mm-tools button { display: inline-flex; align-items: center; gap: 6px; }
+.mm-tools button svg { width: 15px; height: 15px; }
+.mm-stage { position: relative; flex: 1; min-height: 0; margin: 0 12px 12px; border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+.mm-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; outline: none; }
+.mm-canvas.is-panning { cursor: grabbing !important; }
+.mm-canvas:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ember); border-radius: 12px; }
+.mm-foot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 8px 12px; pointer-events: none; font-size: var(--fs-115); color: var(--text-3); }
+.mm-hint { margin-left: 96px; margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-readout { color: var(--text-2); white-space: pre; }
+.mm-main { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s-4); }
+.mm-main > .mm-map { flex: 1; }
+.mm-side { min-height: 0; display: grid; gap: var(--s-4); grid-template-rows: minmax(0, 1.7fr) minmax(150px, 0.8fr); }
+.mm-side > .card { min-height: 0; display: flex; flex-direction: column; }
+.mm-route-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 16px 14px; gap: 8px; }
+.mm-geom { font-size: var(--fs-12); color: var(--text-2); margin: 0; }
+.mm-note { font-size: var(--fs-115); color: var(--text-3); margin: 0; line-height: 1.4; }
+.mm-note:empty, .mm-geom:empty, .mm-totals:empty { display: none; }
+.mm-leg-head, .mm-leg { display: grid; grid-template-columns: 22px minmax(0, 1fr) 62px 68px; gap: 8px; align-items: center; }
+.mm-leg-head { font-size: var(--fs-11); color: var(--text-3); padding: 0 6px 4px; border-bottom: 1px solid var(--line); }
+.mm-leg-head span:nth-child(n+3), .mm-leg-d, .mm-leg-r { text-align: right; }
+.mm-legs { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; }
+.mm-leg { padding: 6px; font-size: var(--fs-13); border-radius: 8px; }
+.mm-leg-n { color: var(--text-3); font-size: var(--fs-12); }
+.mm-leg-turn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-leg-r { color: var(--text-2); }
+.mm-leg.is-done { color: var(--text-3); }
+.mm-leg.is-now { background: var(--surface-2); font-weight: 500; box-shadow: inset 2px 0 0 var(--ember); }
+.mm-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 4px; height: 100%; min-height: 110px; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-12); }
+.mm-empty svg { width: 22px; height: 22px; color: var(--text-3); margin-bottom: 4px; }
+.mm-empty p { margin: 0; max-width: 34ch; }
+.mm-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.mm-totals .stat, .mm-odo-stats .stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 6px 8px; }
+.mm-totals .faint, .mm-odo-stats .faint { font-size: var(--fs-11); white-space: nowrap; }
+.mm-totals .stat-v, .mm-odo-stats .stat-v { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; }
+.mm-run { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mm-run .btn { min-width: 132px; justify-content: center; }
+.mm-odo { flex: none; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+.mm-odo-row { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.mm-odo-title { min-width: 0; flex: 1 1 150px; }
+.mm-odo-title h2 { font-size: var(--fs-15); }
+.mm-odo-title .mm-geom { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-odo-stats { display: flex; gap: 6px; flex: none; }
+.mm-odo-stats .stat { min-width: 84px; }
+.mm-cal { display: flex; align-items: center; gap: 6px; flex: none; font-size: var(--fs-12); }
+.mm-cal .field { width: 58px; height: 30px; padding: 0 8px; }
+.mm-cal .field:nth-of-type(2) { width: 88px; }
+.mm-odo-btns { display: flex; flex: none; }
+.mm-odo .mm-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mm-saved .places-body { padding-top: 4px; }
+.mm-odo-btns { order: 5; }
+.mm-odo-break { display: none; }
+@media (max-width: 1700px) {
+  .mm-odo-row { flex-wrap: wrap; row-gap: 8px; }
+  .mm-odo-title { display: flex; align-items: baseline; gap: 12px; }
+  .mm-odo-btns { order: 0; }
+  .mm-odo-break { display: block; flex-basis: 100%; height: 0; }
+  .mm-odo .mm-note { display: none; }
+}
+@media (min-width: 2200px) {
+  .mm-grid { grid-template-columns: minmax(0, 1fr) clamp(420px, 22%, 520px); }
+  .mm-leg { font-size: var(--fs-15); padding: 8px 6px; }
+}

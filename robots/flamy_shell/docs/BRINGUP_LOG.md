@@ -514,8 +514,50 @@ Ways out, for the next step (to try on the fitted model first, then the robot; o
 - To check: stand 20 s hands off (expect under +-1 deg, no buzz), push lightly, then forward / back with the keys.
   The motors will make a ticking sound at low command: that is the pulses.
 
+## 2026-12-05 (23:00): Missions map: draw a path on a grid, the robot follows it; controller settings per robot
+
+Studio only, no firmware change (the robot stays on 0.9.5).
+
+**Path map** (Missions page, tab "Path map"; `studio/perceptx_studio/pathplan.py`, `web/js/components/mission_map.js`):
+- A grid (10 / 25 / 50 cm) in the odometry frame. Click intersections to place waypoints, paint blocked squares; Studio
+  plans the route from where the robot is (A* around the blocked squares, clearance = half the track + 3 cm).
+- Every leg is "turn, then drive": the turn in degrees, the distance, and the wheel revolutions it takes:
+  revolutions = distance / (pi x wheel diameter). Flamy 3: 100 mm wheel, one revolution = 314 mm, 1 m = 3.18 rev;
+  a turn on the spot rolls each wheel angle x track / 2 (149 mm track: a 90 deg turn = 0.37 rev per wheel).
+  The wheel diameter and track are the robot's live parameters (`wheel_diameter_mm`, `track_mm`), else robot.yaml.
+- "Follow path" runs it as a mission, one step per leg, with the existing turn / drive loops of the Studio planner
+  (0.2 m/s). The map, the Live odometry panel and the floor of the Live CAD view show the route and the line driven.
+- Paths are saved per robot (`studio/data/workspaces/<id>/paths.json`).
+
+**Distance** (strip under the map, message `odom`): trip distance, left / right wheel revolutions, the IMU's forward
+acceleration, "Origin here", and a tape-measure calibration (test drive N m, enter what the tape says: a scale saved in
+`odometry.json`, applied to the pose, the trip and the follower).
+
+What is measured and what is not on this robot (TT motors, no encoders):
+- Heading: measured (gyro). Turns in a path are closed on it.
+- Distance and revolutions: NOT measured. They are the wheel speed the firmware commanded, integrated. A stalled or
+  slipping wheel, or the motor dead zone, is not seen. The calibration scale corrects the average error on one floor
+  at one battery level; it cannot correct a single bad run. Studio now draws this estimate (dashed on the Live
+  odometry panel) instead of hiding it, because the path follower needs it; it is labelled as an estimate.
+- IMU acceleration: shown as a cross-check only. Integrating it twice for distance drifts by metres within seconds on
+  a balancing body (pitch couples gravity into the forward axis), so it is not used for distance.
+- The way to always know "one revolution = this distance": wheel encoders (a slotted disc + optical or hall sensor
+  per wheel, firmware INFO caps bit 0x04). Then revolutions are counted, distance = revolutions x 314 mm, and the
+  IMU is used with them (gyro for heading, accelerometer to spot slip). Still the first hardware item in "Open".
+
+Tested: planner / odometer unit tests and the server path with the kinematic fake sim; in the browser with the MuJoCo
+sim of this robot (route around a blocked wall, followed leg by leg). NOT yet run on the real robot.
+
+**Controller**: both sticks drive in every direction now (right stick up / down = forward / back, new action
+"Forward / back 2"; left / right still turns). The controller's settings (buttons, inverts, dead zone, speed) are saved
+with the robot on the Studio host (`controller.json` in its workspace) instead of only in the browser: the settings in
+use for Flamy 3 were uploaded as Flamy 3's the first time the page loaded; the rover and the others start from the
+defaults and keep their own.
+
 ## Open
 
+- Path map on the real robot: Missions > Distance > Test drive 1 m, measure with a tape, Apply; then a short path.
+  Wheel encoders are what makes distance measured instead of estimated (see the 2026-12-05 23:00 entry).
 - Try the arrows on the restored drive law; check standing and pushes are as before.
 - Floor test of 0.9.2 (flashed and set 2026-12-04, see that entry).
 - Wi-Fi latency: laptop power saving off; consider a build without BLE (FLAMY_NO_BLE) if the phone app does not

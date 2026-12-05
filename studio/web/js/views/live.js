@@ -1,7 +1,7 @@
 import { h, setText, replace, sfmt, fmt, toast } from '../ui.js';
 import { icon, faceMark } from '../icons.js';
 import { bus, store } from '../store.js';
-import { tele, rxHz, resetTrail } from '../model.js';
+import { tele, rxHz, resetTrail, odo } from '../model.js';
 import { onFrame } from '../frame.js';
 import { send } from '../ws.js';
 import { odometryView, wheelBars } from '../components/instruments.js';
@@ -325,7 +325,9 @@ export function liveView(ws) {
     if (tele.version === lastV || !ws.active() || root.offsetParent === null) return;
     lastV = tele.version;
     const s = tele.latest; if (!s) return;
-    setText(odoSub, s.speed_est ? 'no wheel encoders: position not measured' : `x ${sfmt(s.x_mm / 1000, 2)}  y ${sfmt(s.y_mm / 1000, 2)} m`);
+    { const o = odo.latest;     // Studio's calibrated odometry; without encoders the distance is the commanded one
+      setText(odoSub, o ? `${s.speed_est ? 'est. ' : ''}x ${sfmt(o.x, 2)}  y ${sfmt(o.y, 2)} m · ${o.trip_m.toFixed(2)} m${o.revs_left != null ? ` · ${((Math.abs(o.revs_left) + Math.abs(o.revs_right)) / 2).toFixed(1)} rev` : ''}`
+        : s.speed_est ? 'no wheel encoders: position not measured' : `x ${sfmt(s.x_mm / 1000, 2)}  y ${sfmt(s.y_mm / 1000, 2)} m`); }
     setText(wl, sfmt(s.v_left, 0).padStart(5, ' ')); setText(wr, sfmt(s.v_right, 0).padStart(5, ' '));
     setText(T.rate, sfmt(s.pitch_rate_dps, 1)); setText(T.yaw, sfmt(s.yaw_rate_dps, 1));
     setText(T.speed, s.speed_est ? `${sfmt((s.v_left + s.v_right) / 2, 0)} (cmd)` : sfmt((s.v_left + s.v_right) / 2, 0)); setText(T.cmd, sfmt(s.cmd_v, 0));

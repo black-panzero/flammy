@@ -1,7 +1,9 @@
 // Studio's bridge to the pad module (js/padkit): the robot actions a PS4 controller can be bound to, and what each
 // one sends. drive.js polls it at 20 Hz; the Controller page (views/controller.js) changes the bindings.
-// One saved mapping per robot workspace. Defaults keep the old behaviour: left stick drives, right stick X
-// turns, Circle is the E-stop.
+// Each robot keeps its own controller settings (buttons, inverts, dead zone, speed): they are saved with the robot's
+// workspace on the Studio host (`pad_profile`, data/workspaces/<id>/controller.json), so Flamy's settings stay
+// Flamy's and the rover gets its own. Defaults: both sticks drive in every direction (up / down = forward / back,
+// left / right = turn), Circle is the E-stop.
 import { createPad, DS4 } from './padkit/index.js';
 import { store } from './store.js';
 import { send, sendEstop } from './ws.js';
@@ -23,7 +25,9 @@ store.set('padLive', live);
 let hold = null;                     // 'boost' | 'creep' while held
 // The controller's own speed: full stick = the robot's top speed (Lively = robot.yaml max_speed_m_s) unless R1 / L1
 // stepped it down. The keyboard and on-screen joystick keep the page's preset.
-let padSpeed = storage.get('pad.speed', 'lively');
+// Kept per robot. The speed set before settings were per robot was set while driving Flamy, so it stays Flamy's.
+const speedOf = (id) => storage.get(`pad.speed.${id}`, String(id || '').startsWith('flamy') ? storage.get('pad.speed', 'lively') : 'lively');
+let padSpeed = speedOf(store.get('robotId'));
 /** Speed preset for controller driving: a held boost / creep button wins, else the controller's own speed. */
 export const padPreset = () => (hold === 'boost' ? 'lively' : hold === 'creep' ? 'gentle' : padSpeed);
 
@@ -32,13 +36,15 @@ function stepPreset(d) {
   const order = ['gentle', 'normal', 'lively'];
   const i = Math.max(0, Math.min(order.length - 1, order.indexOf(padSpeed) + d));
   padSpeed = order[i];
-  storage.set('pad.speed', padSpeed);
+  storage.set(`pad.speed.${store.get('robotId')}`, padSpeed);
+  pushProfile();
   return PRESETS[order[i]].label + (order[i] === 'lively' ? ' (top speed)' : '');
 }
 
 export const ACTIONS = [
-  { id: 'drive', kind: 'axis', group: 'Drive', label: 'Forward / back', default: 'ly', invert: true, positive: 'forward' },
+  { id: 'drive', kind: 'axis', group: 'Drive', label: 'Forward / back', hint: 'Left stick', default: 'ly', invert: true, positive: 'forward' },
   { id: 'steer', kind: 'axis', group: 'Drive', label: 'Steer', hint: 'Turns; strafes on legged robots', default: 'lx', positive: 'right' },
+  { id: 'drive2', kind: 'axis', group: 'Drive', label: 'Forward / back 2', hint: 'Second stick', default: 'ry', invert: true, positive: 'forward' },
   { id: 'turn', kind: 'axis', group: 'Drive', label: 'Turn', hint: 'Turns on every robot', default: 'rx', positive: 'right' },
 
   { id: 'estop', kind: 'button', group: 'Safety', label: 'E-stop', critical: true, default: 'circle', down: () => { sendEstop(); toast('Controller: E-stop', { tone: 'warn' }); } },
@@ -146,8 +152,35 @@ export function padLinkRequest(action, extra = {}) {
 export const pad = createPad({ layout: DS4, actions: ACTIONS, storage: { get: (k, d) => storage.get(`pad.${k}`, d), set: (k, v) => storage.set(`pad.${k}`, v) },
   profile: store.get('robotId') || 'default', getGamepads: gatedPads });
 
-// one mapping per robot workspace
-store.on('robotId', (id) => { if (id) pad.useProfile(id); }, { now: true });
+// one set of controller settings per robot workspace
+store.on('robotId', (id) => { if (!id) return; padSpeed = speedOf(id); pad.useProfile(id); }, { now: true });
+
+// ---------------------------------------------------------------- settings saved with the robot (Studio host)
+// Studio sends `pad_profile` {robot, profile} for the active robot. No profile there yet: this browser's settings
+// for that robot are uploaded (that is how the settings made before this existed become the robot's). A profile
+// there: it wins over this browser's copy, so every screen and the desktop app drive the robot the same way.
+const onHost = new Map();            // robot id -> JSON of what the host holds
+const bundle = () => { const p = pad.profile; return { layout: DS4.id, bindings: p.bindings, invert: p.invert, deadzone: p.deadzone, speed: padSpeed }; };
+function pushProfile() {
+  const id = pad.profileKey;
+  if (!onHost.has(id) || id !== store.get('robotId')) return;
+  const j = JSON.stringify(bundle());
+  if (j === onHost.get(id)) return;
+  onHost.set(id, j);
+  send({ type: 'pad_profile', action: 'save', robot: id, profile: JSON.parse(j) });
+}
+store.on('padProfile', (m) => {
+  if (!m?.robot) return;
+  const p = m.profile;
+  if (!p) { onHost.set(m.robot, ''); pushProfile(); return; }
+  const mine = { layout: DS4.id, bindings: p.bindings || {}, invert: p.invert || {}, deadzone: p.deadzone, speed: p.speed || 'lively' };
+  onHost.set(m.robot, JSON.stringify(mine));
+  storage.set(`pad.speed.${m.robot}`, mine.speed);
+  if (m.robot !== pad.profileKey) { storage.set(`pad.profile.${DS4.id}.${m.robot}`, { bindings: mine.bindings, invert: mine.invert, deadzone: mine.deadzone }); return; }
+  padSpeed = mine.speed;
+  if (JSON.stringify(bundle()) !== onHost.get(m.robot)) pad.importProfile({ bindings: mine.bindings, invert: mine.invert, deadzone: mine.deadzone });
+});
+pad.on('change', pushProfile);
 
 pad.on('connect', (g) => { store.set('gamepad', g ? { connected: true, id: g.id, mapping: g.mapping } : { connected: false }); });
 addEventListener('gamepaddisconnected', () => { pad.poll(); browserSaw(rawPads()[0] || null); });
@@ -159,5 +192,7 @@ export function pollGamepad() {
   const s = pad.poll();
   if (!serverLink()) browserSaw(rawPads()[0] || null); else publishStatus();
   if (!s.connected || !live) { hold = live ? hold : null; return null; }
-  return { x: pad.axis('steer'), y: pad.axis('drive'), turn: pad.axis('turn') };
+  // both sticks drive: whichever is pushed further forward / back wins
+  const y1 = pad.axis('drive'), y2 = pad.axis('drive2');
+  return { x: pad.axis('steer'), y: Math.abs(y2) > Math.abs(y1) ? y2 : y1, turn: pad.axis('turn') };
 }

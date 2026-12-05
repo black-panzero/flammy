@@ -256,6 +256,59 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         await self.ui.send(type="place", action="delete", name="front door")
         await self.ui.wait(lambda m: m["type"] == "places" and not m["places"])
 
+    async def test_map_path_plan_run_save(self) -> None:
+        await self.ui.wait(lambda m: m["type"] == "state")
+        self.assertTrue(self.ui.of("paths") and self.ui.of("odom"))
+        await self.ui.send(type="path", action="plan", req=7, cell=0.25, waypoints=[[0.5, 0], [0.5, 0.5]], blocked=[])
+        p = await self.ui.wait(lambda m: m["type"] == "path_plan" and m.get("req") == 7)
+        self.assertTrue(p["ok"], p)
+        self.assertEqual(len(p["legs"]), 2)
+        self.assertAlmostEqual(p["legs"][1]["turn_deg"], 90, delta=3)
+        circ = p["geometry"]["circumference_mm"] / 1000
+        self.assertAlmostEqual(p["legs"][1]["wheel_turns"], 0.5 / circ, places=2)
+        await self.ui.send(type="path", action="save", name="L", cell=0.25, waypoints=[[0.5, 0], [0.5, 0.5]])
+        saved = await self.ui.wait(lambda m: m["type"] == "paths" and m["paths"])
+        self.assertEqual(saved["paths"][0]["name"], "L")
+        self.assertTrue((Path(self.cfg.data_dir) / "workspaces" / "flamy" / "paths.json").exists())
+        await self.ui.send(type="path", action="run", name="L", cell=0.25, waypoints=[[0.5, 0], [0.5, 0.5]])
+        run = await self.ui.wait(lambda m: m["type"] == "mission" and m.get("path") and m["status"] == "running")
+        self.assertEqual(len(run["steps"]), 3)
+        done = await self.ui.wait(lambda m: m["type"] == "mission" and m.get("path")
+                                  and m["status"] in ("done", "failed"), 30)
+        self.assertEqual(done["status"], "done", done)
+        self.assertEqual(done["path"]["leg"], 2)
+        od = self.ui.of("odom")[-1]
+        self.assertAlmostEqual(od["x"], 0.5, delta=0.06)
+        self.assertAlmostEqual(od["y"], 0.5, delta=0.06)
+        self.assertGreater(od["trip_m"], 0.9)
+        self.assertGreater(od["revs_left"], 0.5)
+        await self.ui.send(type="path", action="delete", id=saved["paths"][0]["id"])
+        await self.ui.wait(lambda m: m["type"] == "paths" and not m["paths"])
+
+    async def test_odometry_calibration_and_zero(self) -> None:
+        await self.ui.wait(lambda m: m["type"] == "odom")
+        await self.ui.send(type="odom", action="calibrate", commanded_m=1.0, measured_m=0.8)
+        od = await self.ui.wait(lambda m: m["type"] == "odom" and abs(m["scale"] - 0.8) < 1e-6)
+        self.assertEqual(od["calibration"]["measured_m"], 0.8)
+        self.assertIn("0.8", (Path(self.cfg.data_dir) / "workspaces" / "flamy" / "odometry.json").read_text())
+        await self.ui.send(type="odom", action="scale", value=1.0)
+        await self.ui.wait(lambda m: m["type"] == "odom" and m["scale"] == 1.0)
+        await self.ui.send(type="odom", action="zero")
+        await self.ui.wait(lambda m: m["type"] == "odom" and m["x"] == 0 and m["y"] == 0 and m["trip_m"] >= 0)
+
+    async def test_controller_buttons_are_kept_per_robot(self) -> None:
+        first = await self.ui.wait(lambda m: m["type"] == "pad_profile")
+        self.assertEqual((first["robot"], first["profile"]), ("flamy", None))
+        prof = {"bindings": {"drive": "ly", "drive2": "ry"}, "invert": {"drive": True}, "deadzone": 0.1, "speed": "normal"}
+        await self.ui.send(type="pad_profile", action="save", robot="flamy", profile=prof)
+        await self.ui.send(type="pad_profile", action="get", robot="flamy")
+        got = await self.ui.wait(lambda m: m["type"] == "pad_profile" and m["profile"])
+        self.assertEqual(got["profile"]["bindings"], prof["bindings"])
+        await self.ui.send(type="pad_profile", action="get", robot="rover")
+        other = await self.ui.wait(lambda m: m["type"] == "pad_profile" and m["robot"] == "rover")
+        self.assertIsNone(other["profile"])          # the rover keeps its own, still unset
+        self.assertTrue((Path(self.cfg.data_dir) / "workspaces" / "flamy" / "controller.json").exists())
+
     async def test_mission_abort(self) -> None:
         await self.ui.wait(lambda m: m["type"] == "state")
         await self.ui.send(type="mission", action="start", text="drive forward 3 m")

@@ -34,7 +34,7 @@ export function controllerView(ws) {
   const conn = connectionBar();
   const screen = padConfig(pad, { headExtra: [readout], listTitle: 'Actions', describeConnection: chipText });
   const renderSub = () => {
-    setText(head.sub, `PS4 controller for ${name()}. Each robot keeps its own buttons; changes save as you make them.`);
+    setText(head.sub, `PS4 controller for ${name()}. These settings belong to this robot and are saved with it; every other robot keeps its own.`);
     screen.setListSub(name());
   };
   ws.on('descRev', () => { renderSub(); screen.refresh(); });
