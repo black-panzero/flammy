@@ -1053,7 +1053,7 @@ class Studio:
             self._pitch_hist.popleft()
         self.recorder.state(d)
         geom = self.path_geometry()
-        self.odom.update(d, geom.circumference_m, now)
+        self.odom.update(d, geom.circumference_m, now, self.odom_measured())
         if now - self._last_ui_odom >= 0.1:
             self._last_ui_odom = now
             self.broadcast(self.odom_message(geom))
@@ -1202,6 +1202,12 @@ class Studio:
 
     def mission_pose(self) -> Tuple[float, float, float]:
         return self.odom.pose()
+
+    def mission_latency(self) -> float:
+        """Seconds between what the planner sees and its answer acting on the robot: the telemetry's way here plus
+        the command's way back (the link round trip) + the state period."""
+        rtt = self.link.rtt_ms if self.transport() != "via_phone" else None
+        return (min(600.0, float(rtt)) / 1000.0 if rtt else 0.0) + 0.03
 
     def mission_arm_balance(self) -> None:
         self.robot_arm(True)

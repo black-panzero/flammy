@@ -107,6 +107,11 @@ Step = Tuple[str, Callable[[], Awaitable[None]]]
 
 V_MAX, W_MAX, HZ = 0.2, 1.2, 20.0
 A_MAX = 0.4  # m/s² ramp on the commanded speed, gentler than the firmware ramp
+W_TURN, W_TURN_MIN = 0.8, 0.2     # rad/s on-the-spot turns: top rate, and the least that still turns the robot
+TURN_GAIN, HOLD_GAIN = 1.6, 1.5   # rad/s per rad of heading error (turning / holding a heading)
+TURN_TOL = math.radians(3)        # a turn is done once the heading stays inside this...
+TURN_HOLD_S = 0.3                 # ...for this long
+AIM_MIN_M = 0.25                  # closer than this to the target a leg keeps its heading (the bearing gets wild)
 NUM = r"(\d+(?:\.\d+)?)"
 
 
@@ -277,16 +282,49 @@ class Mission:
         self.io.mission_drive(0.0, 0.0)
         await asyncio.sleep(0.3)
 
-    async def _settle(self, seconds: float = 0.6) -> None:
+    # ----- motion primitives -----
+    # Everything here is closed on the gyro heading and runs over the link, so the robot is always a little ahead
+    # of what Studio sees. On the real Flamy 3 over Wi-Fi (recording 20261206-002918) a turn at 1.2 rad/s with the
+    # old loop (gain 2.5, done the moment the error dipped under 3 deg, then zero command) overshot by 23 deg and
+    # swung back, and standing afterwards the body wandered several degrees with nothing holding it. So:
+    #   - the heading is predicted `_lead()` seconds ahead with the measured yaw rate (link delay + command ramp);
+    #   - turns are slower and slow down into the target; "done" = inside the window for TURN_HOLD_S;
+    #   - the heading is held (not zero command) while settling and while standing between legs.
+    def _lead(self) -> float:
+        f = getattr(self.io, "mission_latency", None)
+        try:
+            lat = float(f()) if f else 0.0
+        except (TypeError, ValueError):
+            lat = 0.0
+        return max(0.0, min(0.6, lat)) + 1.0 / HZ
+
+    def _gain(self, g: float) -> float:
+        """Heading gain the link delay allows (rad/s per rad): a loop with delay L swings beyond about 0.7 / L."""
+        return min(g, 0.7 / max(self._lead(), 1e-3))
+
+    def _yaw_rate(self) -> float:
+        st = self.io.latest_state() or {}
+        return math.radians(float(st.get("yaw_rate_dps", 0.0) or 0.0))
+
+    async def _settle(self, seconds: float = 0.6, hold: Optional[float] = None) -> None:
+        """Stand for `seconds`; with `hold` (a heading, rad) keep facing it instead of sending zero."""
         for _ in range(int(seconds * HZ)):
-            self.io.mission_drive(0.0, 0.0)
+            w = 0.0
+            if hold is not None:
+                _, _, h = self._pose()
+                err = wrap(hold - h - self._yaw_rate() * self._lead())
+                w = max(-0.6, min(0.6, self._gain(HOLD_GAIN) * err)) if abs(err) > math.radians(1.5) else 0.0
+            self.io.mission_drive(0.0, w)
             await asyncio.sleep(1 / HZ)
 
     async def _drive_by(self, d: float) -> None:
         x0, y0, h0 = self._cur()
         await self._drive_line(x0, y0, h0, d)
 
-    async def _drive_line(self, x0: float, y0: float, h0: float, d: float) -> None:
+    async def _drive_line(self, x0: float, y0: float, h0: float, d: float,
+                          target: Optional[Tuple[float, float]] = None) -> None:
+        """Drive `d` metres along heading h0 from (x0, y0). With `target` it steers at that point while it is
+        more than AIM_MIN_M away, so a sideways error made early in the leg is taken out instead of kept."""
         deadline = time.monotonic() + abs(d) / 0.08 + 6.0
         v_cmd = 0.0
         while True:
@@ -301,30 +339,42 @@ class Mission:
             if abs(v) < 0.06:
                 v = math.copysign(0.06, err)
             v_cmd += max(-A_MAX / HZ, min(A_MAX / HZ, v - v_cmd))
-            w = max(-W_MAX, min(W_MAX, 2.0 * wrap(h0 - h)))
+            h_want = h0
+            if target is not None and d > 0 and math.hypot(target[0] - x, target[1] - y) > AIM_MIN_M:
+                h_want = math.atan2(target[1] - y, target[0] - x)
+            w = max(-W_MAX, min(W_MAX, self._gain(2.0) * wrap(h_want - h - self._yaw_rate() * self._lead())))
             self.io.mission_drive(v_cmd, w)
             await asyncio.sleep(1 / HZ)
-        await self._settle()
+        await self._settle(hold=h0 if target is not None else None)
 
     async def _turn_by(self, a: float) -> None:
         _, _, h_prev = self._cur()
+        h_goal = wrap(h_prev + a)
         turned = 0.0
-        deadline = time.monotonic() + abs(a) / 0.4 + 5.0
+        deadline = time.monotonic() + abs(a) / 0.3 + 6.0
+        inside = 0.0
         while True:
             _, _, h = self._cur()
             turned += wrap(h - h_prev)
             h_prev = h
             err = a - turned
-            if abs(err) < math.radians(3):
-                break
+            lead = err - self._yaw_rate() * self._lead()        # where it will be when this command lands
+            if abs(err) < TURN_TOL:
+                inside += 1 / HZ
+                if inside >= TURN_HOLD_S:
+                    break
+            else:
+                inside = 0.0
             if time.monotonic() > deadline:
                 raise MissionFailed(f"turn timed out {math.degrees(abs(err)):.0f}° short")
-            w = max(-W_MAX, min(W_MAX, 2.5 * err))
-            if abs(w) < 0.25:
-                w = math.copysign(0.25, err)
+            w = max(-W_TURN, min(W_TURN, self._gain(TURN_GAIN) * lead))
+            # never crawl outside the window, but never kick further than the delay lets it stop either
+            w_min = max(0.06, min(W_TURN_MIN, abs(err) / (1.5 * self._lead())))
+            if abs(err) >= TURN_TOL and abs(w) < w_min and abs(self._yaw_rate()) < w_min:
+                w = math.copysign(w_min, err)
             self.io.mission_drive(0.0, w)
             await asyncio.sleep(1 / HZ)
-        await self._settle()
+        await self._settle(0.4, hold=h_goal)
 
     async def _turn_to(self, yaw: float) -> None:
         _, _, h = self._cur()
@@ -341,7 +391,7 @@ class Mission:
         dist = math.hypot(tx - x, ty - y)
         if dist < 0.05:
             return
-        await self._drive_line(x, y, math.atan2(ty - y, tx - x), dist)
+        await self._drive_line(x, y, math.atan2(ty - y, tx - x), dist, target=(tx, ty))
 
 
 class MissionRunner:

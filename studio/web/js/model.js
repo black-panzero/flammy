@@ -407,7 +407,7 @@ function onOdom(m) {
   }
   odo.latest = m; odo.version++;
   const p = store.get('odom');
-  if (!p || p.scale !== m.scale || p.measured !== m.measured || p.mm_per_rev !== m.mm_per_rev || p.track_mm !== m.track_mm
+  if (!p || p.scale !== m.scale || p.measured !== m.measured || p.holding !== m.holding || p.mm_per_rev !== m.mm_per_rev || p.track_mm !== m.track_mm
     || JSON.stringify(p.calibration) !== JSON.stringify(m.calibration)) store.set('odom', m);
 }
 export function resetTrack() { odo.track.length = 0; odo.version++; }

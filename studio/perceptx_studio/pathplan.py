@@ -326,6 +326,18 @@ class Odometer:
     The IMU's forward acceleration (gravity removed with the pitch) is kept as a cross-check only: integrating
     it twice drifts by metres within seconds, so it never replaces the wheels."""
     JUMP_M = 0.5
+    # A robot that cannot measure its wheels (DC motors, no encoders) reports the speed it commanded. Standing
+    # still, a balancer's motors work all the time (Flamy 3 recordings, 2026-12-05: the reported speed swings
+    # +-120 mm/s, 250 at the 99th percentile, and adds up to 5-8 m of "travel" a minute with the robot on one spot).
+    # So for those robots travel is only counted:
+    #   - while a drive is commanded, and only in the commanded direction (the balance corrections against it are not travel);
+    #   - not while it turns on the spot;
+    #   - with no command, only when the low-passed speed is far above the standing swing (a real lurch / a push).
+    # A wheel that is commanded but stalled still counts: that takes encoders to see.
+    CMD_V_MM_S = 5.0
+    CMD_W_MRAD_S = 50.0
+    LURCH_MM_S = 300.0
+    V_LP_TAU_S = 0.4
 
     def __init__(self, scale: float = 1.0) -> None:
         self.scale = scale
@@ -339,6 +351,8 @@ class Odometer:
         self._raw: Optional[Tuple[float, float, float]] = None
         self._t: Optional[float] = None
         self._sign_err = [0.0, 0.0]   # which sign of the gravity term fits this IMU's mounting (learned at rest)
+        self._v_lp = 0.0              # low-passed reported wheel speed (mm/s), for the standing gate
+        self.holding = False          # True: reported motion is being ignored (standing / turning on the spot)
 
     def pose(self) -> Tuple[float, float, float]:
         return self.x, self.y, self.heading
@@ -358,7 +372,21 @@ class Odometer:
             self.h0 = self._raw[2]
         self.x = self.y = self.heading = 0.0
 
-    def update(self, st: Dict[str, Any], circumference_m: Optional[float], now: Optional[float] = None) -> None:
+    def _gate(self, st: Dict[str, Any], ds: float, dt: float) -> Tuple[float, float]:
+        """(travel factor, wheel-turn factor) for a robot without wheel sensing; ds = reported step along its heading."""
+        v = 0.5 * (float(st.get("v_left", 0.0)) + float(st.get("v_right", 0.0)))
+        self._v_lp += (v - self._v_lp) * min(1.0, dt / self.V_LP_TAU_S) if dt > 0 else 0.0
+        cmd_v, cmd_w = float(st.get("cmd_v", 0.0)), float(st.get("cmd_w", 0.0))
+        if abs(cmd_v) >= self.CMD_V_MM_S:
+            ok = ds * cmd_v > 0
+            return (1.0, 1.0) if ok else (0.0, 0.0)
+        if abs(cmd_w) >= self.CMD_W_MRAD_S:
+            return 0.0, 1.0             # turning on the spot: the wheels turn, the robot does not travel
+        ok = abs(self._v_lp) > self.LURCH_MM_S and ds * self._v_lp > 0
+        return (1.0, 1.0) if ok else (0.0, 0.0)
+
+    def update(self, st: Dict[str, Any], circumference_m: Optional[float], now: Optional[float] = None,
+               measured: bool = True) -> None:
         now = time.monotonic() if now is None else now
         rx, ry = float(st.get("x_mm", 0.0)) / 1000.0, float(st.get("y_mm", 0.0)) / 1000.0
         rh = math.radians(float(st.get("heading_deg", 0.0)))
@@ -368,14 +396,16 @@ class Odometer:
             self.heading = wrap(rh)
             return
         dx, dy = rx - self._raw[0], ry - self._raw[1]
-        c, s = math.cos(-self.h0), math.sin(-self.h0)
-        self.x += (dx * c - dy * s) * self.scale
-        self.y += (dx * s + dy * c) * self.scale
-        self.trip_m += math.hypot(dx, dy) * self.scale
-        self.heading = wrap(rh - self.h0)
         dt = max(0.0, min(0.5, now - (now if self._t is None else self._t)))
+        go, turn = (1.0, 1.0) if measured else self._gate(st, dx * math.cos(rh) + dy * math.sin(rh), dt)
+        self.holding = go == 0.0
+        c, s = math.cos(-self.h0), math.sin(-self.h0)
+        self.x += (dx * c - dy * s) * self.scale * go
+        self.y += (dx * s + dy * c) * self.scale * go
+        self.trip_m += math.hypot(dx, dy) * self.scale * go
+        self.heading = wrap(rh - self.h0)
         if circumference_m:
-            k = dt * self.scale / 1000.0 / circumference_m
+            k = dt * self.scale / 1000.0 / circumference_m * turn
             self.revs_left += float(st.get("v_left", 0.0)) * k
             self.revs_right += float(st.get("v_right", 0.0)) * k
         self._raw, self._t = (rx, ry, rh), now
@@ -398,7 +428,7 @@ class Odometer:
                 "heading_deg": round(math.degrees(self.heading), 2), "trip_m": round(self.trip_m, 4),
                 "revs_left": round(self.revs_left, 3) if c else None,
                 "revs_right": round(self.revs_right, 3) if c else None,
-                "scale": round(self.scale, 4), "measured": measured,
+                "scale": round(self.scale, 4), "measured": measured, "holding": bool(self.holding and not measured),
                 "mm_per_rev": round(c * 1000, 2) if c else None,
                 "accel_fwd": round(self.accel_fwd, 3) if self.accel_fwd is not None else None,
                 "accel_peak": round(self.accel_peak, 3), **geom.message()}

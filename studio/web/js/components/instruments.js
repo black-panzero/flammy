@@ -3,11 +3,37 @@
 import { onFrame, fitCanvas, token } from '../frame.js';
 import { tele, odo } from '../model.js';
 import { store } from '../store.js';
+import { descriptor } from '../workspace.js';
 
 const D2R = Math.PI / 180;
+/** A parking tail / kickstand at the back (the Flamys): drawn so the back of the robot is unmistakable. */
+export const hasTail = () => (descriptor()?.physical?.stand_pivot?.[0] ?? 0) < 0;   // stand pivot behind the axle
 const param = (n, d) => { const p = store.get('params'); return p && n in p ? p[n] : d; };
 
 function themeKey() { return document.documentElement.dataset.themeResolved || ''; }
+
+// ---------------------------------------------------------------- the robot seen from above
+/** Draws the robot at the origin of `ctx`, facing +x (call after translate + rotate(-heading)).
+ *  The FRONT carries the arrowhead; the parking tail trails behind at the BACK; the wheels sit on the sides.
+ *  k = px per metre, trackM = wheel centre to centre, tail = the robot has a tail / kickstand at the back. */
+export function drawRobotTop(ctx, k, trackM = 0.15, { tail = true } = {}) {
+  const tw = Math.max(18, trackM * k), body = Math.max(11, 0.085 * k), wl = Math.max(9, 0.1 * k), wt = Math.max(3.5, 0.022 * k);
+  const ink = token('--text'), ember = token('--ember'), halo = token('--surface');
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (tail) {                                  // behind the body, thin and grey: it cannot be read as the nose
+    const tl = Math.max(9, 0.075 * k);
+    ctx.strokeStyle = halo; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-body / 2, 0); ctx.lineTo(-body / 2 - tl, 0); ctx.stroke();
+    ctx.strokeStyle = token('--text-3'); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(-body / 2, 0); ctx.lineTo(-body / 2 - tl, 0); ctx.stroke();
+    ctx.fillStyle = token('--text-3'); ctx.beginPath(); ctx.arc(-body / 2 - tl, 0, 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = ink; ctx.strokeStyle = halo; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(-body / 2, -tw / 2 + wt / 2, body, tw - wt, 4); ctx.fill(); ctx.stroke();
+  for (const sy of [-1, 1]) { ctx.beginPath(); ctx.roundRect(-wl / 2, sy * tw / 2 - wt / 2, wl, wt, wt / 2); ctx.fill(); ctx.stroke(); }
+  // nose: a solid arrowhead on the front face, pointing the way it drives forward
+  const a = Math.max(8, body * 0.75);
+  ctx.fillStyle = ember; ctx.strokeStyle = halo; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(body / 2 + a, 0); ctx.lineTo(body / 2 - 1, -a * 0.62); ctx.lineTo(body / 2 - 1, a * 0.62); ctx.closePath(); ctx.fill(); ctx.stroke();
+}
 
 // ---------------------------------------------------------------- odometry (top down)
 export function odometryView(canvas) {
@@ -99,11 +125,7 @@ export function odometryView(canvas) {
     if (s) {
       const hd = (o ? o.heading_deg : s.heading_deg) * D2R, px = SX(rx), py = SY(ry);
       ctx.save(); ctx.translate(px, py); ctx.rotate(-hd);
-      const tw = Math.max(10, 0.176 * k), bd = Math.max(6, 0.07 * k);
-      ctx.fillStyle = token('--text');
-      ctx.beginPath(); ctx.roundRect(-bd / 2, -tw / 2, bd, tw, 3); ctx.fill();
-      ctx.strokeStyle = token('--ember'); ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(bd / 2 + 2, 0); ctx.lineTo(bd / 2 + 12, 0); ctx.stroke();
+      drawRobotTop(ctx, k, (o?.track_mm || 150) / 1000, { tail: hasTail() });
       ctx.restore();
     }
     // scale bar

@@ -14,6 +14,7 @@ import { store } from '../store.js';
 import { send } from '../ws.js';
 import { onFrame, fitCanvas, token } from '../frame.js';
 import { odo, resetTrack } from '../model.js';
+import { drawRobotTop, hasTail } from './instruments.js';
 
 const D2R = Math.PI / 180;
 const CELLS = [[0.1, '10 cm'], [0.25, '25 cm'], [0.5, '50 cm']];
@@ -230,15 +231,15 @@ export function missionMap(ws) {
       ctx.strokeStyle = ember; ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = last || reached ? '#fff' : token('--text'); ctx.fillText(String(i + 1), px, py + 0.5);
     });
-    // ---- robot: its real footprint (track wide), heading tick
+    // ---- robot: its real footprint (track wide); arrowhead = front, tail = back
     const o = odo.latest;
     const track = (o?.track_mm || 150) / 1000;
     ctx.save(); ctx.translate(SX(p.x), SY(p.y)); ctx.rotate(-p.h);
-    const tw = Math.max(14, (track + 0.03) * k), bd = Math.max(9, 0.085 * k);
-    ctx.fillStyle = token('--text'); ctx.strokeStyle = token('--surface'); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.roundRect(-bd / 2, -tw / 2, bd, tw, 4); ctx.fill(); ctx.stroke();
-    ctx.strokeStyle = ember; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
-    line(bd / 2 + 2, 0, bd / 2 + 14, 0);
+    drawRobotTop(ctx, k, track, { tail: hasTail() });
+    if (o && o.measured === false && o.holding) {      // no wheel sensing and standing: the map is holding still on purpose
+      ctx.strokeStyle = token('--text-3'); ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+      ctx.beginPath(); ctx.arc(0, 0, Math.max(20, track * k * 0.95), 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    }
     ctx.restore();
     // ---- scale bar
     const barM = [0.1, 0.25, 0.5, 1, 2, 5].find(v => v * k >= 60) || 5;
@@ -463,7 +464,7 @@ export function missionMap(ws) {
     const cal = o.scale !== 1 ? ` · calibrated ×${o.scale.toFixed(3)}` : '';
     setText(calLine, o.mm_per_rev ? `One wheel revolution = ${Math.round(o.mm_per_rev)} mm (π × ${+o.wheel_diameter_mm.toFixed(1)} mm)${cal}` : `Distance from the robot's own odometry${cal}`);
     setText(srcLine, o.measured ? 'Wheel turns are counted by the robot (motor steps or encoders). Heading comes from the gyro.'
-      : 'No wheel encoders on this robot: the revolutions are what the motors were told to do, so a slipping or stalled wheel is not seen. Heading is the gyro. A tape-measure test drive corrects the average; encoders would make it exact.');
+      : 'No wheel encoders: distance is counted only while a drive is commanded (balancing on the spot and turning are ignored), from what the motors were told to do. A wheel that stalls while driving is not seen. Heading is the gyro.');
     calReset.hidden = o.scale === 1;
     renderRoute();
   }, { now: true });

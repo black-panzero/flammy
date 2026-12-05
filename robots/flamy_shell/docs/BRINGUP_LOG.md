@@ -554,6 +554,60 @@ with the robot on the Studio host (`controller.json` in its workspace) instead o
 use for Flamy 3 were uploaded as Flamy 3's the first time the page loaded; the rover and the others start from the
 defaults and keep their own.
 
+## 2026-12-06 (01:10): forward / back lag measured from the recordings; map no longer walks while standing; turns; robot icon
+
+Asked: review the logs; the map moves while the robot stands; the Missions robot looks like it drives tail first;
+turns are not accurate; forward / back on the controller starts seconds late and runs past (turning does not).
+No firmware change in this entry (still 0.9.5). Studio only.
+
+**Measured** (recordings 2026-12-05 22:21 to 2026-12-06 00:29, fw 0.9.5, Wi-Fi round trip 150 to 340 ms; 42 forward /
+back starts from standing, 19 turns). No encoders, so "wheels driving" below is the motor command (the reported
+speed held above 150 mm/s for 0.25 s), not measured travel. Seconds after the first stick command reached Studio:
+
+| | forward (27) | back (15) | turn (19, gyro) |
+|---|---|---|---|
+| firmware has the command | 0.18 | 0.16 | |
+| command ramp at half | 0.81 | 0.77 | |
+| wheels driving steadily / yaw rate at half of asked | 1.81 (worst 7.2; never in 9 holds) | 2.24 (worst 8.9; never in 4) | 0.40 (first 10 deg/s at 0.11) |
+
+After release the firmware command needs 1.2 to 1.5 s to ramp to zero (worst 4.3 s).
+
+**Why** (first two are certain from code + data, the rest is the reading of the traces):
+1. `max_accel_mm_s2` = 300: 350 mm/s takes 1.17 s to ramp in and 1.17 s to ramp out. The ramp out is the "runs past
+   where I let go" (about 0.2 m at full stick), not the time the button was held: nothing in the firmware counts that.
+2. The link adds about 0.2 s each way.
+3. Forward has no feedforward. A speed command only moves the lean target (`kp_speed` 0.015 deg per mm/s: 5 deg at full
+   stick), and the body gets there through the pitch loop. Standing, the pitch already swings -6.6 to +4.2 deg (5th to
+   95th percentile) with the motors pulsing at 0.34 / 0.67, so the request is the size of the standing wobble and the
+   start depends on where in the wobble it lands (22:24:52 at 19 s: command arrives with the body 9.5 deg back and
+   rolling back; upright after 2.6 s, driving steadily after about 7 s). Turning has feedforward (`k_yaw` 1.0) and a
+   gyro loop: that is why it answers in 0.1 s.
+4. The speed loop works on the commanded speed, not a measured one (swings +-120 mm/s standing), so it cannot see
+   "not moving yet"; what is left is `ki_speed` 0.004, about 1.4 deg of lean per second at full stick.
+
+**Proposed, not done** (needs the robot on the floor, one step at a time): raise `max_accel_mm_s2` live (a parameter,
+no flash) and measure the same table again; then fw 0.9.6 with a forward feedforward (lean target and a start pulse
+on a command step, fast ramp out); wheel encoders are what makes the speed loop real.
+
+**Phantom travel.** Standing with no command the robot's own odometry (commanded duty integrated) walked 5 to 20 m a
+minute in the worst files (79 m in 583 s of standing in 22:44:59); the map pose was 20 m from the origin when the
+path missions ran. Studio's odometer now, for robots without wheel sensing: counts travel only while a drive is
+commanded and only in the commanded direction, not while turning on the spot, and with no command only for a lurch
+(low-passed speed over 300 mm/s). `odom.holding` says when it is ignoring motion (dashed ring on the map). A wheel
+that stalls while a drive is commanded still counts: only encoders see that.
+
+**Turns.** Path mission 00:31: "turn left 171" overshot by 23 deg and swung back (rate 1.2 rad/s, done the moment the
+error dipped under 3 deg, then zero command; standing afterwards the heading wandered 40 deg in 25 s with nothing
+holding it). Planner now: predicts the heading one link round trip ahead with the gyro rate, turns at 0.8 rad/s and
+slows into the target, done = inside 3 deg for 0.3 s, gains limited by the link delay, holds the heading while
+settling, and each leg steers at its waypoint instead of only keeping its first heading. Simulated with 0.05 / 0.2 /
+0.35 s delay each way: 171 deg ends within 1.1 deg, no overshoot. Not yet run on the real robot.
+
+**Icon.** Maps (Missions, Live odometry) draw the robot with an orange arrowhead on the front, wheels on the sides and
+the grey parking tail trailing behind. The drive direction was already right; the old orange tick read as the tail.
+
+Tests: `tests/test_mission_motion.py` (9), `tests/test_pathplan.py` (15).
+
 ## Open
 
 - Path map on the real robot: Missions > Distance > Test drive 1 m, measure with a tape, Apply; then a short path.
