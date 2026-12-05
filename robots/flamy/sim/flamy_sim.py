@@ -85,6 +85,7 @@ YAW_I_MAX_RAD_S = 3.0      # controller.h: the integral term is limited to this 
 DIRECT_MAX_LEAN_DEG = 12.0  # controller.h, direct law: authority of the speed regulation over the target lean
 DIRECT_RATE_TAU_S = 0.025   # low-pass of the gyro rate in the D term
 DIRECT_V_EST_TAU_S = 0.3    # low-pass of the duty -> speed estimate
+DIRECT_CMD_ACC_TAU_S = 0.12 # low-pass of the commanded acceleration
 DIRECT_YAW_I_LEAK_S = 1.0   # the turn integral drains at this rate with no turn command
 STEPPER_TRACK_ACCEL_STEPS_S2 = 120000.0
 STEPPER_MIN_SPEED_STEPS_S = 2.0
@@ -196,6 +197,8 @@ class BalanceController:
         self.yaw_i = 0.0
         self.duty_lp = 0.0        # direct law: low-passed duty (speed estimate / v_full)
         self.rate_lp = 0.0        # direct law: low-passed pitch rate for the D term
+        self.cmd_prev = 0.0       # direct law: last drive command
+        self.cmd_acc_lp = 0.0     # direct law: low-passed commanded acceleration [mm/s2]
 
     def step(self, g: dict, pitch, pitch_rate, yaw_rate_dps, v_meas, cmd_v, cmd_w_mrad, dt):
         if not dt > 0:
@@ -263,7 +266,16 @@ class BalanceController:
             self.speed_i = clampf(self.speed_i, -lim, lim)
         else:
             self.speed_i = 0.0
-        reg = clampf(g["kp_speed"] * v_err + g["ki_speed"] * self.speed_i, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG)
+        # take-off and stop (0.9.6): the lean the commanded acceleration needs goes on the target at once
+        k_acc = g.get("k_accel_lean", 0.0)
+        acc_lean = 0.0
+        if k_acc > 0 and dt > 0:
+            self.cmd_acc_lp += ((cmd_v - self.cmd_prev) / dt - self.cmd_acc_lp) * clampf(dt / DIRECT_CMD_ACC_TAU_S, 0.0, 1.0)
+            acc_lean = k_acc * self.cmd_acc_lp
+        else:
+            self.cmd_acc_lp = 0.0
+        self.cmd_prev = cmd_v
+        reg = clampf(g["kp_speed"] * v_err + g["ki_speed"] * self.speed_i - acc_lean, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG)
         self.target_pitch = g["pitch_trim_deg"] - reg
         e = pitch - self.target_pitch
         self.rate_lp += (pitch_rate - self.rate_lp) * clampf(dt / DIRECT_RATE_TAU_S, 0.0, 1.0)

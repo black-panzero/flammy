@@ -41,6 +41,7 @@ constexpr float YAW_I_MAX_RAD_S = 3.0f;   // the integral term may add at most t
 constexpr float DIRECT_MAX_LEAN_DEG = 12.0f;     // authority of the speed regulation over the target
 constexpr float DIRECT_RATE_TAU_S = 0.025f;      // low-pass of the gyro rate in the D term (about 6 Hz)
 constexpr float DIRECT_V_EST_TAU_S = 0.3f;       // low-pass of the duty -> speed estimate
+constexpr float DIRECT_CMD_ACC_TAU_S = 0.12f;    // low-pass of the commanded acceleration: softer than a step, the tilt loop overshoots a step
 constexpr float DIRECT_YAW_I_LEAK_S = 1.0f;      // the turn integral drains at this rate with no turn command
 
 struct Gains {
@@ -61,6 +62,7 @@ struct Gains {
   float bal_ki = 0.5f;      // duty per deg·s: the balancing term, must be > ~0.13
   float bal_kd = 0.0025f;   // duty per deg/s
   float v_full_mm_s = 1291.0f;  // wheel speed at 100 % duty
+  float k_accel_lean = 0.0f;    // deg of lean per mm/s2 of commanded acceleration (0 = off): see step_direct
 };
 
 struct Input {
@@ -106,6 +108,8 @@ class BalanceController {
   int tick_ = 0;
   float duty_lp_ = 0;      // direct law: low-passed duty (speed estimate / v_full)
   float rate_lp_ = 0;      // direct law: low-passed pitch rate for the D term
+  float cmd_prev_ = 0;     // direct law: last drive command, for its rate
+  float cmd_acc_lp_ = 0;   // direct law: low-passed commanded acceleration [mm/s2]
   Output step_direct(const Gains& g, const Input& in, float dt);
 };
 

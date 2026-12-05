@@ -661,6 +661,121 @@ static void test_direct_drives_the_shell_as_built(void) {
   TEST_ASSERT_TRUE(half.stand_rock_deg < 5.0f && half.fwd_m > 0.6f && half.back_m < -0.6f);
 }
 
+// Take-off and stop (0.9.6, k_accel_lean). The shell as built with everything the robot has between the law and the
+// floor: weight at the axle (lean authority `grav`), motors dead below `dead`, the pulses, 30 ms of actuation delay.
+// Stand 4 s, forward at 350 mm/s (ramp 300 mm/s2) for `hold` s, let go, 4 s more.
+struct Takeoff {
+  bool fell = false;
+  float t_moving = -1;   // s after the command until the robot really runs at 150 mm/s
+  float t_10cm = -1;     // ... until it has covered 10 cm
+  float coast_m = 0;     // travel after the stick is let go
+  float worst_deg = 0, stand_rock_deg = 0;
+};
+static Takeoff takeoff_run(float k_accel_lean, float grav, float dead, float hold) {
+  control::Gains g = shell_gains();
+  g.bal_kp = 0.04f;                                           // 0.9.5 shell profile
+  g.k_accel_lean = k_accel_lean;
+  control::BalanceController c;
+  c.reset();
+  motor_math::PulseDuty pl;
+  Takeoff r;
+  const float dt = 0.005f, len = 0.10f, lag = 0.05f;
+  float th = 0, om = 0, v = 0, cmd = 0, x = 0, x0 = 0, xrel = 0, pmin = 99, pmax = -99;
+  float q[7] = {0, 0, 0, 0, 0, 0, 0};
+  const int n = (int)((8.0f + hold) / dt);
+  for (int i = 0; i < n; ++i) {
+    const float t = i * dt;
+    const float want = (t >= 4 && t < 4 + hold) ? 350.0f : 0.0f;
+    cmd = cmd < want ? fminf(cmd + 300.0f * dt, want) : fmaxf(cmd - 300.0f * dt, want);
+    control::Input in;
+    in.pitch_deg = th / control::DEG2RAD + 0.5f;
+    in.pitch_rate_dps = om / control::DEG2RAD;
+    in.cmd_v_mm_s = cmd;
+    const control::Output o = c.step(g, in, dt);
+    const float pc = pl.step(o.v_wheel_mm_s / g.v_full_mm_s, 0.25f);
+    for (int k = 0; k < 6; ++k) q[k] = q[k + 1];
+    q[6] = motor_math::dc_duty(0, pc * g.v_full_mm_s, 0, 0.56f, g.v_full_mm_s);
+    const float duty = q[0];
+    const float moved = fabsf(duty) > dead ? (fabsf(duty) - dead) / (1.0f - dead) : 0.0f;
+    const float vt = (duty < 0 ? -moved : moved) * g.v_full_mm_s * 0.001f;
+    const float a = (vt - v) / lag;
+    v += a * dt;
+    x += v * dt;
+    om += (grav * th - a) / len * dt;
+    th += om * dt;
+    if (fabsf(th) > 1.0f) { r.fell = true; return r; }
+    const float deg = th / control::DEG2RAD;
+    if (fabsf(deg) > r.worst_deg) r.worst_deg = fabsf(deg);
+    if (t >= 1 && t < 4) { pmin = fminf(pmin, deg); pmax = fmaxf(pmax, deg); }
+    if (i == 800) x0 = x;
+    if (t >= 4) {
+      if (r.t_moving < 0 && v > 0.15f) r.t_moving = t - 4;
+      if (r.t_10cm < 0 && x - x0 > 0.10f) r.t_10cm = t - 4;
+    }
+    if (i == (int)((4.0f + hold) / dt)) xrel = x;
+  }
+  r.coast_m = x - xrel;
+  r.stand_rock_deg = pmax - pmin;
+  return r;
+}
+
+static void test_direct_takeoff_and_stop_follow_the_command(void) {
+  // as recorded on 2026-12-05 (fw 0.9.5): the wheels drive 1.8 s after the stick and the robot runs on after it
+  const Takeoff was = takeoff_run(0.0f, 1.6f, 0.6f, 5.0f);
+  const Takeoff now = takeoff_run(0.02f, 1.6f, 0.6f, 5.0f);   // 0.9.6 shell profile
+  printf("shell take-off: moving after %.2f -> %.2f s, 10 cm after %.2f -> %.2f s, coast %.2f -> %.2f m, worst tilt %.1f -> %.1f deg\n",
+         was.t_moving, now.t_moving, was.t_10cm, now.t_10cm, was.coast_m, now.coast_m, was.worst_deg, now.worst_deg);
+  TEST_ASSERT_FALSE(was.fell);
+  TEST_ASSERT_TRUE(was.t_moving > 1.3f && was.coast_m > 0.4f);
+  TEST_ASSERT_FALSE(now.fell);
+  TEST_ASSERT_TRUE(now.t_moving > 0 && now.t_moving < 0.6f * was.t_moving);
+  TEST_ASSERT_TRUE(now.t_10cm < 0.7f * was.t_10cm);
+  TEST_ASSERT_TRUE(fabsf(now.coast_m) < 0.2f);
+  TEST_ASSERT_TRUE(now.worst_deg < 13.0f);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, was.stand_rock_deg, now.stand_rock_deg);   // standing is not touched
+  // a body that answers a lean less or more than the fit, a start duty above the compensation, a short tap
+  for (float grav : {1.2f, 1.6f, 2.5f}) {
+    for (float dead : {0.6f, 0.65f}) {
+      for (float hold : {0.8f, 5.0f}) {
+        const Takeoff r = takeoff_run(0.02f, grav, dead, hold);
+        TEST_ASSERT_FALSE(r.fell);
+        TEST_ASSERT_TRUE(r.worst_deg < 20.0f);
+        TEST_ASSERT_TRUE(fabsf(r.coast_m) < 0.35f);
+      }
+    }
+  }
+}
+
+// The term alone (speed loop off): forward while the command rises, gone at a steady command, back while it falls.
+static void test_direct_accel_lean_is_only_there_while_the_command_changes(void) {
+  control::Gains g = shell_gains();
+  g.kp_speed = g.ki_speed = 0.0f;
+  g.k_accel_lean = 0.02f;
+  control::BalanceController c;
+  c.reset();
+  control::Input in;
+  float cmd = 0, rising = 0, steady = 0, falling = 0;
+  for (int i = 0; i < 1200; ++i) {
+    const float want = i < 600 ? 350.0f : 0.0f;
+    cmd = cmd < want ? fminf(cmd + 300.0f * 0.005f, want) : fmaxf(cmd - 300.0f * 0.005f, want);
+    in.cmd_v_mm_s = cmd;
+    const control::Output o = c.step(g, in, 0.005f);
+    if (i == 150) rising = o.target_pitch_deg;     // 0.75 s into the ramp up
+    if (i == 550) steady = o.target_pitch_deg;     // 1.6 s after it ended
+    if (i == 750) falling = o.target_pitch_deg;    // 0.75 s into the ramp down
+  }
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, 6.0f, rising);    // 300 mm/s2 x 0.02 deg per mm/s2
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 0.0f, steady);
+  TEST_ASSERT_FLOAT_WITHIN(0.2f, -6.0f, falling);
+  g.k_accel_lean = 0.0f;                           // off: the target never moves (0.9.5)
+  c.reset();
+  cmd = 0;
+  for (int i = 0; i < 300; ++i) {
+    cmd = fminf(cmd + 300.0f * 0.005f, 350.0f);
+    in.cmd_v_mm_s = cmd;
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, c.step(g, in, 0.005f).target_pitch_deg);
+  }
+}
 
 // Small commands as pulses (0.9.5, motor_math::PulseDuty): off = unchanged; below the band the average equals the
 // command and every pulse is the band itself; above the band the command passes.
@@ -1076,6 +1191,8 @@ int main(int, char**) {
   RUN_TEST(test_drive_ttl_expiry_ramps_to_zero);
   RUN_TEST(test_direct_forward_stop_back_stop);
   RUN_TEST(test_direct_drives_the_shell_as_built);
+  RUN_TEST(test_direct_takeoff_and_stop_follow_the_command);
+  RUN_TEST(test_direct_accel_lean_is_only_there_while_the_command_changes);
   RUN_TEST(test_pulse_duty);
   RUN_TEST(test_shell_stands_still_with_pulses);
   RUN_TEST(test_drive_clamps_and_ttl_cap);

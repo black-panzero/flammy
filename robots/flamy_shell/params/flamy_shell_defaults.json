@@ -19,6 +19,7 @@
   "front_stand_enable": 0,
   "pitch_trim_deg": -3.5,
   "bal_kp": 0.04,
-  "dc_pulse_band": 0.25
+  "dc_pulse_band": 0.25,
+  "k_accel_lean": 0.02
  }
 }

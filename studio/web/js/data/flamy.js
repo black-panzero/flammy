@@ -49,6 +49,7 @@ export const PARAMS = [
   [41, 'bal_kd', 0.0025, 0, 0.1, 'duty per °/s', 'balance', 'Direct Kd', 0.0005],
   [42, 'imu_cal', 0, 0, 2, '', 'filters', 'IMU mounting command', 1],
   [43, 'dc_pulse_band', 0, 0, 0.5, '', 'balance', 'Small commands as pulses (0 = off)', 0.01],
+  [44, 'k_accel_lean', 0, 0, 0.1, '° per mm/s²', 'speed', 'Lean for take-off and stop (0 = off)', 0.001],
 ].map(([id, name, def, min, max, unit, group, label, step]) => ({ id, name, default: def, min, max, unit, group, label, step }));
 
 export const PARAM_BY_NAME = Object.fromEntries(PARAMS.map(p => [p.name, p]));

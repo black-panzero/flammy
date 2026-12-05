@@ -58,9 +58,11 @@ enum Id : uint8_t {
   IMU_CAL = 42,
   // DC motors: commands under this fraction of full speed are sent as pulses (motor_math::PulseDuty); 0 = off
   DC_PULSE_BAND = 43,
+  // direct law: lean put on the target per mm/s2 of commanded acceleration (controller.cpp step_direct); 0 = off
+  K_ACCEL_LEAN = 44,
 };
 
-constexpr uint8_t COUNT = 43;
+constexpr uint8_t COUNT = 44;
 constexpr uint8_t ALL = 0xFF;
 
 struct Def {

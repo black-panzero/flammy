@@ -49,6 +49,7 @@ const Def TABLE[COUNT] = {
     {41, "bal_kd", 0.0025f, 0.0f, 0.1f},
     {42, "imu_cal", 0.0f, 0.0f, 2.0f},
     {43, "dc_pulse_band", 0.0f, 0.0f, 0.5f},
+    {44, "k_accel_lean", 0.0f, 0.0f, 0.1f},  // direct law: deg of lean per mm/s2 of commanded acceleration (0 = off)
 };
 
 namespace {
@@ -94,6 +95,7 @@ const Override PROFILE[] = {
     {32, 0.0f},      // front_stand_enable
     {39, 0.04f},     // bal_kp: with the pulses the motors follow small commands; 0.06 was tuned against the kick (0.9.5)
     {43, 0.25f},     // dc_pulse_band: commands under 25 % as pulses (0.9.5, BRINGUP_LOG 2026-12-05)
+    {44, 0.02f},     // k_accel_lean: 6 deg of lean on the 300 mm/s2 ramp, at once (0.9.6, BRINGUP_LOG 2026-12-06)
 };
 // SHELL-END
 constexpr uint8_t N_PROFILE = sizeof(PROFILE) / sizeof(PROFILE[0]);

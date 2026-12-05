@@ -119,7 +119,7 @@ class WorkspaceDescriptorTest(unittest.TestCase):
             self.assertEqual(set(card), CARD_KEYS)
             self.assertIn("front34", card["render_url"])
         flamy = self.ws["flamy"].descriptor("sim", (True, None))
-        self.assertEqual(len(flamy["params_schema"]), 43)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37 + direct balance 38-41 + imu_cal 42 + dc_pulse_band 43
+        self.assertEqual(len(flamy["params_schema"]), 44)  # FWP1 1-25 + kickstand 26-31 + front kickstand 32-34 + neck 35-37 + direct balance 38-41 + imu_cal 42 + dc_pulse_band 43 + k_accel_lean 44
         self.assertEqual((flamy["firmware"]["project_exists"], flamy["firmware"]["status"]), (True, "ready"))
         self.assertIn("esp32s3", flamy["firmware"]["envs"])  # parsed from platformio.ini
         self.assertIsInstance(flamy["firmware"]["pio_available"], bool)

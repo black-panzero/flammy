@@ -99,6 +99,7 @@ control::Gains gains_from_params() {
   g.kd_pitch = P(params::KD_PITCH);
   g.kp_speed = P(params::KP_SPEED);
   g.ki_speed = P(params::KI_SPEED);
+  g.k_accel_lean = P(params::K_ACCEL_LEAN);
   g.k_yaw = P(params::K_YAW);
   g.kp_yaw = P(params::KP_YAW);
   g.pitch_trim_deg = P(params::PITCH_TRIM_DEG);

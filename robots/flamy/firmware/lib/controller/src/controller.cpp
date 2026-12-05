@@ -16,6 +16,8 @@ void BalanceController::reset(float v_wheel_mm_s) {
   tick_ = 0;  // first step() runs the speed loop immediately
   duty_lp_ = 0;
   rate_lp_ = 0;
+  cmd_prev_ = 0;
+  cmd_acc_lp_ = 0;
 }
 
 // Direct law: PID on the tilt -> motor duty (controller.h). pitch_i_ is ∫e dt [deg·s], v_wheel_ = duty * v_full.
@@ -51,7 +53,23 @@ Output BalanceController::step_direct(const Gains& g, const Input& in, float dt)
   } else {
     speed_i_ = 0;
   }
-  const float reg = clampf(g.kp_speed * v_err + g.ki_speed * speed_i_, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
+  // Take-off and stop (0.9.6): a balancing body gains speed only while it leans, lean = acceleration / lean
+  // authority. The speed loop alone finds that lean late: it waits for the speed error, and on the shell (weight at
+  // the axle, authority about 1.6 m/s2 per rad) the recordings of 2026-12-05 show the wheels driving 1.8 s (forward)
+  // and 2.2 s (back) after the stick, and the robot coasting on after the stick is let go. So the lean the commanded
+  // acceleration needs is put on the target at once, k_accel_lean deg per mm/s2 (about 57.3 / authority / 1000),
+  // forward while the command rises and back while it falls. It acts on the target, not on the duty, so the tilt
+  // integral tracks it instead of cancelling it, and it is zero at a steady command: the speed loop still sets the
+  // speed (the pre-0.9.4 command lean was proportional to the command itself and ran the robot past it).
+  float acc_lean = 0.0f;
+  if (g.k_accel_lean > 0.0f && dt > 0.0f) {
+    cmd_acc_lp_ += ((in.cmd_v_mm_s - cmd_prev_) / dt - cmd_acc_lp_) * clampf(dt / DIRECT_CMD_ACC_TAU_S, 0.0f, 1.0f);
+    acc_lean = g.k_accel_lean * cmd_acc_lp_;
+  } else {
+    cmd_acc_lp_ = 0;
+  }
+  cmd_prev_ = in.cmd_v_mm_s;
+  const float reg = clampf(g.kp_speed * v_err + g.ki_speed * speed_i_ - acc_lean, -DIRECT_MAX_LEAN_DEG, DIRECT_MAX_LEAN_DEG);
   target_pitch_ = g.pitch_trim_deg - reg;
   o.target_pitch_deg = target_pitch_;
 

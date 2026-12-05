@@ -102,6 +102,7 @@ PARAMS: Dict[int, Tuple[str, float, float, float]] = {
     41: ("bal_kd", 0.0025, 0, 0.1),
     42: ("imu_cal", 0, 0, 2),           # command: 1 = this pose is upright, 2 = it now leans forward (IMU mounting)
     43: ("dc_pulse_band", 0, 0, 0.5),   # DC: commands under this fraction of full speed as pulses (0 = off; shell 0.25)
+    44: ("k_accel_lean", 0, 0, 0.1),    # direct law: deg of lean per mm/s2 of commanded acceleration (0 = off; shell 0.02)
 }
 PARAM_IDS = {v[0]: k for k, v in PARAMS.items()}
 

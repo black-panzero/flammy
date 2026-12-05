@@ -608,6 +608,38 @@ the grey parking tail trailing behind. The drive direction was already right; th
 
 Tests: `tests/test_mission_motion.py` (9), `tests/test_pathplan.py` (15).
 
+## 2026-12-06 (03:00): fw 0.9.6 built: lean for take-off and stop (`k_accel_lean`). NOT flashed, robot was off
+
+Darell: "proceed with step one to last" (the three steps proposed in the entry above). The robot was off the network
+and not on USB all session, so nothing was changed on it. What was done, on the fitted model only:
+
+- **The model reproduces the lag.** Shell plant of `test_controller.cpp` (lean authority 1.6 m/s2 per rad, motors
+  dead below 0.60, pulses, 30 ms delay) with the robot's saved settings: really moving 1.53 s after the command, 10 cm
+  after 1.82 s, 0.55 m of coasting after the stick is let go. Recorded on the robot: 1.8 s forward, 2.2 s back.
+- **The limit is the body, not the link.** With the weight at the axle a lean of 12 deg accelerates the robot at about
+  0.33 m/s2. 10 cm cannot be covered in under about 0.9 s by any law. "Instant" needs the weight higher (battery /
+  phone up: authority 4 instead of 1.6 halves every number again) and encoders.
+- **Step 1 (raise `max_accel_mm_s2`) dropped.** Alone it gives little (600: 1.26 s, 1200: 1.11 s), and together with
+  the new term it throws the body 22 to 24 deg. It stays 300.
+- **Step 2, fw 0.9.6.** New param 44 `k_accel_lean` (deg of lean per mm/s2 of commanded acceleration; shell profile
+  0.02, every other robot 0 = off). The lean that the commanded acceleration needs goes on the target at once, forward
+  while the command rises, back while it falls (low-passed 0.12 s), instead of waiting for the speed error. It acts
+  on the lean target, not on the duty (the pre-0.9.4 duty feedforward was cancelled by the tilt integral), and it is
+  zero at a steady command (the pre-0.9.4 command lean was not, and ran the robot past the command).
+  Model, 0.9.5 -> 0.9.6: moving after 1.53 -> 0.77 s, 10 cm after 1.82 -> 1.15 s, coast after release 0.55 -> 0.14 m,
+  worst tilt 6 -> 10 deg, standing identical. No fall for authority 1.2 to 2.5, start duty 0.60 and 0.65, delay 10 to
+  40 ms, a 0.8 s tap, 500 mm/s. 0.03 is faster (0.50 s) but tilts 14 to 20 deg: try only after 0.02 is seen.
+  The MuJoCo shell sim is no check here: on the direct law it falls when driven with the robot's saved settings on
+  0.9.5 as well, which the robot does not.
+- Native tests 74 pass (new: `test_direct_takeoff_and_stop_follow_the_command`,
+  `test_direct_accel_lean_is_only_there_while_the_command_changes`). Archived: `firmware/releases/0.9.6/`.
+- **Step 3, encoders: hardware.** The firmware already has the build switch (`DC_USE_ENCODERS`, pulse counters); it
+  needs motors with encoders (or wheel sensors) wired to two free inputs each.
+- **On the robot, in this order:** 1. `python3 release.py flash 0.9.6` (USB). 2. Stand 30 s: must look like 0.9.5.
+  3. Forward at half stick, let go; then full stick; then back. 4. Record it and run the same table as in the entry
+  above. Too violent or it falls: Tune > `k_accel_lean` 0 is 0.9.5 exactly, no flash needed; or
+  `release.py flash 0.9.5`.
+
 ## Open
 
 - Path map on the real robot: Missions > Distance > Test drive 1 m, measure with a tape, Apply; then a short path.
