@@ -31,7 +31,7 @@ Options: `--http-port 8080 --ws-port 8765 --robot-addr <ip[:port]|auto|none> --s
 | `recorder.py` | STATE + commands → `data/workspaces/<id>/recordings/<timestamp>.jsonl` |
 | `trainer.py`, `train_worker.py` | the active workspace's `robots/<id>/training/jobs.py` JOBS in a subprocess, progress streamed, results in `data/workspaces/<id>/train/` |
 | `missions.py` | places (`data/shared/places.json`, shared by all robots) + a small Studio-side planner used when no phone is connected |
-| `pathplan.py` | Missions map: grid route (A* around blocked cells), legs with wheel revolutions (distance / (π × wheel diameter)), `Odometer` (calibrated pose, trip, revolutions; per-robot tape-measure scale), saved paths (`data/workspaces/<id>/paths.json`) |
+| `pathplan.py` | Missions map: grid route (the shortest way round blocked cells and reported obstacles; the path as drawn vs. diversions, with the points where they part and meet; re-planning part-way), legs with wheel revolutions (distance / (π × wheel diameter)), `Odometer` (calibrated pose, trip, revolutions; per-robot tape-measure scale), saved paths (`data/workspaces/<id>/paths.json`) |
 | `registry.py` | `robots/*/robot.yaml` manifests + FWP1 params schema |
 | `logs.py` | ring buffer of the last 2000 log lines (sent to every new UI client) |
 | `protocol.py` | FWP1 reference implementation (source of truth) |

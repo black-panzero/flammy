@@ -285,6 +285,40 @@ class StudioApiTest(unittest.IsolatedAsyncioTestCase):
         await self.ui.send(type="path", action="delete", id=saved["paths"][0]["id"])
         await self.ui.wait(lambda m: m["type"] == "paths" and not m["paths"])
 
+    async def test_obstacle_on_the_path_is_driven_round(self) -> None:
+        """A block painted on the map before the run, and an obstacle a sensor reports while the robot drives."""
+        await self.ui.wait(lambda m: m["type"] == "state")
+        self.assertEqual(self.ui.of("obstacles")[-1]["items"], [])
+        wp = [[2.0, 0]]
+        await self.ui.send(type="path", action="plan", req=9, cell=0.25, waypoints=wp, blocked=[[2, 0], [2, -1]])
+        p = await self.ui.wait(lambda m: m["type"] == "path_plan" and m.get("req") == 9)
+        self.assertTrue(p["ok"], p)
+        self.assertEqual(p["true_route"][-1], [2.0, 0.0])
+        self.assertEqual(len(p["diversions"]), 1)                     # leaves the drawn line and is back on it
+        self.assertLess(p["diversions"][0]["to"][0], 2.0)
+        self.assertTrue(any(lg["divert"] for lg in p["legs"]) and not p["legs"][-1]["divert"])
+        await self.ui.send(type="path", action="run", cell=0.25, waypoints=wp, blocked=[[2, 0], [2, -1]])
+        run = await self.ui.wait(lambda m: m["type"] == "mission" and m.get("path") and m["status"] == "running")
+        n0 = len(run["path"]["legs"])
+        # back on the line behind the first block: something is reported 0.35 m ahead of the robot
+        await self.ui.wait(lambda m: m["type"] == "mission" and m.get("path") and m["path"]["leg"] == n0 - 1, 60)
+        back_x = p["diversions"][0]["to"][0]
+        await self.ui.wait(lambda m: m["type"] == "odom" and m["x"] > back_x + 0.08 and abs(m["heading_deg"]) < 6, 30)
+        await self.ui.send(type="obstacle", action="add", frame="robot", x=0.45, y=0.0, w=0.2, source="test")
+        ob = await self.ui.wait(lambda m: m["type"] == "obstacles" and m["items"])
+        self.assertEqual(ob["items"][0]["source"], "test")
+        self.assertAlmostEqual(ob["items"][0]["y"], 0.0, delta=0.08)
+        done = await self.ui.wait(lambda m: m["type"] == "mission" and m.get("path")
+                                  and m["status"] in ("done", "failed"), 90)
+        self.assertEqual(done["status"], "done", done.get("report"))
+        self.assertEqual(done["path"]["reroutes"], 1)
+        self.assertEqual(len(done["path"]["diversions"]), 2)
+        od = self.ui.of("odom")[-1]
+        self.assertAlmostEqual(od["x"], 2.0, delta=0.08)
+        self.assertAlmostEqual(od["y"], 0.0, delta=0.08)
+        await self.ui.send(type="obstacle", action="clear")
+        await self.ui.wait(lambda m: m["type"] == "obstacles" and not m["items"])
+
     async def test_odometry_calibration_and_zero(self) -> None:
         await self.ui.wait(lambda m: m["type"] == "odom")
         await self.ui.send(type="odom", action="calibrate", commanded_m=1.0, measured_m=0.8)

@@ -24,7 +24,7 @@ from .link import RobotLink, parse_wifi_status, serial_port_of
 from . import run_report
 from .logs import LogBuffer
 from .missions import MissionRunner, Places
-from .pathplan import Geometry, Odometer, PathError, Paths, calibrated_scale, plan as plan_path
+from .pathplan import Geometry, Odometer, PathError, Paths, box_cells, calibrated_scale, plan as plan_path
 from .pad_link import PadLink
 from .phone import PhoneLink
 from .recorder import Recorder
@@ -176,6 +176,8 @@ class Studio:
         self.paths = Paths(self.active.path("paths.json"))
         self.odom = Odometer(self._odom_saved().get("scale", 1.0))
         self._last_ui_odom = 0.0
+        self.obstacles: list = []        # obstacles reported in metres (`obstacle` message: a camera, a range sensor)
+        self._run_blocked: list = []     # the map's blocked cells of the path being driven
         self._switching = False
         self._saved_addr: Optional[str] = None
         self.direct = False             # user explicitly connected UDP → don't route via phone
@@ -409,6 +411,7 @@ class Studio:
         self.broadcast(self.active.setup_message())
         self.broadcast(self.firmware_message())
         self.broadcast(self.paths_message())
+        self.broadcast(self.obstacles_message())
         self.broadcast(self.pad_profile_message())
         self.broadcast(self.odom_message())
 
@@ -492,6 +495,7 @@ class Studio:
         self.missions.history = ws.mission_history()
         self.paths = Paths(ws.path("paths.json"))
         self.odom = Odometer(self._odom_saved().get("scale", 1.0))
+        self.obstacles, self._run_blocked = [], []
         self.last_state = self.last_info = self.last_joints = None
         self.last_telem = {}
         self._saved_addr = None
@@ -1317,6 +1321,7 @@ class Studio:
             {"type": "recording", **self.recorder.status()},
             self.places.message(),
             self.paths_message(),
+            self.obstacles_message(),
             self.pad_profile_message(),
             self.odom_message(),
         ]
@@ -1462,6 +1467,8 @@ class Studio:
             await self._mission(msg)
         elif t == "path":        # Missions map: plan / run / save / delete a grid path (pathplan.py)
             await self._path(msg, ws)
+        elif t == "obstacle":    # an obstacle in metres from a sensor (or a test): onto the map, round it if a path is driven
+            self._obstacle(msg)
         elif t == "odom":        # wheel odometry: zero, trip reset, distance calibration
             self._odom_action(msg)
         elif t == "pad_profile":  # the game controller's buttons, kept per robot
@@ -2301,16 +2308,71 @@ class Studio:
     def paths_message(self) -> Dict[str, Any]:
         return {"type": "paths", "robot": self.robot_id, "paths": self.paths.items}
 
+    def obstacles_message(self) -> Dict[str, Any]:
+        return {"type": "obstacles", "robot": self.robot_id, "items": self.obstacles}
+
+    def _blocked(self, cells: Any, cell: float) -> list:
+        """The map's blocked cells plus the cells the reported obstacles cover."""
+        out = {(int(c[0]), int(c[1])) for c in (cells or [])} | box_cells(self.obstacles, cell)
+        return [list(c) for c in sorted(out)]
+
     def _plan_path(self, msg: Dict[str, Any]) -> Dict[str, Any]:
+        return plan_path(*self._plan_args(msg), **self._plan_kw(msg))
+
+    def _plan_args(self, msg: Dict[str, Any]) -> tuple:
         pose = self.odom.pose() if self.last_state else (0.0, 0.0, 0.0)
-        return plan_path(pose, msg.get("waypoints") or [], msg.get("blocked") or [], _num(msg.get("cell")) or 0.25,
-                         self.path_geometry(), bool(msg.get("loop")))
+        cell = _num(msg.get("cell")) or 0.25
+        return (pose, msg.get("waypoints") or [], self._blocked(msg.get("blocked"), cell), cell,
+                self.path_geometry(), bool(msg.get("loop")))
+
+    @staticmethod
+    def _plan_kw(msg: Dict[str, Any]) -> Dict[str, Any]:
+        return {"rejoin": msg.get("rejoin") is not False}     # default: leave the drawn line only round an obstacle
+
+    def _push_blocked(self) -> None:
+        """Hand the path being driven the obstacles as they are now; it re-routes when it has to."""
+        m = self.missions.current
+        if m is not None and m.path is not None and self.missions.busy:
+            if m.set_blocked(self._blocked(self._run_blocked, m.path["cell"])):
+                self.logbuf.add("info", f"{self.active.name}: obstacle on the route, taking a new one", "studio")
+
+    def _obstacle(self, msg: Dict[str, Any]) -> None:
+        """`obstacle` add / remove / clear: obstacles in metres, in the map frame or (frame "robot") ahead of the robot."""
+        action = msg.get("action") or "add"
+        source = str(msg.get("source") or "api")[:24]
+        if action == "add":
+            px, py, ph = self.odom.pose() if self.last_state else (0.0, 0.0, 0.0)
+            for b in (msg.get("items") or [msg])[:50]:
+                try:
+                    x, y = float(b["x"]), float(b["y"])
+                    w, hh = abs(float(b.get("w") or 0.2)), abs(float(b.get("h") or b.get("w") or 0.2))
+                except (KeyError, TypeError, ValueError):
+                    raise ValueError("obstacle add needs x and y in metres (w, h optional)") from None
+                if not all(map(math.isfinite, (x, y, w, hh))) or max(w, hh) > 10:
+                    raise ValueError("obstacle out of range")
+                if (b.get("frame") or msg.get("frame")) == "robot":      # x ahead, y to the left of the robot
+                    x, y = px + x * math.cos(ph) - y * math.sin(ph), py + x * math.sin(ph) + y * math.cos(ph)
+                    w = hh = max(w, hh)
+                oid = str(b.get("id") or f"o{int(time.time() * 1000):x}{len(self.obstacles)}")[:40]
+                item = {"id": oid, "x": round(x, 3), "y": round(y, 3), "w": round(w, 3), "h": round(hh, 3),
+                        "source": source, "t": time.time()}
+                self.obstacles = [o for o in self.obstacles if o["id"] != oid][-199:] + [item]
+        elif action == "remove":
+            ids = {str(i) for i in (msg.get("ids") or [msg.get("id")])}
+            self.obstacles = [o for o in self.obstacles if o["id"] not in ids]
+        elif action == "clear":
+            only = msg.get("source")
+            self.obstacles = [o for o in self.obstacles if only and o["source"] != only]
+        else:
+            raise ValueError(f"unknown obstacle action {action!r}")
+        self.broadcast(self.obstacles_message())
+        self._push_blocked()
 
     async def _path(self, msg: Dict[str, Any], ws: Optional[ServerConnection]) -> None:
         action = msg.get("action")
         if action == "plan":
-            await self._reply(ws, {"type": "path_plan", "robot": self.robot_id, "req": msg.get("req"),
-                                   **self._plan_path(msg)})
+            out = await asyncio.to_thread(plan_path, *self._plan_args(msg), **self._plan_kw(msg))
+            await self._reply(ws, {"type": "path_plan", "robot": self.robot_id, "req": msg.get("req"), **out})
         elif action == "run":
             name = str(msg.get("name") or "").strip()[:40]
             title = f"Follow {name}" if name else "Follow the path on the map"
@@ -2319,7 +2381,11 @@ class Studio:
                                 "steps": [], "report": {"text": "no robot or simulation available",
                                                         "verdict": "failure", "confidence": 1.0}})
                 return
+            self._run_blocked = [[int(c[0]), int(c[1])] for c in (msg.get("blocked") or [])]
             self.missions.start_path(title, self._plan_path(msg))
+        elif action == "obstacles":     # the blocked cells changed on the map while the path is being driven
+            self._run_blocked = [[int(c[0]), int(c[1])] for c in (msg.get("blocked") or [])]
+            self._push_blocked()
         elif action == "save":
             try:
                 self.paths.save(msg)

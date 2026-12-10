@@ -14,6 +14,7 @@
   --ember-ink: #D9440C;     /* ember as text on paper (contrast) */
   --ember-soft: #FFE6DA;
   --ok: #2F9E6B;
+  --divert: #2563EB;        /* Missions map: a diversion round an obstacle (the drawn path is ember) */
   --warn: #D9930D;
   --danger: #D93A2B;
   --danger-soft: #F9E0DC;
@@ -65,6 +66,7 @@
     --ember-ink: #FF7A40;
     --ember-soft: #3A1E12;
     --ok: #3DBE83;
+    --divert: #6EA8FF;
     --warn: #F2B23A;
     --danger: #FF5547;
     --danger-soft: #3B1714;
@@ -94,6 +96,7 @@
   --ember-ink: #FF7A40;
   --ember-soft: #3A1E12;
   --ok: #3DBE83;
+  --divert: #6EA8FF;
   --warn: #F2B23A;
   --danger: #FF5547;
   --danger-soft: #3B1714;

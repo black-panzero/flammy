@@ -1,7 +1,11 @@
 // Missions map: draw a path on a grid, see what it takes in wheel turns, and send the robot along it.
 //
 //   map        top-down grid in the robot's odometry frame (+x to the right, +y up, like the Live odometry).
-//              Waypoints sit on grid intersections; blocked cells are squares to go around.
+//              Waypoints sit on grid intersections; blocked cells are squares to go around. Either can come first.
+//   obstacles  the route takes the shortest way round blocked squares. The path as drawn is one colour (ember), a
+//              diversion round an obstacle another (--divert), with a marker where the robot leaves the drawn path
+//              and where it is back on it. Blocks can be added and removed while the robot drives: it re-routes
+//              (`path` obstacles). Obstacles a sensor reports in metres (`obstacles`) are drawn and avoided too.
 //   route      Studio plans it (perceptx_studio/pathplan.py, message `path` / `path_plan`): per leg a turn, a
 //              distance and the wheel revolutions = distance / (pi x wheel diameter).
 //   follow     `path` run -> a mission with one step per leg; the map shows the leg being driven and the line the
@@ -36,17 +40,21 @@ export function missionMap(ws) {
     cell: CELLS.some(([c]) => c === saved.cell) ? saved.cell : 0.25,
     waypoints: Array.isArray(saved.waypoints) ? saved.waypoints.filter(w => Array.isArray(w) && w.length === 2) : [],
     blocked: new Set(Array.isArray(saved.blocked) ? saved.blocked : []),
-    loop: !!saved.loop, name: saved.name || '',
+    loop: !!saved.loop, rejoin: saved.rejoin !== false, name: saved.name || '',
     tool: 'path', view: { cx: 0, cy: 0, k: 0 }, plan: null, hover: null, drag: null, undo: [], dirty: true, userView: false,
   };
-  const persist = () => storage.set(`path.draft.${id}`, { cell: S.cell, waypoints: S.waypoints, blocked: [...S.blocked], loop: S.loop, name: S.name });
+  const persist = () => storage.set(`path.draft.${id}`, { cell: S.cell, waypoints: S.waypoints, blocked: [...S.blocked], loop: S.loop, rejoin: S.rejoin, name: S.name });
   const snapshot = () => ({ waypoints: S.waypoints.map(w => w.slice()), blocked: new Set(S.blocked) });
   function commit(before) {
     if (before) { S.undo.push(before); if (S.undo.length > 60) S.undo.shift(); }
-    S.dirty = true; persist(); requestPlan(); renderTools();
+    S.dirty = true; S.showLast = null; persist(); renderTools();
+    if (running()) send({ type: 'path', action: 'obstacles', blocked: blockedList() });   // the robot is on its way: it re-routes
+    else requestPlan();
   }
   const pose = () => { const o = odo.latest; return o ? { x: o.x, y: o.y, h: o.heading_deg * D2R } : { x: 0, y: 0, h: 0 }; };
   const running = () => (store.get('missions') || []).find(m => (m.robot || id) === id && m.path && (m.status === 'running' || m.status === 'queued')) || null;
+  // the run that just ended stays on the map (drawn path, diversions, where they part and meet) until the path is edited
+  const shownRun = () => { if (!S.showLast) return null; const m = lastPathMission(); return m && m.id === S.showLast ? m : null; };
   const lastPathMission = () => (store.get('missions') || []).find(m => (m.robot || id) === id && m.path) || null;
 
   // ---------------------------------------------------------------- planning (on the Studio host)
@@ -56,7 +64,7 @@ export function missionMap(ws) {
     planTimer = setTimeout(() => {
       if (!S.waypoints.length) { S.plan = null; S.dirty = true; renderRoute(); return; }
       planReq = ++reqN; plannedAt = pose();
-      send({ type: 'path', action: 'plan', req: planReq, cell: S.cell, waypoints: S.waypoints, blocked: blockedList(), loop: S.loop });
+      send({ type: 'path', action: 'plan', req: planReq, cell: S.cell, waypoints: S.waypoints, blocked: blockedList(), loop: S.loop, rejoin: S.rejoin });
     }, delay);
   }
   const blockedList = () => [...S.blocked].map(k => k.split(',').map(Number));
@@ -155,6 +163,13 @@ export function missionMap(ws) {
       }
       ctx.globalAlpha = 1;
     }
+    // ---- obstacles reported in metres (a sensor): dashed outline, to tell them from the squares drawn by hand
+    for (const ob of store.get('obstacles') || []) {
+      const x = SX(ob.x - ob.w / 2), y = SY(ob.y + ob.h / 2), bw = ob.w * k, bh = ob.h * k;
+      if (x > w || y > H || x + bw < 0 || y + bh < 0) continue;
+      ctx.fillStyle = token('--text'); ctx.globalAlpha = 0.2; ctx.fillRect(x, y, bw, bh); ctx.globalAlpha = 1;
+      ctx.strokeStyle = token('--text-2'); ctx.lineWidth = 1.25; ctx.setLineDash([4, 3]); ctx.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1); ctx.setLineDash([]);
+    }
     // ---- hover: the intersection (path) or the square (block / erase) under the pointer
     if (S.hover && !S.drag) {
       if (S.tool === 'path') {
@@ -184,16 +199,32 @@ export function missionMap(ws) {
       ctx.lineTo(SX(p.x), SY(p.y)); ctx.stroke(); ctx.globalAlpha = 1;
     }
     // ---- planned route (dashed) / the route being followed (legs done solid)
-    const P = run ? run.path : S.plan?.ok ? S.plan : null;
-    const ember = token('--ember');
+    const live = run || shownRun();
+    const P = live ? live.path : S.plan?.ok ? S.plan : null;
+    const ember = token('--ember'), divert = token('--divert'), wpsNow = live ? live.path.waypoints : S.waypoints;
+    // labels never sit on a waypoint's number or on each other: one that would is left out (zoom in to see it)
+    const taken = wpsNow.map(wp => [SX(wp[0]) - 13, SY(wp[1]) - 13, 26, 26]);
+    const room = (x, y, bw, bh) => {
+      if (taken.some(r => x < r[0] + r[2] && x + bw > r[0] && y < r[1] + r[3] && y + bh > r[1])) return false;
+      taken.push([x, y, bw, bh]); return true;
+    };
     if (P?.legs?.length) {
-      const doneTo = run ? run.path.leg : -1;
-      ctx.lineWidth = 2.5; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      const doneTo = live ? live.path.leg : -1;
+      // the stretch of the drawn path each diversion skips: thin dots in the path's colour
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (const dv of P.diversions || []) {
+        const sk = dv.skipped || [dv.from, dv.to];
+        ctx.strokeStyle = ember; ctx.lineWidth = 1.75; ctx.globalAlpha = 0.75; ctx.setLineDash([1, 6]);
+        ctx.beginPath(); ctx.moveTo(SX(sk[0][0]), SY(sk[0][1]));
+        for (let q = 1; q < sk.length; q++) ctx.lineTo(SX(sk[q][0]), SY(sk[q][1]));
+        ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      }
+      ctx.lineWidth = 2.5;
       P.legs.forEach((lg, i) => {
         const a = lg.from, b = lg.to;
-        ctx.strokeStyle = ember;
-        ctx.setLineDash(run && i < doneTo ? [] : run && i === doneTo ? [] : [7, 6]);
-        ctx.globalAlpha = run && i < doneTo ? 0.35 : 1;
+        ctx.strokeStyle = lg.divert ? divert : ember;
+        ctx.setLineDash(live && i <= doneTo ? [] : [7, 6]);
+        ctx.globalAlpha = live && i < doneTo ? (lg.divert ? 0.85 : 0.4) : 1;     // a diversion stays readable once driven
         line(SX(a[0]), SY(a[1]), SX(b[0]), SY(b[1]));
         ctx.setLineDash([]); ctx.globalAlpha = 1;
         // direction arrow + distance on legs long enough to carry them
@@ -201,19 +232,54 @@ export function missionMap(ws) {
         if (len > 44) {
           const mx = (SX(a[0]) + SX(b[0])) / 2, my = (SY(a[1]) + SY(b[1])) / 2, ang = Math.atan2(-(b[1] - a[1]), b[0] - a[0]);
           ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
-          ctx.fillStyle = ember; ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, -4.5); ctx.lineTo(-4, 4.5); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = lg.divert ? divert : ember; ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(-4, -4.5); ctx.lineTo(-4, 4.5); ctx.closePath(); ctx.fill();
           ctx.restore();
           if (len > 80) {
             const txt = lg.wheel_turns != null ? `${lg.distance_m.toFixed(2)} m · ${lg.wheel_turns.toFixed(2)} rev` : `${lg.distance_m.toFixed(2)} m`;
             ctx.font = `10px ${token('--mono')}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
             const tw = ctx.measureText(txt).width + 10, ox = -Math.sin(ang) * 13, oy = Math.cos(ang) * 13;
+            if (!room(mx + ox - tw / 2, my + oy - 8, tw, 16)) return;
             ctx.fillStyle = token('--surface'); ctx.globalAlpha = 0.92;
             ctx.beginPath(); ctx.roundRect(mx + ox - tw / 2, my + oy - 8, tw, 16, 5); ctx.fill(); ctx.globalAlpha = 1;
             ctx.fillStyle = token('--text-2'); ctx.fillText(txt, mx + ox, my + oy + 0.5);
           }
         }
       });
-    } else if (S.waypoints.length && !run) {
+      // where the robot leaves the drawn path (ring) and where it is back on it (dot)
+      for (const dv of P.diversions || []) {
+        const ax = SX(dv.from[0]), ay = SY(dv.from[1]), bx = SX(dv.to[0]), by = SY(dv.to[1]);
+        ctx.lineWidth = 2; ctx.strokeStyle = divert;
+        ctx.fillStyle = token('--surface'); ctx.beginPath(); ctx.arc(ax, ay, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        if (dv.rejoins !== false) {      // false: the diversion ends beside a blocked waypoint, not back on the path
+          ctx.fillStyle = divert; ctx.beginPath(); ctx.arc(bx, by, 5.5, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = token('--surface'); ctx.lineWidth = 1.5; ctx.stroke();
+        }
+        if (Math.hypot(bx - ax, by - ay) > 90) {
+          ctx.font = `10px ${token('--mono')}`; ctx.textBaseline = 'middle';
+          const tag = (txt, x, y) => {
+            const tw = ctx.measureText(txt).width + 10;
+            if (!room(x - tw / 2, y - 8, tw, 16)) return;
+            ctx.fillStyle = token('--surface'); ctx.globalAlpha = 0.92; ctx.beginPath(); ctx.roundRect(x - tw / 2, y - 8, tw, 16, 5); ctx.fill(); ctx.globalAlpha = 1;
+            ctx.fillStyle = divert; ctx.textAlign = 'center'; ctx.fillText(txt, x, y + 0.5);
+          };
+          // labels on the side away from the diversion, and not on top of a waypoint's number
+          const mid = dv.points[Math.floor(dv.points.length / 2)];
+          let nx = (ax + bx) / 2 - SX(mid[0]), ny = (ay + by) / 2 - SY(mid[1]);
+          const nl = Math.hypot(nx, ny) || 1; nx = nx / nl * 19; ny = ny / nl * 15;
+          const nearWp = (x, y) => wpsNow.some(wp => Math.hypot(SX(wp[0]) - x, SY(wp[1]) - y) < 30);
+          if (!nearWp(ax, ay)) tag('leave', ax + nx, ay + ny);
+          if (dv.rejoins !== false && !nearWp(bx, by)) tag('rejoin', bx + nx, by + ny);
+        }
+      }
+      // a waypoint against a block: the free spot beside it where the robot goes instead
+      for (const ad of P.adjusted || []) {
+        const wp = wpsNow[ad.waypoint - 1] || (P.true_route || [])[ad.waypoint]; if (!wp) continue;
+        ctx.strokeStyle = divert; ctx.lineWidth = 1.25; ctx.setLineDash([2, 3]);
+        line(SX(wp[0]), SY(wp[1]), SX(ad.at[0]), SY(ad.at[1])); ctx.setLineDash([]);
+        ctx.lineWidth = 2; ctx.fillStyle = token('--surface');
+        ctx.beginPath(); ctx.rect(SX(ad.at[0]) - 5, SY(ad.at[1]) - 5, 10, 10); ctx.fill(); ctx.stroke();
+      }
+    } else if (S.waypoints.length && !live) {
       // no route (blocked / unreachable): still show the order
       ctx.strokeStyle = token('--danger'); ctx.lineWidth = 1.5; ctx.setLineDash([3, 5]);
       ctx.beginPath(); ctx.moveTo(SX(p.x), SY(p.y));
@@ -221,15 +287,17 @@ export function missionMap(ws) {
       ctx.stroke(); ctx.setLineDash([]);
     }
     // ---- waypoints, numbered
-    const wps = run ? run.path.waypoints : S.waypoints;
+    const wps = live ? live.path.waypoints : S.waypoints;
     ctx.font = `600 11px ${token('--font')}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     wps.forEach((wp, i) => {
       const px = SX(wp[0]), py = SY(wp[1]), last = i === wps.length - 1;
-      const reached = run && run.path.marks && run.path.legs[run.path.leg] ? (run.path.legs.findIndex(l => l.waypoint === i + 1) < run.path.leg) : false;
+      const at = live ? live.path.legs.findIndex(l => l.waypoint === i + 1) : -1;
+      const reached = live ? at >= 0 && at < live.path.leg : false;
       ctx.beginPath(); ctx.arc(px, py, 10, 0, Math.PI * 2);
-      ctx.fillStyle = last || reached ? ember : token('--surface'); ctx.fill();
-      ctx.strokeStyle = ember; ctx.lineWidth = 2; ctx.stroke();
-      ctx.fillStyle = last || reached ? '#fff' : token('--text'); ctx.fillText(String(i + 1), px, py + 0.5);
+      const moved = (P?.adjusted || []).some(a => a.waypoint === i + 1), out = (P?.skipped_waypoints || []).includes(i + 1);
+      ctx.fillStyle = out ? token('--surface') : last || reached ? ember : token('--surface'); ctx.fill();
+      ctx.strokeStyle = out ? token('--danger') : ember; ctx.lineWidth = 2; ctx.setLineDash(moved || out ? [3, 3] : []); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = out ? token('--danger') : last || reached ? '#fff' : token('--text'); ctx.fillText(String(i + 1), px, py + 0.5);
     });
     // ---- robot: its real footprint (track wide); arrowhead = front, tail = back
     const o = odo.latest;
@@ -254,7 +322,8 @@ export function missionMap(ws) {
   const at = (e) => { const r = canvas.getBoundingClientRect(); return { px: e.clientX - r.left, py: e.clientY - r.top }; };
   const hitWaypoint = (px, py) => S.waypoints.findIndex(w => Math.hypot(SX(w[0]) - px, SY(w[1]) - py) < 13);
   const cellAt = (px, py) => key(Math.floor(WX(px) / S.cell), Math.floor(WY(py) / S.cell));
-  const locked = () => { if (running()) { toast('Stop the mission to change the path', { tone: 'warn' }); return true; } return false; };
+  const locked = () => { if (running()) { toast('Stop the mission to change the waypoints. Blocks can be added and removed while it drives.', { tone: 'warn' }); return true; } return false; };
+  const sensedAt = (px, py) => { const x = WX(px), y = WY(py); return (store.get('obstacles') || []).find(o => Math.abs(x - o.x) <= o.w / 2 && Math.abs(y - o.y) <= o.h / 2) || null; };
 
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -268,8 +337,8 @@ export function missionMap(ws) {
     if (e.button === 2) return;
     canvas.setPointerCapture(e.pointerId);
     if (pan) { S.drag = { kind: 'pan', px, py, cx: S.view.cx, cy: S.view.cy }; canvas.classList.add('is-panning'); return; }
-    if (locked()) return;
     if (S.tool === 'path') {
+      if (locked()) return;
       const i = hitWaypoint(px, py);
       S.drag = i >= 0 ? { kind: 'move', i, before: snapshot(), moved: false } : { kind: 'add', px, py };
     } else {
@@ -282,9 +351,11 @@ export function missionMap(ws) {
   function paint(px, py) {
     const d = S.drag, kk = cellAt(px, py);
     if (S.tool === 'erase') {
-      const i = hitWaypoint(px, py);
+      const i = running() ? -1 : hitWaypoint(px, py);      // waypoints stay while the robot follows them
       if (i >= 0) { S.waypoints.splice(i, 1); d.changed = true; }
       if (S.blocked.delete(kk)) d.changed = true;
+      const ob = sensedAt(px, py);
+      if (ob && !d.gone?.has(ob.id)) { (d.gone ||= new Set()).add(ob.id); send({ type: 'obstacle', action: 'remove', id: ob.id }); }
     } else if (d.on && !S.blocked.has(kk)) { S.blocked.add(kk); d.changed = true; } else if (!d.on && S.blocked.delete(kk)) d.changed = true;
     S.dirty = true;
   }
@@ -364,8 +435,8 @@ export function missionMap(ws) {
     toolSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === S.tool)));
     cellSeg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.c) === S.cell)));
     undoBtn.disabled = !S.undo.length; clearBtn.disabled = !S.waypoints.length && !S.blocked.size;
-    setText(hint, { path: 'Click to add a waypoint · drag to move · right-click to remove', block: 'Click or drag to block squares; the route goes around them',
-      erase: 'Click or drag over waypoints and blocked squares', pan: 'Drag to move the map · wheel to zoom' }[S.tool]);
+    setText(hint, { path: 'Click to add a waypoint · drag to move · right-click to remove', block: 'Click or drag to block squares, before or after the path, even while the robot drives; the route goes round them',
+      erase: 'Click or drag over waypoints, blocked squares and sensed obstacles', pan: 'Drag to move the map · wheel to zoom' }[S.tool]);
   }
   const mapCard = h('section.card.mm-map',
     h('div.card-head.mm-bar', toolSeg, h('span.mm-gap'), h('span.faint.mm-lbl', 'Grid'), cellSeg, undoBtn, clearBtn,
@@ -376,46 +447,66 @@ export function missionMap(ws) {
   // ---------------------------------------------------------------- route card
   const geomLine = h('p.mm-geom'), noteLine = h('p.mm-note'), legList = h('ol.mm-legs.scroll-y'), totals = h('div.mm-totals');
   const statusTag = h('span.tag'), runBtn = h('button.btn.btn-primary', { type: 'button' }), loopSw = h('button.switch', { type: 'button', role: 'switch',
-    title: 'After the last waypoint, drive back to where it started', onclick: () => { if (locked()) return; S.loop = !S.loop; persist(); requestPlan(0); renderRoute(); } }, h('span.track'), h('span', 'Return to start'));
+    title: 'After the last waypoint, drive back to where it started', onclick: () => { if (locked()) return; S.loop = !S.loop; S.showLast = null; persist(); requestPlan(0); renderRoute(); } }, h('span.track'), h('span', 'Return to start'));
+  const rejoinSw = h('button.switch', { type: 'button', role: 'switch',
+    title: 'On: keep to the drawn line and leave it only to get round an obstacle, coming back onto it behind the obstacle. Off: the shortest way from waypoint to waypoint.',
+    onclick: () => { if (locked()) return; S.rejoin = !S.rejoin; S.showLast = null; persist(); requestPlan(0); renderRoute(); } }, h('span.track'), h('span', 'Rejoin the line'));
+  const divLine = h('p.mm-divs'), warnLine = h('p.mm-warn');
   runBtn.addEventListener('click', () => {
     const run = running();
     if (run) { send({ type: 'mission', action: 'abort', id: run.id }); return; }
+    S.showLast = null;
     if (!S.plan?.ok) { toast(S.waypoints.length ? (S.plan?.error || 'No route yet') : 'Click the map to add waypoints first', { tone: 'warn' }); return; }
-    send({ type: 'path', action: 'run', name: S.name, cell: S.cell, waypoints: S.waypoints, blocked: blockedList(), loop: S.loop });
+    send({ type: 'path', action: 'run', name: S.name, cell: S.cell, waypoints: S.waypoints, blocked: blockedList(), loop: S.loop, rejoin: S.rejoin });
   });
 
   function legRow(lg, state) {
     const t = Math.abs(lg.turn_deg);
     const turn = t < 3 ? 'Straight on' : `${lg.turn_deg > 0 ? 'Left' : 'Right'} ${t.toFixed(0)}°`;
-    return h('li.mm-leg' + (state ? '.is-' + state : ''),
+    return h('li.mm-leg' + (state ? '.is-' + state : '') + (lg.divert ? '.is-divert' : ''), { title: lg.divert ? 'Diversion round an obstacle' : '' },
       h('span.mm-leg-n.num', String(lg.n)),
       h('span.mm-leg-turn', { title: lg.spin_wheel_turns != null && t >= 3 ? `Turning on the spot: each wheel ${lg.spin_wheel_turns.toFixed(2)} revolutions, in opposite directions` : '' }, turn),
       h('span.num.mm-leg-d', m2(lg.distance_m)),
       h('span.num.mm-leg-r', turnsText(lg.wheel_turns)));
   }
   function renderRoute() {
-    const run = running(), o = store.get('odom'), P = run ? run.path : S.plan, g = P?.geometry || o;
+    const run = running(), was = run ? null : shownRun(), o = store.get('odom'), P = run ? run.path : was ? was.path : S.plan, g = P?.geometry || o;
     loopSw.setAttribute('aria-checked', String(S.loop)); loopSw.disabled = !!run;
+    rejoinSw.setAttribute('aria-checked', String(run ? !!run.path.rejoin : S.rejoin)); rejoinSw.disabled = !!run;
     setText(geomLine, g?.wheel_diameter_mm ? `Wheel ${+g.wheel_diameter_mm.toFixed(1)} mm · one revolution = ${Math.round(g.circumference_mm)} mm · track ${Math.round(g.track_mm || 0)} mm`
       : `${name()} has no wheels: distances only.`);
     if (run) {
       const n = run.path.legs.length, i = Math.max(0, run.path.leg);
-      statusTag.className = 'tag ember'; setText(statusTag, i < n ? `Leg ${i + 1} of ${n}` : 'Finishing');
+      const wait = run.path.waiting;
+      statusTag.className = 'tag ' + (wait ? 'danger' : 'ember'); setText(statusTag, wait ? 'Blocked, waiting' : i < n ? `Leg ${i + 1} of ${n}` : 'Finishing');
+      setText(noteLine, wait ? `No way through (${wait}). Remove a block, or stop the mission.` : run.path.reroutes ? `Re-routed ${run.path.reroutes === 1 ? 'once' : run.path.reroutes + ' times'} for obstacles on the way.` : '');
       replace(runBtn, icon('stop'), h('span', 'Stop')); runBtn.className = 'btn btn-danger';
       replace(legList, run.path.legs.map((lg, q) => legRow(lg, q < run.path.leg ? 'done' : q === run.path.leg ? 'now' : '')));
       legList.querySelector('.is-now')?.scrollIntoView({ block: 'nearest' });
+    } else if (was) {
+      const [txt, tone] = { done: ['Done', 'ok'], failed: ['Failed', 'danger'], aborted: ['Stopped', ''] }[was.status] || [was.status, ''];
+      statusTag.className = 'tag' + (tone ? ' ' + tone : ''); setText(statusTag, txt);
+      replace(runBtn, icon('play'), h('span', 'Follow path')); runBtn.className = 'btn btn-primary'; runBtn.disabled = !S.plan?.ok;
+      replace(legList, was.path.legs.map((lg, q) => legRow(lg, q < was.path.leg ? 'done' : '')));
+      const rr = was.path.reroutes;
+      setText(noteLine, `${was.status !== 'done' && was.report?.text ? was.report.text + ' ' : ''}The last run is shown${rr ? `, re-routed ${rr === 1 ? 'once' : rr + ' times'} for obstacles` : ''}. Follow path starts again from where ${name()} stands.`);
     } else {
       const last = lastPathMission();
       const [txt, tone] = !S.waypoints.length ? ['No path', ''] : S.plan?.ok ? ['Ready', 'ok'] : S.plan ? ['No route', 'danger'] : ['Planning…', ''];
       statusTag.className = 'tag' + (tone ? ' ' + tone : ''); setText(statusTag, txt);
       replace(runBtn, icon('play'), h('span', 'Follow path')); runBtn.className = 'btn btn-primary'; runBtn.disabled = !S.plan?.ok;
-      if (!S.waypoints.length) replace(legList, h('li.mm-empty', icon('route'), h('strong', 'Draw a path'), h('p', `Click the grid to place waypoints. ${name()} turns towards each one and drives to it, counting wheel revolutions.`)));
+      if (!S.waypoints.length) replace(legList, h('li.mm-empty', icon('route'), h('strong', 'Draw a path'), h('p', `Click the grid to place waypoints, and use Block for obstacles, in either order. ${name()} drives the path and takes the shortest way round anything blocking it.`)));
       else if (S.plan?.ok) replace(legList, S.plan.legs.map(lg => legRow(lg, '')));
       else replace(legList, h('li.mm-empty', icon('octagon'), h('strong', 'No route'), h('p', S.plan?.error ? S.plan.error[0].toUpperCase() + S.plan.error.slice(1) + '.' : 'Working it out…')));
       if (last && last.status !== 'done' && last.report?.text && Date.now() / 1000 - (last.t || 0) < 600) setText(noteLine, `Last run ${last.status}: ${last.report.text}`); else setText(noteLine, '');
     }
     const t = P?.totals;
-    replace(totals, t && (run || S.plan?.ok) ? [
+    const warns = (run || was || S.plan?.ok) ? (P?.warnings || []) : [];
+    setText(warnLine, warns.map(w => w[0].toUpperCase() + w.slice(1) + '.').join(' '));
+    const shown = t && (run || was || S.plan?.ok), nd = shown ? (P.diversions || []).length : 0;
+    replace(divLine, shown ? [h('span.mm-key', h('i.mm-sw'), 'Path as drawn'),
+      h('span.mm-key', h('i.mm-sw.is-divert'), nd ? `${nd} diversion${nd > 1 ? 's' : ''} · +${(t.extra_m || 0).toFixed(2)} m` : 'Diversion: none')] : []);
+    replace(totals, shown ? [
       h('div.stat', h('span.faint', 'Distance'), h('span.num.stat-v', m2(t.distance_m))),
       h('div.stat', h('span.faint', 'Wheel rev'), h('span.num.stat-v', t.wheel_turns != null ? t.wheel_turns.toFixed(1) : '–')),
       h('div.stat', h('span.faint', 'Turning'), h('span.num.stat-v', `${Math.round(t.turn_deg)}°`)),
@@ -425,8 +516,8 @@ export function missionMap(ws) {
   const routeCard = h('section.card.mm-route',
     h('div.card-head', h('h2', 'Route'), statusTag),
     h('div.mm-route-body', geomLine,
-      h('div.mm-leg-head', h('span', '#'), h('span', 'Turn'), h('span', 'Drive'), h('span', 'Wheel')), legList, totals, noteLine,
-      h('div.mm-run', loopSw, runBtn)));
+      h('div.mm-leg-head', h('span', '#'), h('span', 'Turn'), h('span', 'Drive'), h('span', 'Wheel')), legList, divLine, warnLine, totals, noteLine,
+      h('div.mm-run', h('div.mm-opts', loopSw, rejoinSw), runBtn)));
 
   // ---------------------------------------------------------------- distance (odometry) card
   const tripV = h('span.num.stat-v', '0.00 m'), revL = h('span.num.stat-v', '0.00'), revR = h('span.num.stat-v', '0.00'), accV = h('span.num.stat-v', '–');
@@ -484,7 +575,7 @@ export function missionMap(ws) {
     e.preventDefault();
     if (!S.waypoints.length) { toast('Draw a path first', { tone: 'warn' }); return; }
     if (!S.name) { nameIn.focus(); return; }
-    send({ type: 'path', action: 'save', name: S.name, cell: S.cell, waypoints: S.waypoints, blocked: blockedList(), loop: S.loop });
+    send({ type: 'path', action: 'save', name: S.name, cell: S.cell, waypoints: S.waypoints, blocked: blockedList(), loop: S.loop, rejoin: S.rejoin });
     toast(`Saved “${S.name}” for ${name()}`);
   } }, nameIn, h('button.btn', { type: 'submit' }, icon('save'), 'Save'));
   const pathList = h('ul.places');
@@ -493,7 +584,7 @@ export function missionMap(ws) {
     const b = snapshot();
     S.cell = CELLS.some(([c]) => c === p.cell) ? p.cell : 0.25;
     S.waypoints = (p.waypoints || []).map(w => [w[0], w[1]]); S.blocked = new Set((p.blocked || []).map(c => key(c[0], c[1])));
-    S.loop = !!p.loop; S.name = p.name; nameIn.value = p.name;
+    S.loop = !!p.loop; S.rejoin = p.rejoin !== false; S.name = p.name; nameIn.value = p.name;
     commit(b); renderRoute(); setTimeout(fit, 0);
   }
   const offPaths = ws.on('paths', (list) => {
@@ -508,14 +599,20 @@ export function missionMap(ws) {
     h('div.card-head', h('h2', 'Saved paths'), h('span.sub', 'Per robot')),
     h('div.card-body.places-body', saveForm, h('div.places-scroll.scroll-y', pathList)));
 
-  const offMissions = ws.on('missions', () => { S.dirty = true; renderRoute(); });
+  let ranId = running()?.id || null;
+  const offMissions = ws.on('missions', () => {
+    const r = running();
+    if (r) { ranId = r.id; S.showLast = null; } else if (ranId) { S.showLast = ranId; ranId = null; }
+    S.dirty = true; renderRoute();
+  });
   const offPlaces = store.on('places', () => { S.dirty = true; });
+  const offObstacles = store.on('obstacles', () => { S.dirty = true; if (!running()) requestPlan(0); });
 
   const root = h('div.mm-grid', h('div.mm-main', mapCard, odoCard), h('div.mm-side', routeCard, savedCard));
   renderTools(); renderRoute(); requestPlan(0);
   return {
     el: root,
     show() { S.dirty = true; requestPlan(0); },
-    destroy() { stop(); stopOdo(); offPlan(); offOdom(); offPaths?.(); offMissions?.(); offPlaces(); clearInterval(rePlan); clearTimeout(planTimer); },
+    destroy() { stop(); stopOdo(); offPlan(); offOdom(); offPaths?.(); offMissions?.(); offPlaces(); offObstacles(); clearInterval(rePlan); clearTimeout(planTimer); },
   };
 }

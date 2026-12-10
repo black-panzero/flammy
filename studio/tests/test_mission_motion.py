@@ -145,3 +145,96 @@ class StandingGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Reroute(unittest.IsolatedAsyncioTestCase):
+    """A block appears on the route while the robot drives it: it stops, goes round, and still reaches the waypoints."""
+    GEOM = pp.Geometry(0.065, 0.15)
+
+    async def drive(self, blocks_at: dict, waypoints, loop=False, rejoin=True):
+        r = LaggyRobot(delay=0.1)
+        sent = []
+        m = missions.Mission("m1", "path", r, None, sent.append)
+        m.plan_path(pp.plan((0, 0, 0), waypoints, [], 0.25, self.GEOM, loop=loop, rejoin=rejoin))
+        real_sleep = asyncio.sleep
+        pending = dict(blocks_at)
+        track = []
+
+        async def fast_sleep(dt):
+            n = max(1, int(round(dt / 0.01)))
+            for _ in range(n):
+                r.step(dt / n)
+            track.append((r.x, r.y))
+            for x_at in sorted(pending):
+                if r.x >= x_at:
+                    m.set_blocked(pending.pop(x_at))
+            await real_sleep(0)
+
+        async def inline(fn, *a):            # asyncio.to_thread, without leaving the simulated clock
+            return fn(*a)
+
+        r.step(0.01)
+        with mock.patch.object(missions.asyncio, "sleep", fast_sleep), mock.patch.object(missions.asyncio, "to_thread", inline):
+            await m.run()
+        return r, m, track
+
+    async def test_block_dropped_ahead_is_driven_round(self) -> None:
+        block = [[6, -1], [6, 0]]                                # x 1.5 .. 1.75 across the line y = 0
+        r, m, track = await self.drive({0.5: block}, [[3, 0]])
+        self.assertEqual(m.status, "done", m.report)
+        self.assertAlmostEqual(r.x, 3.0, delta=0.08)
+        self.assertAlmostEqual(r.y, 0.0, delta=0.08)
+        self.assertEqual(m.path["reroutes"], 1)
+        # it never came closer to the block than its own half width
+        for x, y in track:
+            dx, dy = max(1.5 - x, 0, x - 1.75), max(-0.25 - y, 0, y - 0.25)
+            self.assertGreater(math.hypot(dx, dy), 0.075, (x, y))
+        # the map can tell the drawn path from the diversion, and where the two part and meet
+        self.assertEqual(m.path["true_route"], [[0, 0], [3.0, 0.0]])
+        self.assertEqual(len(m.path["diversions"]), 1)
+        d = m.path["diversions"][0]
+        self.assertAlmostEqual(d["from"][1], 0.0, delta=0.03)
+        self.assertAlmostEqual(d["to"][1], 0.0, delta=0.03)
+        self.assertLess(d["from"][0], 1.4)
+        self.assertGreater(d["to"][0], 1.85)
+        self.assertTrue(m.path["legs"][0]["stopped"])
+        self.assertEqual([lg["n"] for lg in m.path["legs"]], list(range(1, len(m.path["legs"]) + 1)))
+        self.assertEqual(len(m.steps), len(m.path["legs"]) + 1)
+        self.assertTrue(all(s["status"] == "done" for s in m.steps))
+        self.assertEqual(m.path["legs"][-1]["waypoint"], 1)
+
+    async def test_block_off_the_route_does_not_stop_the_robot(self) -> None:
+        r, m, _ = await self.drive({0.5: [[6, 4]]}, [[3, 0]])
+        self.assertEqual(m.status, "done")
+        self.assertEqual(m.path["reroutes"], 0)
+        self.assertEqual(m.path["blocked"], [[6, 4]])
+        self.assertEqual(len(m.path["legs"]), 1)
+
+    async def test_block_removed_gives_the_short_way_back(self) -> None:
+        wall = [[6, j] for j in range(-3, 3)]
+        r = LaggyRobot(delay=0.1)
+        m = missions.Mission("m1", "path", r, None, lambda msg: None)
+        m.plan_path(pp.plan((0, 0, 0), [[3, 0]], wall, 0.25, self.GEOM))
+        long_way = m.path["totals"]["distance_m"]
+        m.status = "running"
+        self.assertTrue(m.set_blocked([]))                       # the wall went away before the first leg
+        self.assertFalse(m.set_blocked([]))                      # nothing changed
+        self.assertGreater(long_way, 3.3)
+
+    async def test_obstacle_on_the_waypoint_ahead_ends_beside_it(self) -> None:
+        r, m, _ = await self.drive({0.5: [[11, -1], [11, 0], [12, -1], [12, 0]]}, [[3, 0]])   # x 2.75 .. 3.25 on the waypoint
+        self.assertEqual(m.status, "done", m.report)
+        self.assertEqual(m.path["reroutes"], 1)
+        self.assertEqual(m.path["adjusted"][0]["waypoint"], 1)
+        at = m.path["adjusted"][0]["at"]
+        self.assertAlmostEqual(r.x, at[0], delta=0.08)
+        self.assertAlmostEqual(r.y, at[1], delta=0.08)
+        self.assertLess(math.hypot(r.x - 3.0, r.y), 0.6)
+
+    async def test_no_way_through_waits_then_gives_up(self) -> None:
+        box = [[i, j] for i in range(9, 15) for j in range(-3, 3) if i in (9, 14) or j in (-3, 2)]   # round the waypoint
+        with mock.patch.object(missions, "BLOCKED_WAIT_S", 0.0):
+            r, m, _ = await self.drive({0.5: box}, [[3, 0]])
+        self.assertEqual(m.status, "failed")
+        self.assertIn("blocked", m.report["text"])
+        self.assertLess(r.x, 2.2)

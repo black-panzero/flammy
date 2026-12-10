@@ -606,6 +606,16 @@
 .mm-leg-r { color: var(--text-2); }
 .mm-leg.is-done { color: var(--text-3); }
 .mm-leg.is-now { background: var(--surface-2); font-weight: 500; box-shadow: inset 2px 0 0 var(--ember); }
+.mm-leg.is-divert .mm-leg-n { color: var(--divert); font-weight: 600; }
+.mm-leg.is-divert .mm-leg-turn::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--divert); margin-right: 6px; vertical-align: 1px; }
+.mm-divs { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; font-size: var(--fs-115); color: var(--text-2); }
+.mm-divs:empty { display: none; }
+.mm-warn { margin: 0; font-size: var(--fs-115); line-height: 1.4; color: var(--warn); }
+.mm-warn:empty { display: none; }
+.mm-key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mm-sw { width: 16px; height: 3px; border-radius: 2px; background: var(--ember); }
+.mm-sw.is-divert { background: var(--divert); }
+.mm-opts { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mm-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 4px; height: 100%; min-height: 110px; padding: 8px 12px; color: var(--text-2); font-size: var(--fs-12); }
 .mm-empty svg { width: 22px; height: 22px; color: var(--text-3); margin-bottom: 4px; }
 .mm-empty p { margin: 0; max-width: 34ch; }

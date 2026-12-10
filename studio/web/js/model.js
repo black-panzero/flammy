@@ -158,7 +158,7 @@ store.on('robotId', (id) => {
   for (const k of RINGS) { if (st) { tele[k].a.set(st.rings[k].a); tele[k].i = st.rings[k].i; tele[k].len = st.rings[k].len; } else tele[k].clear(); }
   tele.trailX.length = 0; tele.trailY.length = 0;
   if (st) { tele.trailX.push(...st.trailX); tele.trailY.push(...st.trailY); }
-  odo.track.length = 0; odo.latest = null; odo.version++; store.set('odom', null); store.set('paths', []); store.set('pathPlan', null);
+  odo.track.length = 0; odo.latest = null; odo.version++; store.set('odom', null); store.set('paths', []); store.set('pathPlan', null); store.set('obstacles', []);
   tele.latest = st?.latest || null; tele.joints = st?.joints || null;
   for (const k of IMU_RINGS) imu[k].clear();
   imu.latest = null; imu.act = null; imu.version++; imu.actVersion++;
@@ -174,6 +174,7 @@ store.set('missions', []);
 store.set('places', []);
 store.set('paths', []);
 store.set('pathPlan', null);
+store.set('obstacles', []);
 store.set('odom', null);
 store.set('speech', []);
 store.set('train', {});
@@ -314,6 +315,7 @@ export function handle(msg) {
     case 'places': store.set('places', msg.places || []); break;
     case 'paths': if (!msg.robot || msg.robot === activeId()) store.set('paths', msg.paths || []); break;   // Missions map
     case 'path_plan': store.set('pathPlan', msg); break;
+    case 'obstacles': if (!msg.robot || msg.robot === activeId()) store.set('obstacles', msg.items || []); break;   // obstacles reported in metres (a sensor)
     case 'odom': if (!msg.robot || msg.robot === activeId()) onOdom(msg); break;
     case 'pad_profile': store.set('padProfile', msg); break;   // the controller's settings for one robot (gamepad.js)
     case 'recording': {

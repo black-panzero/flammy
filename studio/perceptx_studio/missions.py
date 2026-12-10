@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Protocol, Tuple
 
+from . import pathplan
+
 log = logging.getLogger("studio.missions")
 
 
@@ -115,8 +117,16 @@ AIM_MIN_M = 0.25                  # closer than this to the target a leg keeps i
 NUM = r"(\d+(?:\.\d+)?)"
 
 
+BLOCKED_WAIT_S = 60.0             # a path with no way through waits this long for the obstacle to go before giving up
+SHORTER_BY_M = 0.1                # an obstacle that went away: take the new route when it saves at least this much
+
+
 class MissionFailed(Exception):
     pass
+
+
+class _Reroute(Exception):
+    """The blocked cells changed under a path being driven: stop this leg and plan again from here."""
 
 
 class Mission:
@@ -129,6 +139,9 @@ class Mission:
         self._plan: List[Step] = []
         self.task: Optional[asyncio.Task] = None
         self.path: Optional[Dict[str, Any]] = None      # a map path being followed (pathplan.plan + "leg")
+        self._step = 0                 # index of the step being run
+        self._reroute = False          # set_blocked() found the route ahead blocked (or a shorter one free)
+        self._wp_done = 0              # waypoints of the path reached so far
 
     def message(self) -> Dict[str, Any]:
         m = {"type": "mission", "id": self.id, "title": self.title, "status": self.status,
@@ -157,25 +170,142 @@ class Mission:
             raise MissionFailed(plan.get("error") or "no route")
         self.path = {k: plan[k] for k in ("cell", "waypoints", "blocked", "route", "marks", "legs", "totals",
                                           "geometry", "start", "loop")}
+        for k, default in (("true_route", []), ("diversions", []), ("rejoin", False), ("adjusted", []),
+                           ("skipped_waypoints", []), ("warnings", [])):
+            self.path[k] = plan.get(k, default)
         self.path["leg"] = -1
+        self.path["reroutes"] = 0
         steps: List[Step] = [("Get ready", self._ensure_balancing)]
-        for i, leg in enumerate(plan["legs"]):
-            turn, d, wt = leg["turn_deg"], leg["distance_m"], leg.get("wheel_turns")
-            bits = []
-            if abs(turn) >= 3:
-                bits.append(f"turn {'left' if turn > 0 else 'right'} {abs(turn):.0f}°")
-            bits.append(f"drive {d:.2f} m" + (f" ({wt:.2f} wheel turns)" if wt is not None else ""))
-            steps.append((f"Leg {i + 1}: " + ", ".join(bits), lambda i=i, leg=leg: self._leg(i, leg)))
+        steps += [self._leg_step(i, leg) for i, leg in enumerate(plan["legs"])]
         self._plan = steps
         self.steps = [{"label": lbl, "status": "pending"} for lbl, _ in steps]
+
+    def _leg_step(self, i: int, leg: Dict[str, Any]) -> Step:
+        turn, d, wt = leg["turn_deg"], leg["distance_m"], leg.get("wheel_turns")
+        bits = []
+        if abs(turn) >= 3:
+            bits.append(f"turn {'left' if turn > 0 else 'right'} {abs(turn):.0f}°")
+        bits.append(f"drive {d:.2f} m" + (f" ({wt:.2f} wheel turns)" if wt is not None else ""))
+        label = f"Leg {i + 1}: " + ", ".join(bits) + (" · diversion" if leg.get("divert") else "")
+        return label, lambda: self._leg(i, leg)
 
     async def _leg(self, i: int, leg: Dict[str, Any]) -> None:
         assert self.path is not None
         self.path["leg"] = i
         self._send()
         tx, ty = leg["to"]
-        await self._face_point(tx, ty)
-        await self._drive_to(tx, ty)
+        try:
+            await self._face_point(tx, ty)
+            await self._drive_to(tx, ty)
+        except _Reroute:
+            await self._replan(i)
+            return
+        if leg.get("waypoint"):
+            self._wp_done = max(self._wp_done, int(leg["waypoint"]))
+
+    # ----- obstacles that appear (or go) while the path is being driven -----
+    def _geom(self) -> "pathplan.Geometry":
+        g = (self.path or {}).get("geometry") or {}
+        d, t = g.get("wheel_diameter_mm"), g.get("track_mm")
+        return pathplan.Geometry(d / 1000.0 if d else None, t / 1000.0 if t else None, g.get("source", "manifest"))
+
+    def _plan_from_here(self, blocked: List[List[int]]) -> Dict[str, Any]:
+        """The route from where the robot is now through the waypoints it has not reached yet."""
+        assert self.path is not None
+        true = self.path.get("true_route") or []
+        return pathplan.plan(self._pose(), self.path["waypoints"][self._wp_done:], blocked, self.path["cell"],
+                             self._geom(), self.path["loop"], first=self._wp_done, home=self.path["start"][:2],
+                             rejoin=bool(self.path.get("rejoin")),
+                             prev=true[self._wp_done] if self._wp_done < len(true) else None)
+
+    def set_blocked(self, blocked: Any) -> bool:
+        """New set of blocked cells for the path being driven (the map's Block tool now; a camera later).
+        The robot carries on when its route is still clear, and stops to take a new one when it is not, or when
+        a block that went away opens a shorter way. Returns True when it re-routes."""
+        if self.path is None or self.status not in ("queued", "running"):
+            return False
+        new = sorted({(int(c[0]), int(c[1])) for c in (blocked or [])})[:pathplan.MAX_BLOCKED]
+        old = {(int(c[0]), int(c[1])) for c in self.path["blocked"]}
+        if set(new) == old:
+            return False
+        self.path["blocked"] = [list(c) for c in new]
+        legs_ = self.path["legs"]
+        i = max(0, self.path["leg"])
+        x, y, _ = self._pose()
+        ahead = [(x, y)] + [tuple(lg["to"]) for lg in legs_[i:]]
+        cell = self.path["cell"]
+        # a little inside the planner's clearance: the robot is never exactly on its line
+        room = max(0.02, self._geom().clearance_m() - 0.03)
+        hit = any(not pathplan.segment_clear(a, b, set(new), cell, room) for a, b in zip(ahead, ahead[1:]))
+        if not hit and old - set(new):
+            left = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(ahead, ahead[1:]))
+            p = self._plan_from_here(self.path["blocked"])
+            hit = bool(p["ok"]) and p["totals"]["distance_m"] < left - SHORTER_BY_M
+        if hit:
+            self._reroute = True
+        self._send()
+        return hit
+
+    async def _replan(self, i: int) -> None:
+        """Leg i was stopped by set_blocked(): stand, plan from here, and swap the legs still to drive."""
+        assert self.path is not None
+        self.io.mission_drive(0.0, 0.0)
+        label = self.steps[self._step]["label"]
+        waited_from = time.monotonic()
+        while True:
+            self._reroute = False
+            _, _, h = self._pose()
+            await self._settle(0.5, hold=h)
+            self._state()
+            new = await asyncio.to_thread(self._plan_from_here, list(self.path["blocked"]))
+            if self._reroute:
+                continue                        # changed again while planning
+            if new["ok"] or new.get("error") == "the robot is already there":
+                break
+            self.steps[self._step]["label"] = f"{label} · blocked ({new['error']}), waiting for a way through"
+            self.path["waiting"] = new["error"]
+            self._send()
+            while not self._reroute:
+                if time.monotonic() - waited_from > BLOCKED_WAIT_S:
+                    raise MissionFailed(f"blocked: {new['error']}")
+                self._state()
+                await self._settle(0.5, hold=h)
+        x, y, _ = self._pose()
+        path = self.path
+        path.pop("waiting", None)
+        cut = dict(path["legs"][i])                 # the leg that was stopped ends where the robot stands
+        cut["to"] = [round(x, 4), round(y, 4)]
+        cut["distance_m"] = round(math.hypot(x - cut["from"][0], y - cut["from"][1]), 4)
+        wt = self._geom().wheel_turns(cut["distance_m"])
+        cut["wheel_turns"] = round(wt, 3) if wt is not None else None
+        cut["waypoint"], cut["stopped"] = None, True
+        fresh = [dict(lg, n=i + 2 + k) for k, lg in enumerate(new["legs"])]
+        path["legs"] = path["legs"][:i] + [cut] + fresh
+        path["route"] = [lg["from"] for lg in path["legs"][:1]] + [lg["to"] for lg in path["legs"]]
+        path["marks"] = [k + 1 for k, lg in enumerate(path["legs"]) if lg.get("waypoint")]
+        path["diversions"] = pathplan.mark_diversions(path["legs"], path["true_route"]) if path["true_route"] else []
+        path["reroutes"] += 1
+        for k in ("adjusted", "skipped_waypoints", "warnings"):      # what the obstacles did to the waypoints still ahead
+            path[k] = new.get(k, [])
+        t = dict(new["totals"] or path["totals"])
+        t["legs"] = len(path["legs"])
+        t["distance_m"] = round(sum(lg["distance_m"] for lg in path["legs"]), 3)
+        t["turn_deg"] = round(sum(abs(lg["turn_deg"]) for lg in path["legs"]), 1)
+        if t.get("wheel_turns") is not None:
+            t["wheel_turns"] = round(sum(lg.get("wheel_turns") or 0.0 for lg in path["legs"]), 2)
+        if t.get("spin_wheel_turns") is not None:
+            t["spin_wheel_turns"] = round(sum(lg.get("spin_wheel_turns") or 0.0 for lg in path["legs"]), 2)
+        t["est_s"] = round(sum(lg["distance_m"] for lg in path["legs"][:i + 1]) / pathplan.EST_V
+                           + ((new["totals"] or {}).get("est_s", 0.0) if new["legs"] else 0.0), 1)
+        t["diversions"] = len(path["diversions"])
+        t["extra_m"] = round(sum(d["extra_m"] for d in path["diversions"]), 3)
+        path["totals"] = t
+        s = self._step
+        self.steps[s]["label"] = f"{label} · stopped for an obstacle"
+        steps = [self._leg_step(i + 1 + k, lg) for k, lg in enumerate(fresh)]
+        self._plan[s + 1:] = steps
+        self.steps[s + 1:] = [{"label": lbl, "status": "pending"} for lbl, _ in steps]
+        self._send()
 
     def _parse(self, c: str) -> List[Step]:
         if re.fullmatch(r"(please )?(stop|halt|freeze)", c):
@@ -215,12 +345,15 @@ class Mission:
         self.status = "running"
         self._send()
         try:
-            for i, (_, fn) in enumerate(self._plan):
+            i = 0
+            while i < len(self._plan):          # a path's steps are re-written when it re-routes (_replan)
+                self._step = i
                 self.steps[i]["status"] = "running"
                 self._send()
-                await fn()
+                await self._plan[i][1]()
                 self.steps[i]["status"] = "done"
                 self._send()
+                i += 1
             self.status = "done"
             if self.path is not None:
                 self.path["leg"] = len(self.path["legs"])
@@ -261,6 +394,8 @@ class Mission:
     def _cur(self) -> Tuple[float, float, float]:
         """Pose now; raises MissionFailed when the robot is down or silent."""
         self._state()
+        if self._reroute:
+            raise _Reroute()
         return self._pose()
 
     async def _ensure_balancing(self) -> None:
